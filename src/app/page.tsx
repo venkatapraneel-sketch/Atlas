@@ -87,7 +87,7 @@ export default function Home() {
 
   return (
     <SmoothScrollProvider>
-      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-neutral-900 dark:text-white transition-colors duration-300">
+      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-neutral-900 dark:text-white transition-colors duration-700 ease-in-out">
         
         {/* ── 3D Canvas Background ── */}
         <AICoreCanvas scrollProgress={scrollProgress} />

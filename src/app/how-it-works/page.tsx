@@ -183,7 +183,7 @@ export default function HowItWorks() {
 
   return (
     <SmoothScrollProvider>
-      <div className="relative min-h-screen bg-white dark:bg-[#0a0a0a] text-neutral-900 dark:text-white transition-colors duration-300">
+      <div className="relative min-h-screen bg-white dark:bg-[#0a0a0a] text-neutral-900 dark:text-white transition-colors duration-700 ease-in-out">
         
         {/* ── Premium Top Header ── */}
         <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/60 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
@@ -232,18 +232,21 @@ export default function HowItWorks() {
           
           {/* Light Theme Sky Background Layer */}
           <div 
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-100 dark:opacity-0 transition-opacity duration-500 -z-20"
+            className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-100 dark:opacity-0 transition-opacity duration-1000 ease-in-out -z-20"
             style={{ backgroundImage: `url('/sky_clouds.png')` }}
           />
 
           {/* Dark Theme Night Sky Background Layer */}
           <div 
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-0 dark:opacity-100 transition-opacity duration-500 -z-20"
+            className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-0 dark:opacity-100 transition-opacity duration-1000 ease-in-out -z-20"
             style={{ backgroundImage: `url('/night_clouds.png')` }}
           />
           
-          {/* Light theme gradient overlay to fade cloud background to solid white at bottom */}
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-white/50 to-white dark:from-transparent dark:via-transparent dark:to-[#0a0a0a] -z-10" />
+          {/* Light Theme Gradient Overlay Layer */}
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-white/50 to-white opacity-100 dark:opacity-0 transition-opacity duration-1000 ease-in-out -z-10" />
+
+          {/* Dark Theme Gradient Overlay Layer */}
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#0a0a0a] opacity-0 dark:opacity-100 transition-opacity duration-1000 ease-in-out -z-10" />
 
           <div className="max-w-4xl mx-auto text-center space-y-6 relative z-10">
             {/* Announcement Ribbon */}
