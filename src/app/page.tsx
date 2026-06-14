@@ -12,6 +12,7 @@ import { ArrowRight, Sparkles, Upload, LayoutDashboard, ChevronDown } from 'luci
 import { NoiseBackground } from '@/components/ui/noise-background'
 import FloatingDockDemo from '@/components/floating-dock-demo'
 import ThemeToggle from '@/components/ui/ThemeToggle'
+import Footer from '@/components/ui/Footer'
 
 // Register ScrollTrigger plugin
 gsap.registerPlugin(ScrollTrigger)
@@ -237,6 +238,9 @@ export default function Home() {
             </div>
           </div>
         </section>
+
+        {/* ── Premium Footer ── */}
+        <Footer />
 
       </div>
     </SmoothScrollProvider>
