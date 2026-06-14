@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
+import ThemeToggle from '@/components/ui/ThemeToggle'
 
 export default function DashboardLayout({
   children,
@@ -19,12 +20,12 @@ export default function DashboardLayout({
   ]
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col font-sans antialiased selection:bg-[#5b73ff]/30 selection:text-white">
+    <div className="min-h-screen bg-neutral-50 dark:bg-[#0a0a0a] text-neutral-900 dark:text-white flex flex-col font-sans antialiased selection:bg-[#5b73ff]/30 transition-colors duration-300">
       {/* Background ambient light */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[350px] bg-[radial-gradient(ellipse_at_top,rgba(91,115,255,0.08),transparent_50%)] pointer-events-none -z-10" />
 
       {/* Top Navbar */}
-      <header className="sticky top-0 z-40 w-full border-b border-white/[0.06] bg-[#0a0a0a]/80 backdrop-blur-md">
+      <header className="sticky top-0 z-40 w-full border-b border-neutral-200 dark:border-white/[0.06] bg-white/80 dark:bg-[#0a0a0a]/80 backdrop-blur-md transition-colors duration-300">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between relative">
           {/* Logo */}
           <Link href="/dashboard/results" className="flex items-center gap-2 group">
@@ -39,7 +40,7 @@ export default function DashboardLayout({
               <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
               <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
             </svg>
-            <span className="font-display font-bold text-lg text-white tracking-tight group-hover:text-white/95 transition-colors">
+            <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight group-hover:text-neutral-900/95 dark:group-hover:text-white/95 transition-colors">
               ATLAS
             </span>
           </Link>
@@ -51,13 +52,14 @@ export default function DashboardLayout({
 
           {/* User profile */}
           <div className="flex items-center gap-4">
+            <ThemeToggle />
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-center">
-                <span className="font-mono text-xs text-white/60 font-semibold">AM</span>
+              <div className="w-8 h-8 rounded-xl bg-neutral-200 dark:bg-white/[0.03] border border-neutral-300 dark:border-white/[0.08] flex items-center justify-center">
+                <span className="font-mono text-xs text-neutral-600 dark:text-white/60 font-semibold">AM</span>
               </div>
               <div className="hidden sm:block text-left">
-                <p className="text-xs font-semibold text-white/80 leading-none">Alex Mercer</p>
-                <p className="text-[10px] text-white/35 font-mono leading-none mt-1">Premium Member</p>
+                <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none">Alex Mercer</p>
+                <p className="text-[10px] text-neutral-500 dark:text-white/35 font-mono leading-none mt-1">Premium Member</p>
               </div>
             </div>
           </div>

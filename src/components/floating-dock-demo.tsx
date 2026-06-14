@@ -6,16 +6,25 @@ export default function FloatingDockDemo() {
     {
       title: "Home",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200">
           Home
         </span>
       ),
       href: "/",
     },
     {
+      title: "How it Works",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200 whitespace-nowrap">
+          How it Works
+        </span>
+      ),
+      href: "/how-it-works",
+    },
+    {
       title: "Dashboard",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200">
           Dashboard
         </span>
       ),
@@ -24,7 +33,7 @@ export default function FloatingDockDemo() {
     {
       title: "Upload Resume",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200 whitespace-nowrap">
           Upload Resume
         </span>
       ),
@@ -33,7 +42,7 @@ export default function FloatingDockDemo() {
     {
       title: "Matches",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200">
           Matches
         </span>
       ),
@@ -42,7 +51,7 @@ export default function FloatingDockDemo() {
     {
       title: "Tracker",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200">
           Tracker
         </span>
       ),
@@ -51,7 +60,7 @@ export default function FloatingDockDemo() {
     {
       title: "Profile",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200">
           Profile
         </span>
       ),
@@ -62,7 +71,7 @@ export default function FloatingDockDemo() {
   return (
     <div className="flex items-center justify-center">
       <FloatingDock
-        desktopClassName="bg-black/90 border border-white/[0.08] shadow-2xl"
+        desktopClassName="bg-black/90 dark:bg-black/90 border border-neutral-200 dark:border-white/[0.08] shadow-2xl"
         items={links}
       />
     </div>

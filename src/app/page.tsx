@@ -11,6 +11,7 @@ import { SmoothScrollProvider } from '@/components/ui/SmoothScrollProvider'
 import { ArrowRight, Sparkles, Upload, LayoutDashboard, ChevronDown } from 'lucide-react'
 import { NoiseBackground } from '@/components/ui/noise-background'
 import FloatingDockDemo from '@/components/floating-dock-demo'
+import ThemeToggle from '@/components/ui/ThemeToggle'
 
 // Register ScrollTrigger plugin
 gsap.registerPlugin(ScrollTrigger)
@@ -85,13 +86,13 @@ export default function Home() {
 
   return (
     <SmoothScrollProvider>
-      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-white">
+      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-neutral-900 dark:text-white transition-colors duration-300">
         
         {/* ── 3D Canvas Background ── */}
         <AICoreCanvas scrollProgress={scrollProgress} />
 
         {/* ── Premium Top Header ── */}
-        <header className="fixed top-0 left-0 w-full z-50 border-b border-white/[0.04] bg-[#030303]/40 backdrop-blur-md">
+        <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/40 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
           <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between relative">
             <Link href="/" className="flex items-center gap-2 group">
               <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -105,7 +106,7 @@ export default function Home() {
                 <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
                 <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
               </svg>
-              <span className="font-display font-bold text-lg text-white tracking-tight">
+              <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight">
                 ATLAS
               </span>
             </Link>
@@ -114,18 +115,21 @@ export default function Home() {
               <FloatingDockDemo />
             </div>
             
-            <NoiseBackground
-              containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
-              gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
-            >
-              <button
-                onClick={() => router.push('/dashboard/upload')}
-                className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
-                           text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+            <div className="flex items-center gap-3">
+              <ThemeToggle />
+              <NoiseBackground
+                containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
+                gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
               >
-                Launch Dashboard <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            </NoiseBackground>
+                <button
+                  onClick={() => router.push('/dashboard/upload')}
+                  className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
+                             text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+                >
+                  Understand ATLAS! <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </button>
+              </NoiseBackground>
+            </div>
           </div>
         </header>
 
