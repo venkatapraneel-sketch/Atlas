@@ -228,7 +228,7 @@ export default function HowItWorks() {
         </header>
 
         {/* ── Hero section with dynamic light/dark sky background ── */}
-        <section className="relative pt-32 pb-20 px-6 overflow-hidden transition-all duration-500">
+        <section className="relative pt-32 pb-20 px-6 overflow-hidden transition-all duration-500 isolate">
           
           {/* Light Theme Sky Background Layer */}
           <div 
@@ -337,8 +337,7 @@ export default function HowItWorks() {
 
             <div className="lg:col-span-7">
               <div className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300">
-                {/* Live listing visual mockup */}
-                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-white dark:bg-[#111] overflow-hidden p-4 space-y-3 shadow-sm">
+                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-neutral-50 dark:bg-[#111] overflow-hidden p-4 space-y-3 shadow-sm transition-colors duration-300">
                   <div className="flex justify-between items-center text-xs border-b border-neutral-200 dark:border-white/[0.06] pb-2">
                     <span className="font-tech text-[#00c781] flex items-center gap-1.5 font-bold uppercase tracking-wider">
                       <span className="w-2 h-2 rounded-full bg-[#00c781] animate-ping" />
@@ -352,7 +351,7 @@ export default function HowItWorks() {
                   {/* Simulated list */}
                   <div className="space-y-2">
                     {mockJobs.map((job, idx) => (
-                      <div key={idx} className="flex justify-between items-center p-2.5 rounded-lg bg-neutral-50 dark:bg-black/40 border border-neutral-200/50 dark:border-white/[0.04] text-[11px] transition-transform hover:translate-x-1 duration-200">
+                      <div key={idx} className="flex justify-between items-center p-2.5 rounded-lg bg-white dark:bg-black/40 border border-neutral-200/50 dark:border-white/[0.04] text-[11px] shadow-sm transition-transform hover:translate-x-1 duration-200">
                         <div className="flex items-center gap-2">
                           <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: job.color }} />
                           <span className="font-bold text-neutral-800 dark:text-white">{job.company}</span>
@@ -405,7 +404,7 @@ export default function HowItWorks() {
                 className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 cursor-default"
               >
                 {/* Score ring and dynamic checklist */}
-                <div className="flex flex-col p-6 rounded-xl bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.06] relative shadow-sm">
+                <div className="flex flex-col p-6 rounded-xl bg-neutral-50 dark:bg-[#111] border border-neutral-200 dark:border-white/[0.06] relative shadow-sm transition-colors duration-300">
                   <div className="flex flex-col sm:flex-row items-center gap-6 justify-center">
                     <div className="relative w-24 h-24 flex items-center justify-center flex-shrink-0">
                       <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
@@ -489,7 +488,7 @@ export default function HowItWorks() {
             <div className="lg:col-span-7">
               <div className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300">
                 {/* Submit portal mockup button loop */}
-                <div className="p-6 rounded-xl bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.06] flex flex-col items-center justify-center relative h-36 shadow-sm select-none">
+                <div className="p-6 rounded-xl bg-neutral-50 dark:bg-[#111] border border-neutral-200 dark:border-white/[0.06] flex flex-col items-center justify-center relative h-36 shadow-sm select-none transition-colors duration-300">
                   <AnimatePresence mode="wait">
                     {applyState === "idle" && (
                       <motion.button
@@ -580,7 +579,7 @@ export default function HowItWorks() {
             <div className="lg:col-span-7 lg:order-1">
               <div className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300">
                 {/* Split screen mockup container */}
-                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-white dark:bg-[#111] overflow-hidden flex flex-col h-52 text-[10px] font-mono shadow-sm">
+                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-neutral-50 dark:bg-[#111] overflow-hidden flex flex-col h-52 text-[10px] font-mono shadow-sm transition-colors duration-300">
                   {/* Selections bar */}
                   <div className="flex border-b border-neutral-200 dark:border-white/[0.06] bg-neutral-100 dark:bg-white/[0.02] p-1.5 justify-between items-center gap-2 select-none">
                     {/* Job toggle */}
@@ -657,7 +656,7 @@ export default function HowItWorks() {
             <div className="lg:col-span-7">
               <div className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300">
                 {/* Chat Simulation Area */}
-                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-white dark:bg-[#111] overflow-hidden flex flex-col h-56 text-[11px] shadow-sm">
+                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-neutral-50 dark:bg-[#111] overflow-hidden flex flex-col h-56 text-[11px] shadow-sm transition-colors duration-300">
                   <div className="p-2 border-b border-neutral-200 dark:border-white/[0.06] bg-neutral-50 dark:bg-white/[0.02] flex items-center justify-between font-mono text-[9px] text-neutral-400">
                     <span>INTERFACE: INTERVIEW_BOT_v1.0</span>
                     <span className="w-1.5 h-1.5 rounded-full bg-[#00c781] animate-pulse" />
@@ -741,7 +740,7 @@ export default function HowItWorks() {
             <div className="lg:col-span-7 lg:order-1">
               <div className="group relative overflow-hidden rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-[#0c0c0c]/80 p-6 flex flex-col justify-between shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300">
                 {/* Simulated Kanban Columns */}
-                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-white dark:bg-[#111] p-3 grid grid-cols-3 gap-3 text-[10px] shadow-sm select-none">
+                <div className="border border-neutral-200 dark:border-white/[0.06] rounded-xl bg-neutral-50 dark:bg-[#111] p-3 grid grid-cols-3 gap-3 text-[10px] shadow-sm select-none transition-colors duration-300">
                   {/* Column 1: Wishlist */}
                   <div className="space-y-2 text-left">
                     <span className="font-mono text-neutral-400 block border-b border-neutral-200 dark:border-white/[0.06] pb-1 uppercase tracking-wider font-bold">WISHLIST</span>
