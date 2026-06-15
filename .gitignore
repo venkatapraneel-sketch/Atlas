@@ -44,3 +44,15 @@ Thumbs.db
 *.njsproj
 *.sln
 *.swp
+
+# Reference repositories (Audited candidate folders)
+Auto_Jobs_Applier_AIHawk-main/
+JobSpy-main/
+New-Grad-Positions-dev/
+Resume-Matcher-main/
+Summer2026-Internships-dev/
+auto-apply-bot-main/
+internship-scraper-main/
+jobseeker-analytics-main/
+jobsync-main/
+

@@ -1,8 +1,0 @@
-package-lock.json
-.next
-.prettierrc
-postcss.config.mjs 
-eslint.config.mjs
-next-env.d.ts
-next.config.ts
-tsconfig.json
