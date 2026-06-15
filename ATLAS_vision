@@ -1,0 +1,1115 @@
+ATLAS — Master Plan v3.0
+Complete Architecture, Data Sources & Granular Task Breakdown
+
+SECTION 1 — WHAT WE'RE BUILDING
+ATLAS is a career co-pilot with 7 core features:
+
+#
+Feature
+Description
+1
+Job Board
+Searchable, filterable listings from multiple free sources
+2
+Semantic Matching
+Resume vs jobs → ranked by AI similarity score
+3
+One Click Apply
+POST directly to Greenhouse/Lever/Ashby ATS APIs
+4
+Application Tracker
+Kanban: Saved → Applied → Interview → Offered → Rejected
+5
+AI Resume Builder
+Upload resume → AI improves it → download improved PDF
+6
+Cover Letter Generator
+Per-job AI cover letter, editable before send
+7
+Mock Interview
+AI asks role-specific questions → grades your answers
+8
+Email Alerts
+New matching jobs → email digest (daily/instant)
+9
+Skill Gap Analysis
+What skills unlock more/better jobs for you
+10
+30-Day Action Plan
+Week-by-week roadmap generated from your profile
+
+
+
+SECTION 2 — DATA SOURCES (THE FOUNDATION)
+Source 1 — SimplifyJobs Internships (PRIMARY)
+URL:    https://raw.githubusercontent.com/SimplifyJobs/Summer2026-Internships/dev/listings.json
+
+Type:   GitHub raw JSON
+
+Auth:   None
+
+Cost:   Free
+
+Update: Hourly (Simplify scrapes 300+ company career pages every hour)
+
+Volume: ~700 active internships at any time
+
+Fields: company_name, title, locations[], terms[], url, active, date_posted, source, id
+
+Who:    Top tech companies — Google, Meta, Amazon, Apple, Microsoft + 300 more
+Source 2 — SimplifyJobs New Grad Full-Time Jobs (PRIMARY)
+URL:    https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/listings.json
+
+Type:   GitHub raw JSON
+
+Auth:   None
+
+Cost:   Free
+
+Update: Multiple times daily (GitHub Actions workflow runs every 3 hours)
+
+Volume: ~500 active new grad positions at any time
+
+Fields: Same schema as internships
+
+Who:    SWE, Quant, PM, Data Science, Hardware roles at top companies
+Source 3 — Remotive API (REMOTE JOBS)
+URL:    https://remotive.com/api/remote-jobs
+
+Type:   REST API
+
+Auth:   None (completely free, no key)
+
+Cost:   Free (max 4 calls/day recommended)
+
+Volume: ~300-500 active remote jobs
+
+Fields: id, url, title, company_name, category, tags[], job_type, salary, location
+
+Who:    Remote-first companies globally
+Source 4 — Arbeitnow API (GENERAL JOBS + VISA SPONSORSHIP)
+URL:    https://www.arbeitnow.com/api/job-board-api
+
+Type:   REST API
+
+Auth:   None (completely free, no key needed)
+
+Cost:   Free
+
+Volume: Hundreds of listings
+
+Fields: slug, title, company_name, location, remote, tags[], description, url
+
+Params: ?visa_sponsorship=true (unique — only source with this filter)
+
+Who:    Global jobs, many with visa sponsorship (useful for Indian students)
+Source 5 — Greenhouse Public API (FOR ONE-CLICK APPLY)
+GET:    https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true
+
+POST:   https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{id}
+
+Auth:   None for GET, public post
+
+Cost:   Free
+
+Who:    Stripe, Figma, Airbnb, Coinbase, Dropbox, Reddit, Robinhood + 500 more
+Source 6 — Lever Public API (FOR ONE-CLICK APPLY)
+GET:    https://api.lever.co/v0/postings/{slug}?mode=json
+
+POST:   https://jobs.lever.co/{slug}/apply (multipart)
+
+Auth:   None for GET
+
+Cost:   Free
+
+Who:    Netflix, Spotify, Scale AI, Plaid + 200 more
+Source 7 — Ashby Public API (FOR ONE-CLICK APPLY)
+GET:    https://api.ashbyhq.com/posting-api/job-board/{slug}
+
+POST:   https://api.ashbyhq.com/posting-api/job-board/{slug}/apply
+
+Auth:   None
+
+Cost:   Free
+
+Who:    Linear, Vercel, Notion, Arc, Resend + 150 more
+Combined Coverage
+SimplifyJobs Internships  →  ~700 jobs  (top tech companies, hourly update)
+
+SimplifyJobs New Grad     →  ~500 jobs  (full-time entry level)
+
+Remotive                  →  ~400 jobs  (remote only)
+
+Arbeitnow                 →  ~300 jobs  (visa sponsorship available)
+
+─────────────────────────────────────────
+
+TOTAL                     →  ~1900 live jobs at any time
+
+                             Updated every 3-6 hours
+
+                             Zero scraping, zero API costs, zero auth
+
+
+SECTION 3 — TECH STACK
+Frontend
+Framework:    Next.js 15 (App Router, TypeScript)
+
+Auth:         Clerk (free tier: 10,000 MAU)
+
+Database:     Convex (free tier: 1M calls/month)
+
+Styling:      Tailwind CSS v3
+
+Animations:   GSAP 3 + ScrollTrigger
+
+Icons:        Lucide React
+
+Drag/Drop:    dnd-kit
+
+AI calls:     Groq API (Llama 3.1 70B — free tier)
+
+Deployment:   Vercel (free)
+Backend
+Framework:    FastAPI (Python 3.11)
+
+LLM:          Groq API — Llama 3.1 70B (free tier, 500 tok/s)
+
+Embeddings:   sentence-transformers (all-MiniLM-L6-v2) — local, free
+
+PDF Parse:    PyMuPDF (fitz) — free
+
+Scheduler:    APScheduler — in-process cron
+
+Email:        Resend (free: 3000/month)
+
+PDF Generate: ReportLab — for improved resume download
+
+Deployment:   Render (free tier)
+Data Flow
+GitHub Raw JSON (free) ──→ FastAPI cron (every 6h) ──→ Convex DB
+
+Remotive API (free)    ──┘
+
+Arbeitnow API (free)   ──┘
+
+User uploads resume ──→ FastAPI ──→ PyMuPDF (extract) ──→ Groq (parse)
+
+                    ──→ sentence-transformers (embed) ──→ Convex
+
+User visits /results ──→ Convex (get jobs) ──→ cosine_similarity
+
+                     ──→ ranked list ──→ frontend
+
+User clicks Apply ──→ FastAPI ──→ Groq (cover letter + answers)
+
+                  ──→ ATS API (POST) ──→ Convex (save application)
+
+
+SECTION 4 — COMPLETE FILE STRUCTURE
+ATLAS/
+
+├── frontend/
+
+│   ├── convex/
+
+│   │   ├── schema.ts
+
+│   │   ├── jobs.ts
+
+│   │   ├── resumes.ts
+
+│   │   ├── applications.ts
+
+│   │   ├── interviews.ts
+
+│   │   └── alerts.ts
+
+│   ├── src/
+
+│   │   ├── app/
+
+│   │   │   ├── layout.tsx
+
+│   │   │   ├── page.tsx              (landing)
+
+│   │   │   ├── providers.tsx
+
+│   │   │   ├── (app)/
+
+│   │   │   │   ├── layout.tsx        (sidebar shell)
+
+│   │   │   │   ├── dashboard/page.tsx
+
+│   │   │   │   ├── jobs/page.tsx     (job board + search)
+
+│   │   │   │   ├── results/page.tsx  (ranked matches)
+
+│   │   │   │   ├── upload/page.tsx   (resume upload)
+
+│   │   │   │   ├── resume/page.tsx   (AI resume builder)
+
+│   │   │   │   ├── tracker/page.tsx  (kanban)
+
+│   │   │   │   ├── analysis/page.tsx (skill gaps)
+
+│   │   │   │   ├── interview/page.tsx (mock interview)
+
+│   │   │   │   └── settings/page.tsx  (alerts, profile)
+
+│   │   │   └── (auth)/
+
+│   │   │       ├── sign-in/[[...sign-in]]/page.tsx
+
+│   │   │       └── sign-up/[[...sign-up]]/page.tsx
+
+│   │   ├── components/
+
+│   │   │   ├── ui/
+
+│   │   │   │   ├── CustomCursor.tsx
+
+│   │   │   │   ├── MagneticButton.tsx
+
+│   │   │   │   ├── MatchScoreRing.tsx
+
+│   │   │   │   ├── Badges.tsx
+
+│   │   │   │   ├── Skeleton.tsx
+
+│   │   │   │   └── Toast.tsx
+
+│   │   │   ├── jobs/
+
+│   │   │   │   ├── JobCard.tsx
+
+│   │   │   │   ├── JobFilters.tsx
+
+│   │   │   │   ├── JobSearch.tsx
+
+│   │   │   │   └── ApplyModal.tsx
+
+│   │   │   ├── resume/
+
+│   │   │   │   ├── ResumeUpload.tsx
+
+│   │   │   │   └── ProfilePreview.tsx
+
+│   │   │   ├── interview/
+
+│   │   │   │   ├── InterviewSession.tsx
+
+│   │   │   │   └── QuestionCard.tsx
+
+│   │   │   └── layout/
+
+│   │   │       ├── Sidebar.tsx
+
+│   │   │       └── TopBar.tsx
+
+│   │   ├── lib/
+
+│   │   │   ├── types.ts
+
+│   │   │   ├── api.ts
+
+│   │   │   └── utils.ts
+
+│   │   ├── hooks/
+
+│   │   │   └── useJobFilters.ts
+
+│   │   └── middleware.ts
+
+│   ├── package.json
+
+│   ├── tailwind.config.ts
+
+│   ├── next.config.ts
+
+│   └── .env.local.example
+
+├── backend/
+
+│   ├── app/
+
+│   │   ├── main.py
+
+│   │   ├── config.py
+
+│   │   ├── pipeline/
+
+│   │   │   ├── simplify.py      (GitHub JSON fetcher)
+
+│   │   │   ├── remotive.py      (Remotive API)
+
+│   │   │   ├── arbeitnow.py     (Arbeitnow API)
+
+│   │   │   ├── normalizer.py    (unified schema)
+
+│   │   │   ├── orchestrator.py  (runs all sources)
+
+│   │   │   └── scheduler.py     (APScheduler cron)
+
+│   │   ├── resume/
+
+│   │   │   ├── router.py
+
+│   │   │   ├── parser.py        (PyMuPDF)
+
+│   │   │   └── extractor.py     (Groq → structured JSON)
+
+│   │   ├── matching/
+
+│   │   │   ├── embedder.py      (sentence-transformers)
+
+│   │   │   └── scorer.py        (cosine similarity + ranking)
+
+│   │   ├── apply/
+
+│   │   │   ├── router.py
+
+│   │   │   ├── greenhouse.py    (POST to GH ATS)
+
+│   │   │   ├── lever.py         (POST to Lever)
+
+│   │   │   ├── ashby.py         (POST to Ashby)
+
+│   │   │   └── service.py       (cover letter + Q&A gen)
+
+│   │   ├── resume_builder/
+
+│   │   │   ├── router.py
+
+│   │   │   └── service.py       (Groq → improved resume → PDF)
+
+│   │   ├── interview/
+
+│   │   │   ├── router.py
+
+│   │   │   └── service.py       (Groq → questions → grade)
+
+│   │   ├── analysis/
+
+│   │   │   ├── router.py
+
+│   │   │   └── service.py       (skill gaps, action plan)
+
+│   │   └── notifications/
+
+│   │       ├── router.py
+
+│   │       └── email.py         (Resend)
+
+│   ├── requirements.txt
+
+│   ├── .env.example
+
+│   └── Dockerfile
+
+├── render.yaml
+
+└── README.md
+
+
+SECTION 5 — GRANULAR TASK BREAKDOWN
+Every task is broken into the smallest possible unit. Estimated time per task: 15–45 minutes each.
+
+
+PHASE 0 — ENVIRONMENT SETUP
+0.1 Accounts Setup
+0.1.1 Create Clerk account at clerk.com → note publishable key + secret key
+0.1.2 Create Convex account at convex.dev → create new project → note CONVEX_URL
+0.1.3 Create Groq account at console.groq.com → generate API key → note it
+0.1.4 Create Render account at render.com → connect GitHub
+0.1.5 Create Resend account at resend.com → generate API key → add domain or use onboarding@resend.dev
+0.1.6 Create Vercel account at vercel.com → connect GitHub
+0.2 Local Setup — Backend
+0.2.1 mkdir ATLAS && cd ATLAS && git init
+0.2.2 mkdir backend && cd backend
+0.2.3 python -m venv venv && source venv/bin/activate
+0.2.4 Create requirements.txt with all packages listed in Section 3
+0.2.5 pip install -r requirements.txt
+0.2.6 Create backend/.env with all keys from Section 3
+0.2.7 Create backend/app/__init__.py (empty)
+0.2.8 Create backend/app/config.py with Pydantic Settings model
+0.2.9 Create backend/app/main.py with basic FastAPI app + CORS + /health
+0.2.10 Run uvicorn app.main:app --reload → verify http://localhost:8000/health returns {"status":"ok"}
+0.3 Local Setup — Frontend
+0.3.1 npx create-next-app@latest frontend --typescript --tailwind --app --src-dir
+0.3.2 cd frontend && npm install all packages from package.json
+0.3.3 npx convex dev → follow setup wizard → creates convex/ folder
+0.3.4 npx shadcn@latest init → choose dark theme
+0.3.5 Create frontend/.env.local with Clerk keys + Convex URL + API URL
+0.3.6 Create src/app/globals.css with all CSS variables and base styles
+0.3.7 Create src/app/providers.tsx with Clerk + Convex providers
+0.3.8 Update src/app/layout.tsx to wrap with providers
+0.3.9 npm run dev → verify http://localhost:3000 loads
+
+
+PHASE 1 — DATABASE SCHEMA
+1.1 Convex Schema
+1.1.1 Create convex/schema.ts
+1.1.2 Define jobs table: id, externalId, source, title, company, locations, type, url, active, datePosted, description, terms, canApplyViaATS, atsPlatform, atsSlug
+1.1.3 Define resumes table: userId, fileName, rawText, parsedProfile, isActive, createdAt
+1.1.4 Define matchResults table: userId, jobId, matchScore, rank, fitReasons, missingSkills, difficulty
+1.1.5 Define savedJobs table: userId, jobId, createdAt
+1.1.6 Define applications table: userId, jobId, coverLetter, answers, status, appliedAt, atsConfirmation
+1.1.7 Define interviewSessions table: userId, jobId, questions, answers, scores, feedback, completedAt
+1.1.8 Define emailAlerts table: userId, keywords, minScore, frequency, lastSentAt, active
+1.1.9 Define skillAnalyses table: userId, resumeId, gaps, actionPlan, improvements, dreamCompanies, createdAt
+1.1.10 Add all required indexes on each table (by_userId, by_jobId, by_source, by_active)
+1.1.11 Run npx convex dev → verify schema compiles with no errors
+1.2 Convex Functions — Jobs
+1.2.1 Create convex/jobs.ts
+1.2.2 Write upsertJobs mutation — takes array of jobs, upserts by externalId+source
+1.2.3 Write getAll query — returns all active jobs, paginated
+1.2.4 Write search query — full text search on title + company
+1.2.5 Write getById query — single job by id
+1.2.6 Write getMatchResults query — returns jobs with scores for a userId, sorted
+1.2.7 Write saveJob mutation — adds to savedJobs
+1.2.8 Write unsaveJob mutation — removes from savedJobs
+1.2.9 Write getSavedIds query — returns array of saved jobIds for a user
+1.3 Convex Functions — Resumes
+1.3.1 Create convex/resumes.ts
+1.3.2 Write save mutation — saves new resume, deactivates previous
+1.3.3 Write getActive query — returns active resume for userId
+1.3.4 Write getAll query — returns all resumes for userId
+1.4 Convex Functions — Applications
+1.4.1 Create convex/applications.ts
+1.4.2 Write save mutation — creates application record
+1.4.3 Write getAll query — returns all apps for userId with job data joined
+1.4.4 Write getJobIds query — returns array of applied jobIds
+1.4.5 Write updateStatus mutation — changes status (for kanban drag)
+1.5 Convex Functions — Interviews
+1.5.1 Create convex/interviews.ts
+1.5.2 Write createSession mutation — creates new session with jobId
+1.5.3 Write saveAnswer mutation — saves answer + score for a question
+1.5.4 Write complete mutation — marks session done, saves overall score
+1.5.5 Write getAll query — returns all sessions for userId
+1.6 Convex Functions — Alerts
+1.6.1 Create convex/alerts.ts
+1.6.2 Write save mutation — saves/updates alert preferences
+1.6.3 Write getByUserId query — returns alert prefs for user
+1.6.4 Write markSent mutation — updates lastSentAt timestamp
+
+
+PHASE 2 — JOB DATA PIPELINE (BACKEND)
+2.1 SimplifyJobs Fetcher
+2.1.1 Create backend/app/pipeline/simplify.py
+2.1.2 Write fetch_internships() — GET GitHub raw URL for internships listings.json
+2.1.3 Write fetch_new_grad() — GET GitHub raw URL for new-grad listings.json
+2.1.4 Add error handling — if GitHub is down, return empty list, log error
+2.1.5 Add filtering — only return items where active == True and is_visible == True
+2.1.6 Test: print count of returned jobs, verify structure matches schema
+2.2 Remotive Fetcher
+2.2.1 Create backend/app/pipeline/remotive.py
+2.2.2 Write fetch_remote_jobs() — GET https://remotive.com/api/remote-jobs
+2.2.3 Filter by tech categories: software-dev, data, devops, product, design
+2.2.4 Add 404/rate limit error handling — if blocked, skip silently
+2.2.5 Test: verify response format, count jobs returned
+2.3 Arbeitnow Fetcher
+2.3.1 Create backend/app/pipeline/arbeitnow.py
+2.3.2 Write fetch_jobs() — GET https://www.arbeitnow.com/api/job-board-api
+2.3.3 Add pagination — Arbeitnow returns paginated results, loop until no next page
+2.3.4 Add visa_sponsorship variant — also fetch ?visa_sponsorship=true separately
+2.3.5 Test: verify response, check for duplicate IDs across paginated pages
+2.4 Normalizer
+2.4.1 Create backend/app/pipeline/normalizer.py
+2.4.2 Define NormalizedJob dataclass with unified fields
+2.4.3 Write normalize_simplify(job) — maps SimplifyJobs fields to NormalizedJob
+2.4.4 Write normalize_remotive(job) — maps Remotive fields to NormalizedJob
+2.4.5 Write normalize_arbeitnow(job) — maps Arbeitnow fields to NormalizedJob
+2.4.6 Write strip_html(text) helper — BeautifulSoup clean
+2.4.7 Write detect_ats_platform(url) — checks if apply URL is greenhouse/lever/ashby, returns platform + slug
+2.4.8 Write classify_job_type(title, terms) — internship vs full-time vs contract
+2.4.9 Test: run all three normalizers on sample data, verify output schema
+2.5 Orchestrator
+2.5.1 Create backend/app/pipeline/orchestrator.py
+2.5.2 Write run_pipeline() async function
+2.5.3 Call all three fetchers concurrently using asyncio.gather()
+2.5.4 Normalize all results
+2.5.5 Deduplicate by (title + company_name) fuzzy match to avoid cross-source duplicates
+2.5.6 Call Convex upsertJobs mutation via HTTP (Convex HTTP API)
+2.5.7 Log: total fetched, total upserted, total skipped
+2.5.8 Test: run orchestrator manually, verify jobs appear in Convex dashboard
+2.6 Scheduler
+2.6.1 Create backend/app/pipeline/scheduler.py
+2.6.2 Import APScheduler AsyncIOScheduler
+2.6.3 Add job: run_pipeline() every 6 hours
+2.6.4 Start scheduler on FastAPI startup event
+2.6.5 Add /pipeline/trigger POST endpoint for manual trigger (admin only)
+2.6.6 Test: verify scheduler starts on server boot, trigger manually
+
+
+PHASE 3 — AUTH (FRONTEND)
+3.1 Clerk Setup
+3.1.1 Add Clerk keys to .env.local
+3.1.2 Create src/middleware.ts — protect all /dashboard, /jobs, /results, /upload, /resume, /tracker, /analysis, /interview, /settings routes
+3.1.3 Create src/app/(auth)/sign-in/[[...sign-in]]/page.tsx — centered Clerk SignIn component
+3.1.4 Create src/app/(auth)/sign-up/[[...sign-up]]/page.tsx — centered Clerk SignUp component
+3.1.5 Style auth pages to match dark theme (Clerk appearance prop)
+3.1.6 Test: visit /sign-in → Clerk form appears → sign up → redirected to /dashboard
+3.2 User Profile Sync
+3.2.1 Create Convex createProfile mutation — called on first sign-in
+3.2.2 In app layout: check if profile exists in Convex, create if not
+3.2.3 Test: sign up → verify profile row created in Convex
+
+
+PHASE 4 — RESUME PIPELINE (BACKEND)
+4.1 PDF Parser
+4.1.1 Create backend/app/resume/parser.py
+4.1.2 Write extract_text(file_bytes) using PyMuPDF
+4.1.3 Add cleanup: remove blank lines, fix whitespace, normalize dashes
+4.1.4 Handle case: PDF is image-based → return empty string + error message
+4.1.5 Test with 3 different PDF resumes — verify text output quality
+4.2 Groq Profile Extractor
+4.2.1 Create backend/app/resume/extractor.py
+4.2.2 Write extraction prompt (JSON schema definition in system prompt)
+4.2.3 Write extract_profile(text) — call Groq llama-3.1-70b-versatile
+4.2.4 Add JSON cleanup — strip ```json fences if present
+4.2.5 Add fallback — if JSON parse fails, retry with simpler prompt
+4.2.6 Add validation — check required fields exist, fill with empty if missing
+4.2.7 Test with actual resume → verify all sections extracted correctly
+4.3 Embedding Generator
+4.3.1 Create backend/app/matching/embedder.py
+4.3.2 Load all-MiniLM-L6-v2 model once at startup (singleton pattern)
+4.3.3 Write embed_text(text) → returns list[float] (384 dims)
+4.3.4 Write embed_resume(profile) → concatenates skills + domain + summary → embed
+4.3.5 Write embed_job(job) → concatenates title + description[:800] → embed
+4.3.6 Write cosine_similarity(a, b) → float 0-1
+4.3.7 Test: embed "Python ML Engineer" vs "Machine Learning Python Developer" → should be >0.85
+4.4 Resume Router
+4.4.1 Create backend/app/resume/router.py
+4.4.2 Write POST /resume/upload — accept PDF file, Clerk JWT auth
+4.4.3 Validate file size (max 5MB) and type (PDF only)
+4.4.4 Extract text via parser
+4.4.5 Extract profile via Groq
+4.4.6 Generate embedding
+4.4.7 Return parsed profile + raw text to frontend (frontend saves to Convex)
+4.4.8 Write GET /resume/profile — returns active resume for user
+4.4.9 Test: upload PDF → verify profile JSON returned correctly
+
+
+PHASE 5 — MATCHING ENGINE (BACKEND)
+5.1 Scorer
+5.1.1 Create backend/app/matching/scorer.py
+5.1.2 Write score_all_jobs(resume_embedding, jobs) — cosine sim for all jobs at once (numpy batch)
+5.1.3 Add type weight bonus: internship match if resume has <2 years exp, new-grad if <3 years
+5.1.4 Sort descending by score
+5.1.5 Return top 100 with scores
+5.2 Groq Enrichment
+5.2.1 Write enrich_match(profile, job) — Groq generates fit_reasons, missing_skills, difficulty
+5.2.2 Use llama-3.1-8b-instant (faster, cheaper) for enrichment
+5.2.3 Only enrich top 30 results (stay within Groq free tier)
+5.2.4 Remaining 70 get scores only (no LLM analysis)
+5.3 Matching Router
+5.3.1 Create backend/app/matching/router.py
+5.3.2 Write POST /matching/run — trigger full match for authenticated user
+5.3.3 Fetch all active jobs from Convex via HTTP API
+5.3.4 Score all jobs against resume embedding
+5.3.5 Enrich top 30
+5.3.6 POST results to Convex matchResults table
+5.3.7 Return count of matches to frontend
+5.3.8 Write GET /matching/status — returns last run time, match count
+
+
+PHASE 6 — ONE-CLICK APPLY (BACKEND)
+6.1 Greenhouse Apply
+6.1.1 Create backend/app/apply/greenhouse.py
+6.1.2 Write fetch_questions(slug, job_id) — GET job details, extract questions array
+6.1.3 Write submit_application(slug, job_id, applicant_data, resume_b64, cover_letter_b64, answers) — POST to GH boards API
+6.1.4 Handle response: extract confirmation ID from response
+6.1.5 Test with a real Greenhouse job (use test company if available)
+6.2 Lever Apply
+6.2.1 Create backend/app/apply/lever.py
+6.2.2 Write fetch_questions(slug, posting_id) — parse Lever posting for questions
+6.2.3 Write submit_application() — POST multipart/form-data to jobs.lever.co/{slug}/apply
+6.2.4 Map profile fields to Lever's form field names
+6.2.5 Test with a real Lever job
+6.3 Ashby Apply
+6.3.1 Create backend/app/apply/ashby.py
+6.3.2 Write fetch_application_form(slug, job_id) — GET Ashby posting, extract applicationForm
+6.3.3 Write submit_application() — POST to Ashby apply endpoint
+6.3.4 Handle Ashby's unique field types (text, multiline, dropdown, file)
+6.4 Cover Letter + Q&A Generator
+6.4.1 Create backend/app/apply/service.py
+6.4.2 Write generate_cover_letter(profile, job) — Groq 70B, max 150 words, specific and concrete
+6.4.3 Write answer_question(question, profile) — Groq answers each required question using candidate's actual experience
+6.4.4 Write prepare_application(profile, job, questions) — calls both above, returns all content
+6.4.5 Test: generate cover letter for a real job → verify it's specific, not generic
+6.5 Apply Router
+6.5.1 Create backend/app/apply/router.py
+6.5.2 Write POST /apply/prepare — returns cover letter + answered questions for review
+6.5.3 Write POST /apply/submit — takes cover letter + answers → submits to ATS → returns confirmation
+6.5.4 Add error handling — if ATS returns error, return clear message to user + fallback URL
+
+
+PHASE 7 — AI RESUME BUILDER (BACKEND)
+7.1 Resume Improver
+7.1.1 Create backend/app/resume_builder/service.py
+7.1.2 Write improvement prompt — Groq takes raw resume text → returns improved version with:
+Stronger action verbs
+Quantified achievements (add estimates if missing)
+Removed weak phrases ("responsible for", "helped with")
+Added relevant keywords for tech roles
+Reordered sections for impact
+7.1.3 Write improve_resume(raw_text) — returns improved_text as string
+7.1.4 Write generate_pdf(improved_text) — ReportLab creates clean PDF from improved text
+7.1.5 Write diff_changes(original, improved) — returns list of specific changes made
+7.2 Resume Builder Router
+7.2.1 Create backend/app/resume_builder/router.py
+7.2.2 Write POST /resume/improve — takes resume text → returns improved text + list of changes
+7.2.3 Write POST /resume/download — generates PDF → returns as file download
+7.2.4 Test: upload bad resume → verify improvements are substantive
+
+
+PHASE 8 — MOCK INTERVIEW (BACKEND)
+8.1 Interview Service
+8.1.1 Create backend/app/interview/service.py
+8.1.2 Write generate_questions(profile, job, count=5) — Groq generates role-specific questions
+2 technical questions (based on job requirements)
+1 behavioral question (based on candidate experience)
+1 culture/motivation question
+1 case/scenario question
+8.1.3 Write grade_answer(question, answer, profile, job) — Groq evaluates answer:
+Score 1-10
+What was good
+What was missing
+Example of a better answer
+8.1.4 Write generate_session_summary(questions, answers, scores) — overall feedback
+8.2 Interview Router
+8.2.1 Create backend/app/interview/router.py
+8.2.2 Write POST /interview/start — generates questions for a job → returns session_id + questions
+8.2.3 Write POST /interview/answer — takes question_id + answer → returns grade + feedback
+8.2.4 Write POST /interview/complete — finalizes session → returns overall summary
+
+
+PHASE 9 — ANALYSIS ENGINE (BACKEND)
+9.1 Analysis Service
+9.1.1 Create backend/app/analysis/service.py
+9.1.2 Write generate_skill_gaps(profile, top_matches) — identify missing skills by frequency in top jobs
+9.1.3 Write generate_action_plan(profile, gaps, matches) — 4-week specific plan
+9.1.4 Write identify_dream_companies(profile, all_matches) — companies in tier 1-2 where score is 55-70% (reachable)
+9.1.5 Write generate_resume_improvements(profile, matches) — specific changes to improve scores
+9.1.6 Write run_full_analysis(user_id) — calls all above, saves to Convex
+9.2 Analysis Router
+9.2.1 Create backend/app/analysis/router.py
+9.2.2 Write POST /analysis/generate — triggers full analysis for user
+9.2.3 Write GET /analysis/latest — returns most recent analysis for user
+
+
+PHASE 10 — EMAIL ALERTS (BACKEND)
+10.1 Email Service
+10.1.1 Create backend/app/notifications/email.py
+10.1.2 Set up Resend client
+10.1.3 Write send_job_alert(user_email, user_name, new_jobs) — HTML email with top 5 new matches
+10.1.4 Write HTML email template — clean, branded, dark-themed if possible
+10.2 Alert Checker
+10.2.1 Create backend/app/notifications/service.py
+10.2.2 Write check_and_send_alerts() — runs after every pipeline sync:
+Get all users with active alerts from Convex
+For each user: compare new jobs against their preferences
+If match score >= user's threshold: add to email list
+Send digest email
+Update lastSentAt in Convex
+10.2.3 Add to scheduler: run check_and_send_alerts() after run_pipeline() completes
+10.2.4 Test: create alert → trigger pipeline → verify email received
+10.3 Alert Router
+10.3.1 Create backend/app/notifications/router.py
+10.3.2 Write PUT /alerts/preferences — save user alert settings
+10.3.3 Write GET /alerts/preferences — return current settings
+
+
+PHASE 11 — FRONTEND PAGES
+11.1 Landing Page (/)
+11.1.1 Create src/app/page.tsx
+11.1.2 Build Nav component — logo, links, Sign in / Get started buttons
+11.1.3 Build Hero section — headline, sub, CTA buttons, live job ticker
+11.1.4 Add GSAP word-by-word headline animation (stagger 0.07s)
+11.1.5 Add GSAP ticker entrance (x: 40→0, delay 0.8s)
+11.1.6 Build Stats section — 4 counters, GSAP count-up on scroll
+11.1.7 Build How It Works — 3-step horizontal scroll (ScrollTrigger pin)
+11.1.8 Build Features grid — 4 cards, GSAP entrance on scroll
+11.1.9 Build Apply Flow timeline — 6 steps with times
+11.1.10 Build CTA section — sign up button
+11.1.11 Build Footer
+11.1.12 Add CustomCursor component
+11.1.13 Test all animations on mobile (prefers-reduced-motion fallback)
+11.2 App Shell
+11.2.1 Create src/app/(app)/layout.tsx — sidebar shell
+11.2.2 Build Sidebar with all nav links + UserButton
+11.2.3 Add GSAP sidebar entrance (x: -220→0)
+11.2.4 Add active link detection from usePathname
+11.2.5 Add job count badge on "Matches" nav item
+11.3 Dashboard (/dashboard)
+11.3.1 Create src/app/(app)/dashboard/page.tsx
+11.3.2 Build 4 stat cards with GSAP count-up
+11.3.3 Build Top 5 matches preview list
+11.3.4 Build Application Pipeline mini bars
+11.3.5 Build Quick Actions links
+11.3.6 Add no-resume CTA banner if no resume uploaded yet
+11.4 Job Board (/jobs)
+11.4.1 Create src/app/(app)/jobs/page.tsx
+11.4.2 Build search bar — debounced text search
+11.4.3 Build filter chips: All / Internship / Full-Time / Remote
+11.4.4 Build source filter: Simplify / Remotive / Arbeitnow
+11.4.5 Build job list — simpler cards than results (no match score)
+11.4.6 Add pagination / infinite scroll
+11.4.7 Add "Save" button on each card
+11.4.8 Add GSAP card entrance stagger
+11.5 Results Page (/results)
+11.5.1 Create src/app/(app)/results/page.tsx
+11.5.2 Build filter sidebar (tiers, location, difficulty, min score)
+11.5.3 Build sort bar (best match / company tier)
+11.5.4 Build JobCard component with 3D tilt on hover
+11.5.5 Build MatchScoreRing (SVG, animated fill on mount)
+11.5.6 Build TierBadge, DifficultyBadge, LocationBadge, ATSBadge
+11.5.7 Build One Click Apply button (magnetic hover)
+11.5.8 Add GSAP card stagger entrance (stagger: 0.07s)
+11.5.9 Add "no resume" empty state with upload CTA
+11.5.10 Connect all Convex queries
+11.6 Apply Modal
+11.6.1 Create src/components/jobs/ApplyModal.tsx
+11.6.2 Build modal backdrop + container (GSAP entrance: y:60→0, scale:0.96→1)
+11.6.3 Build step indicator (Generating → Review → Submit)
+11.6.4 Build loading state with animated dots
+11.6.5 Build cover letter textarea with character count
+11.6.6 Implement typewriter animation for cover letter reveal
+11.6.7 Build questions section (textarea per question)
+11.6.8 Build submit button with loading → success state
+11.6.9 Build confetti burst on success (GSAP particles)
+11.6.10 Build error state with fallback "Apply manually" link
+11.6.11 Add focus trap for accessibility
+11.6.12 Add Escape key to close
+11.7 Upload Page (/upload)
+11.7.1 Create src/app/(app)/upload/page.tsx
+11.7.2 Build dropzone with react-dropzone
+11.7.3 Add drag-enter animation (GSAP border glow, icon scale)
+11.7.4 Build progress bar with GSAP animation through phases
+11.7.5 Build profile preview after success (skills pills, education, summary)
+11.7.6 Add GSAP stagger for profile section cards
+11.7.7 Add "Run Matching" CTA at bottom
+11.7.8 Test full flow: drag PDF → parse → show profile → navigate to results
+11.8 Resume Builder (/resume)
+11.8.1 Create src/app/(app)/resume/page.tsx
+11.8.2 Build side-by-side layout: original (left) vs improved (right)
+11.8.3 Build "Improve with AI" button — calls /resume/improve
+11.8.4 Animate improved text typing in (character by character, GSAP)
+11.8.5 Build changes list — show what was changed and why
+11.8.6 Build "Download PDF" button — calls /resume/download
+11.8.7 Build manual edit mode — user can edit improved text
+11.8.8 Test: upload weak resume → verify meaningful improvements
+11.9 Tracker Page (/tracker)
+11.9.1 Create src/app/(app)/tracker/page.tsx
+11.9.2 Set up dnd-kit DndContext with sensors
+11.9.3 Build 5 kanban columns (Applied, Viewed, Interview, Offered, Rejected)
+11.9.4 Build ApplicationCard (draggable) with job info + date
+11.9.5 Implement drag-and-drop status update (Convex mutation on drop)
+11.9.6 Add GSAP column entrance stagger
+11.9.7 Build stats bar (total applied, interview count, offer count, rate)
+11.9.8 Test drag: move card from Applied to Interview → verify Convex updated
+11.10 Analysis Page (/analysis)
+11.10.1 Create src/app/(app)/analysis/page.tsx
+11.10.2 Build tabs: Top Opportunities / Skill Gaps / 30-Day Plan / Dream Companies
+11.10.3 Build Skill Gaps section — horizontal bars with GSAP ScrollTrigger fill
+11.10.4 Build 30-Day Plan — vertical timeline with SVG line draw
+11.10.5 Build Dream Companies cards
+11.10.6 Build Top Opportunities list
+11.10.7 Add "Run Analysis" button — calls /analysis/generate
+11.10.8 Show loading skeleton while analysis runs
+11.11 Interview Page (/interview)
+11.11.1 Create src/app/(app)/interview/page.tsx
+11.11.2 Build job selector — pick which job to interview for
+11.11.3 Build session start — "Start Interview" button
+11.11.4 Build question display — one at a time, large readable text
+11.11.5 Build answer textarea — voice input option (browser speech API)
+11.11.6 Build "Submit Answer" → shows AI grade + feedback
+11.11.7 Build "Next Question" flow
+11.11.8 Build session summary — overall score, breakdown per question
+11.11.9 Save completed session to Convex
+11.12 Settings Page (/settings)
+11.12.1 Create src/app/(app)/settings/page.tsx
+11.12.2 Build email alerts section — keywords, min score, frequency (instant/daily/weekly)
+11.12.3 Build save button → PUT /alerts/preferences
+11.12.4 Build profile section — show parsed resume info, link to re-upload
+11.12.5 Add Clerk account management link (password, connected accounts)
+
+
+PHASE 12 — DEPLOYMENT
+12.1 Backend — Render
+12.1.1 Update render.yaml with correct build + start commands
+12.1.2 Set Root Directory to backend
+12.1.3 Set Python version to 3.11.7
+12.1.4 Add all env vars in Render dashboard
+12.1.5 Set Health Check Path to /health
+12.1.6 Deploy → verify build succeeds → verify /health returns 200
+12.1.7 Manually trigger pipeline → verify jobs appear in Convex
+12.2 Frontend — Vercel
+12.2.1 Push all frontend code to GitHub
+12.2.2 Import project in Vercel → select frontend as root directory
+12.2.3 Add all env vars in Vercel dashboard
+12.2.4 Set NEXT_PUBLIC_API_URL to Render backend URL
+12.2.5 Deploy → verify build succeeds
+12.2.6 Test full flow on production: sign up → upload → results → apply
+12.3 Post-Deploy
+12.3.1 Add custom domain (optional)
+12.3.2 Update FRONTEND_URL in Render env vars
+12.3.3 Update Clerk allowed URLs to include production domain
+12.3.4 Set Resend FROM_EMAIL to a verified domain email
+12.3.5 Test email alerts end-to-end on production
+
+
+PHASE 13 — TESTING
+13.1 Backend Tests
+13.1.1 Test each pipeline fetcher returns > 0 results
+13.1.2 Test normalizer handles missing fields gracefully
+13.1.3 Test PDF parser with normal PDF, image PDF, multi-page PDF
+13.1.4 Test Groq extractor returns valid JSON for 5 different resumes
+13.1.5 Test scoring: high-match resume vs matched job should return > 0.75
+13.1.6 Test apply flow with a dummy Greenhouse test posting (if available)
+13.1.7 Test cover letter is specific (mentions company name, actual skills)
+13.2 Frontend Tests
+13.2.1 Test auth: sign up → sign in → sign out → redirect to landing
+13.2.2 Test upload: drag PDF → see profile → navigate to results
+13.2.3 Test results: filters work → sort works → cards show correct data
+13.2.4 Test apply modal: opens → cover letter types out → questions show → submit
+13.2.5 Test tracker: drag card from Applied → Interview → Convex updated
+13.2.6 Test on mobile viewport (375px) — all pages usable
+13.2.7 Test with prefers-reduced-motion: animations replaced with fades
+
+
+SECTION 6 — BUILD ORDER
+Week 1 (Days 1-7)
+
+  Day 1:  Phase 0 — All environment setup + accounts
+
+  Day 2:  Phase 1 — Convex schema + all functions
+
+  Day 3:  Phase 2 — Job pipeline (SimplifyJobs + Remotive + Arbeitnow)
+
+  Day 4:  Phase 3 — Auth (Clerk middleware + sign-in/up pages)
+
+  Day 5:  Phase 4 — Resume pipeline (PDF → Groq → embed)
+
+  Day 6:  Phase 5 — Matching engine (score + enrich)
+
+  Day 7:  Phase 6 — One-click apply (all 3 ATS platforms)
+
+Week 2 (Days 8-14)
+
+  Day 8:  Phase 7 — AI Resume Builder
+
+  Day 9:  Phase 8 — Mock Interview
+
+  Day 10: Phase 9 — Analysis Engine
+
+  Day 11: Phase 10 — Email Alerts
+
+  Day 12: Phase 11.1-11.4 — Landing + Shell + Dashboard + Job Board
+
+  Day 13: Phase 11.5-11.7 — Results + Apply Modal + Upload
+
+  Day 14: Phase 11.8-11.12 — Resume Builder + Tracker + Analysis + Interview + Settings
+
+Week 3 (Days 15-18)
+
+  Day 15: Phase 12 — Deploy to Render + Vercel
+
+  Day 16: Phase 13 — Full testing + bug fixes
+
+  Day 17: Polish — animations, mobile, edge cases
+
+  Day 18: Launch
+
+
+SECTION 7 — DATA SOURCE COMPARISON TABLE
+Source
+Type
+Auth
+Cost
+Volume
+Update
+Best For
+SimplifyJobs Internships
+GitHub JSON
+None
+Free
+~700
+Hourly
+CS students, summer internships
+SimplifyJobs New Grad
+GitHub JSON
+None
+Free
+~500
+3x daily
+Fresh grads, full-time entry level
+Remotive API
+REST API
+None
+Free
+~400
+Daily
+Remote-only jobs
+Arbeitnow API
+REST API
+None
+Free
+~300
+Daily
+Visa sponsorship jobs
+Greenhouse API
+REST API
+None
+Free
+Unlimited
+On-demand
+One-click apply (500+ companies)
+Lever API
+REST API
+None
+Free
+Unlimited
+On-demand
+One-click apply (200+ companies)
+Ashby API
+REST API
+None
+Free
+Unlimited
+On-demand
+One-click apply (150+ companies)
+
+
+
+SECTION 8 — FEATURE COMPARISON: ATLAS vs COMPETITORS
+Feature
+ATLAS
+Interndock
+Simplify
+LinkedIn
+Indeed
+Free job data
+✅
+✅
+✅
+❌
+❌
+Semantic matching
+✅
+❌
+❌
+Partial
+❌
+Ranked results
+✅
+❌
+❌
+❌
+❌
+One-click apply (API)
+✅
+❌
+✅ (extension)
+❌
+❌
+AI cover letter
+✅
+✅
+❌
+❌
+❌
+Mock interview
+✅
+✅
+❌
+❌
+❌
+AI resume builder
+✅
+✅
+❌
+❌
+❌
+Skill gap analysis
+✅
+❌
+❌
+❌
+❌
+Application tracker
+✅
+✅
+❌
+❌
+❌
+Visa sponsorship filter
+✅
+❌
+❌
+❌
+❌
+Email alerts
+✅
+✅
+✅
+✅
+✅
+Dark UI
+✅
+❌
+❌
+❌
+❌
+Open source
+✅
+❌
+❌
+❌
+❌
+
+
+
+SECTION 9 — ENV VARS CHECKLIST
+Backend .env
+GROQ_API_KEY=
+
+GEMINI_API_KEY=           (fallback LLM)
+
+RESEND_API_KEY=
+
+FROM_EMAIL=
+
+CONVEX_URL=               (HTTP API URL for backend → Convex calls)
+
+CONVEX_DEPLOY_KEY=
+
+CLERK_SECRET_KEY=
+
+CLERK_JWKS_URL=
+
+CLERK_ISSUER=
+
+ENVIRONMENT=production
+
+FRONTEND_URL=
+
+SECRET_KEY=               (auto-generated in render.yaml)
+Frontend .env.local
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
+
+CLERK_SECRET_KEY=
+
+NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
+
+NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
+
+NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=/dashboard
+
+NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/dashboard
+
+NEXT_PUBLIC_CONVEX_URL=
+
+NEXT_PUBLIC_API_URL=https://atlas-api-xxxx.onrender.com
+

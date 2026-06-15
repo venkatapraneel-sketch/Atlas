@@ -1,0 +1,65 @@
+name: Run python unit tests
+
+on:  
+  pull_request:
+    paths:
+      - '**.py'
+      - '**.yml'
+    branches:
+      - main  # Change this to match your default branch
+  push:
+     paths:
+      - '**.py'
+      - '**.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: none
+      attestations: none
+      checks: none
+      contents: read
+      deployments: none
+      id-token: none
+      issues: none
+      discussions: none
+      packages: none
+      pages: none
+      pull-requests: none
+      repository-projects: none
+      security-events: none
+      statuses: none      
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env file
+        uses: SpicyPizza/create-envfile@v2.0.3
+        with:
+          envkey_GOOGLE_SCOPES: '["https://www.googleapis.com/auth/gmail.readonly", "openid"]'
+          envkey_COOKIE_SECRET: your-random-secret-here
+          envkey_GOOGLE_API_KEY: your-api-key-here
+          envkey_IPINFO-TOKEN: your-ipinfo-token-here
+          envkey_STRIPE_SECRET_KEY: your-api-key-here
+          envkey_GOOGLE_CLIENT_REDIRECT_URI: http://localhost:8000/auth/google
+          envkey_ENV: dev
+          envkey_DATABASE_URL: postgresql://postgres:postgres@db:5432/jobseeker_analytics
+          envkey_APP_URL: http://localhost:3000
+          directory: backend
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'  # Set your Python version
+
+      - name: Create static directory
+        run: mkdir -p backend/static
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt  # Adjust if needed
+
+      - name: Run Pytest
+        run: | 
+          # Load environment variables from .env file
+          python -m dotenv --file backend/.env run -- pytest --maxfail=5 --disable-warnings

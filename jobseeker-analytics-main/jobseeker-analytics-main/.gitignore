@@ -1,0 +1,77 @@
+# General
+.DS_Store
+*.pem
+*.py[cod]
+.vscode/
+*.csv
+*.txt
+!robots.txt
+credentials.json
+.venv/
+venv/
+__pycache__/
+.idea/
+
+# Ignore all .env files
+.env
+.env.*
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# Backend (FastAPI)
+backend/__pycache__/
+backend/.venv/
+backend/venv/
+backend/venv*
+backend/.mypy_cache/
+backend/.pytest_cache/
+backend/.env
+backend/credentials.json
+backend/token.json
+backend/*.db
+backend/*.csv
+backend/data/
+backend/.vscode/
+
+# Alembic-specific excludes
+# Nothing to exclude as database migration files should be committed
+
+# Local configuration overrides (if you have them)
+alembic.local.ini
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.pnp
+frontend/.pnp.*
+frontend/.yarn/*
+!frontend/.yarn/patches
+!frontend/.yarn/plugins
+!frontend/.yarn/releases
+!frontend/.yarn/versions
+frontend/coverage/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.vercel
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
+frontend/playwright-report/
+
+# Dependencies
+node_modules/
+.pnpm-debug.log*
+
+# Testing
+/coverage
+frontend/test-results
+
+# Production
+/build
+
+# Training Data
+training_*
