@@ -1,41 +1,58 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Dependencies
+node_modules/
+**/node_modules/
+venv/
+**/venv/
+.next/
+**/.next/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+.expo/
+**/.expo/
+dist/
+**/dist/
 
-# dependencies
-/node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
+# Local environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+**/.env
+**/.env.local
+**/.env.development.local
+**/.env.test.local
+**/.env.production.local
 
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
-.DS_Store
-*.pem
-
-# debug
+# Logs
+*.log
+**/*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-.pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
+# IDE and OS files
+.gemini/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
 
-# vercel
-.vercel
+# Reference repositories (Audited candidate folders)
+Auto_Jobs_Applier_AIHawk-main/
+JobSpy-main/
+New-Grad-Positions-dev/
+Resume-Matcher-main/
+Summer2026-Internships-dev/
+auto-apply-bot-main/
+internship-scraper-main/
+jobseeker-analytics-main/
+jobsync-main/
 
-# typescript
-*.tsbuildinfo
-next-env.d.ts
