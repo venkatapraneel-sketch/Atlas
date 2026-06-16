@@ -103,3 +103,11 @@ export const getDownloadUrl = query({
     return await ctx.storage.getUrl(args.storageId);
   },
 });
+
+export const listAll = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("resumes").collect();
+  },
+});
+

@@ -228,7 +228,21 @@ async def run_matching(
                     "missingSkills": match_intel.gapAnalysis.topMissingSkills,
                     "difficulty": match_intel.difficulty,
                     "tailoredResumeId": req.resumeId,
-                    **match_payload
+                    
+                    "confidence": match_intel.confidence,
+                    "fitExplanation": match_intel.explanation,
+                    "breakdown": match_payload.get("breakdown"),
+                    "skillsComparison": match_payload.get("skillsComparison"),
+                    "alignments": match_payload.get("alignments"),
+                    "gapAnalysis": match_payload.get("gapAnalysis"),
+                    "careerAlignment": match_payload.get("careerAlignment"),
+                    
+                    "algorithmVersion": match_intel.metadata.algorithmVersion,
+                    "weightsVersion": match_intel.metadata.weightsVersion,
+                    "profileVersion": match_intel.metadata.profileVersion,
+                    "jobVersion": match_intel.metadata.jobVersion,
+                    "processingTimeMs": match_intel.metadata.processingTimeMs,
+                    "cacheStatus": match_intel.metadata.cacheStatus,
                 }
                 
                 await call_convex("mutation", "matching:upsertMatch", _strip_nulls(db_payload))
@@ -376,7 +390,21 @@ async def refresh_match(
         "missingSkills": match_intel.gapAnalysis.topMissingSkills,
         "difficulty": match_intel.difficulty,
         "tailoredResumeId": resume_id,
-        **match_payload
+        
+        "confidence": match_intel.confidence,
+        "fitExplanation": match_intel.explanation,
+        "breakdown": match_payload.get("breakdown"),
+        "skillsComparison": match_payload.get("skillsComparison"),
+        "alignments": match_payload.get("alignments"),
+        "gapAnalysis": match_payload.get("gapAnalysis"),
+        "careerAlignment": match_payload.get("careerAlignment"),
+        
+        "algorithmVersion": match_intel.metadata.algorithmVersion,
+        "weightsVersion": match_intel.metadata.weightsVersion,
+        "profileVersion": match_intel.metadata.profileVersion,
+        "jobVersion": match_intel.metadata.jobVersion,
+        "processingTimeMs": match_intel.metadata.processingTimeMs,
+        "cacheStatus": match_intel.metadata.cacheStatus,
     }
     await call_convex("mutation", "matching:upsertMatch", _strip_nulls(db_payload))
     

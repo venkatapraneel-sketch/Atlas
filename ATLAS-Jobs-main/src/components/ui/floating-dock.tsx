@@ -16,7 +16,7 @@ import {
   useTransform,
 } from "motion/react";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 
 export const FloatingDock = ({
   items,
@@ -29,6 +29,15 @@ export const FloatingDock = ({
   mobileClassName?: string;
   position?: "top" | "bottom";
 }) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return <div className="h-16" />;
+  }
+
   return (
     <>
       <FloatingDockDesktop items={items} className={desktopClassName} position={position} />
