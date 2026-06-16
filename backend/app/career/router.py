@@ -15,7 +15,9 @@ from app.schemas.career import (
     SubmitInterviewAnswersRequest,
     CareerAnalyticsModel,
     CareerRecommendationModel,
-    OpportunityRadarAlert
+    OpportunityRadarAlert,
+    FollowUpEmailModel,
+    GenerateFollowUpEmailRequest
 )
 
 logger = logging.getLogger(__name__)
@@ -277,3 +279,17 @@ async def get_company_intelligence(
         raise HTTPException(status_code=404, detail="Company not found")
         
     return await orchestrator.company_service.resolve_intelligence(company)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# FOLLOW UP EMAIL ENDPOINTS
+# ──────────────────────────────────────────────────────────────────────────────
+
+@router.post("/follow-up/generate", response_model=FollowUpEmailModel)
+async def generate_follow_up_email(
+    req: GenerateFollowUpEmailRequest,
+    payload: dict = Depends(verify_token)
+):
+    clerk_id = payload.get("sub")
+    if not clerk_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    return await orchestrator.generate_follow_up_email(clerk_id, req.jobId, req.stage)

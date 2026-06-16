@@ -14,7 +14,8 @@ from app.schemas.career import (
     InterviewAnswer,
     OptimizeResumeResponse,
     CareerAnalyticsModel,
-    OpportunityRadarAlert
+    OpportunityRadarAlert,
+    FollowUpEmailModel
 )
 
 from app.career.resume_opt import ResumeOptimizationService
@@ -24,6 +25,7 @@ from app.career.company import CompanyIntelligenceService
 from app.career.recommendation import CareerRecommendationService
 from app.career.analytics import CareerAnalyticsService
 from app.career.opportunity import OpportunityRadarService
+from app.career.follow_up import FollowUpEmailService
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,7 @@ class CareerCopilotOrchestrator:
         self.recommendation_service = CareerRecommendationService()
         self.analytics_service = CareerAnalyticsService()
         self.opportunity_service = OpportunityRadarService()
+        self.follow_up_service = FollowUpEmailService()
 
     async def get_candidate_context(self, clerk_id: str) -> Tuple[CandidateIntelligence, str]:
         """Fetch candidate intelligence and resume context from Convex."""
@@ -286,3 +289,14 @@ class CareerCopilotOrchestrator:
         await call_convex("mutation", "career:upsertCareerProfile", _strip_nulls(profile_data))
 
         return profile_data
+
+    async def generate_follow_up_email(self, clerk_id: str, job_id: str, stage: str = "post_apply") -> FollowUpEmailModel:
+        """Draft a grounded follow-up email for a job application stage."""
+        candidate, _ = await self.get_candidate_context(clerk_id)
+
+        job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
+        if not job_intel_dict:
+            raise HTTPException(status_code=404, detail="Job intelligence not found")
+        job_intel = JobIntelligence.model_validate(job_intel_dict)
+
+        return await self.follow_up_service.generate(candidate, job_intel, stage)

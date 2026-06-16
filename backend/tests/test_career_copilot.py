@@ -337,3 +337,50 @@ def test_generate_interview_endpoint():
             )
             assert response.status_code == 200
             assert "questions" in response.json()
+
+def test_follow_up_service(mock_candidate, mock_job):
+    from app.career.follow_up import FollowUpEmailService
+    service = FollowUpEmailService()
+    with patch("app.career.follow_up.completion") as mock_comp:
+        mock_comp.return_value.choices = [
+            MagicMock(message=MagicMock(content="Subject: Following up\n\nDear Stripe Team, following up..."))
+        ]
+        import anyio
+        res = anyio.run(service.generate, mock_candidate, mock_job, "post_apply")
+        assert "Following up" in res.subject
+        assert "Dear Stripe Team" in res.content
+
+def test_generate_follow_up_endpoint():
+    with patch("app.career.service.call_convex", new_callable=AsyncMock) as mock_cc:
+        mock_cc.side_effect = lambda endpoint_type, path, args: {
+            "users:getUserByClerkId": {"_id": "user_123"},
+            "profiles:getVerified": {"resumeId": "resume_123"},
+            "matching:getCandidateIntelligence": {
+                "userId": "user_123", "resumeId": "resume_123", "careerSummary": "",
+                "seniorityEstimate": "mid", "experienceYears": 2.0, "location": "",
+                "careerDomains": [], "specializationAreas": [],
+                "experienceTimeline": {"totalMonths": 24, "intervals": [], "gaps": []},
+                "resumeQuality": {"score": 80, "completeness": 0.8, "experienceQuality": 0.8, "projectQuality": 0.8, "leadershipQuality": 0.8, "educationQuality": 0.8, "certificationCoverage": 0.8, "skillsCoverage": 0.8, "improvementFeedback": []},
+                "canonicalSkills": [], "createdAt": 1718000000.0
+            },
+            "matching:getJobIntelligence": {
+                "jobId": "job_123", "title": "SWE", "company": "Company", "location": "",
+                "requiredSkills": [], "preferredSkills": [],
+                "educationRequirements": {"degreeRequired": "none", "fieldOfStudy": [], "details": ""},
+                "experienceRequirements": {"minYears": 2.0, "seniorityRequired": "mid", "details": ""},
+                "legalRequirements": {"workAuthorizationRequired": "unspecified", "sponsorshipAvailable": False},
+                "remotePolicy": "remote", "responsibilities": [], "createdAt": 1718000000.0
+            }
+        }.get(path)
+
+        with patch("app.career.follow_up.completion") as mock_comp:
+            mock_comp.return_value.choices = [MagicMock(message=MagicMock(content="Subject: Follow Up\n\nBody content"))]
+            
+            response = client.post(
+                "/api/career/follow-up/generate",
+                json={"jobId": "job_123", "stage": "post_apply"},
+                headers={"Authorization": "Bearer dummy"}
+            )
+            assert response.status_code == 200
+            assert "subject" in response.json()
+

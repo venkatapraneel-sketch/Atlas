@@ -130,3 +130,11 @@ class IngestCompanyDetailsRequest(BaseModel):
     hiringTrend: str
     activeOpeningsCount: int
     technologyStack: List[str]
+
+class FollowUpEmailModel(BaseModel):
+    subject: str
+    content: str
+
+class GenerateFollowUpEmailRequest(BaseModel):
+    jobId: str
+    stage: str = "post_apply"
