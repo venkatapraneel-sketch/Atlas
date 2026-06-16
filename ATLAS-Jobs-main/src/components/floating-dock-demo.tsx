@@ -40,6 +40,15 @@ export default function FloatingDockDemo() {
       href: "/results",
     },
     {
+      title: "Career",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+          Career
+        </span>
+      ),
+      href: "/career",
+    },
+    {
       title: "Tracker",
       icon: (
         <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">

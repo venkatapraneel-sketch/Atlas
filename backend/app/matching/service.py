@@ -277,6 +277,7 @@ class MatchingCoordinator:
         )
 
         return MatchIntelligence(
+            jobId=job.jobId,
             score=final_score,
             confidence=confidence,
             difficulty=difficulty_tier.lower().replace(" ", "_"),

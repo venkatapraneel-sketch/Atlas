@@ -290,6 +290,7 @@ class MatchMetadata(BaseModel):
     cacheStatus: str
 
 class MatchIntelligence(BaseModel):
+    jobId: Optional[str] = None
     score: float
     confidence: float
     difficulty: str

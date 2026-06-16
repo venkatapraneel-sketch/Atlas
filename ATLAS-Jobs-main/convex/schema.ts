@@ -420,4 +420,144 @@ surroundingTextSpan: v.string(),
     updatedAt: v.number(),
   })
   .index("by_userId", ["userId"]),
+
+  career_profiles: defineTable({
+    userId: v.id("users"),
+    overallCareerScore: v.number(),
+    atsScore: v.number(),
+    resumeQuality: v.number(),
+    interviewReadiness: v.number(),
+    careerHealth: v.number(),
+    profileCompleteness: v.number(),
+    updatedAt: v.number(),
+  })
+  .index("by_userId", ["userId"]),
+
+  resume_versions: defineTable({
+    userId: v.id("users"),
+    resumeId: v.id("resumes"),
+    baseResumeId: v.id("resumes"),
+    versionName: v.string(),
+    createdFrom: v.string(), // "manual_upload" | "optimized"
+    targetCompany: v.optional(v.string()),
+    targetJob: v.optional(v.string()),
+    optimizationHistory: v.array(
+      v.object({
+        field: v.string(),
+        original: v.string(),
+        suggested: v.string(),
+        accepted: v.boolean(),
+      })
+    ),
+    createdAt: v.number(),
+    isActive: v.boolean(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_resumeId", ["resumeId"]),
+
+  cover_letters: defineTable({
+    userId: v.id("users"),
+    jobId: v.id("jobs"),
+    companyId: v.optional(v.id("companies")),
+    template: v.string(),
+    content: v.string(),
+    version: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_jobId", ["jobId"])
+  .index("by_userId_jobId", ["userId", "jobId"]),
+
+  interview_sessions: defineTable({
+    userId: v.id("users"),
+    jobId: v.id("jobs"),
+    companyId: v.optional(v.id("companies")),
+    questions: v.array(
+      v.object({
+        id: v.string(),
+        question: v.string(),
+        type: v.string(), // "behavioral" | "technical" | "resume" | "project" | "company" | "role"
+        difficulty: v.string(), // "easy" | "medium" | "hard"
+        whyAsked: v.string(),
+        idealAnswerStructure: v.string(),
+        hint: v.string(),
+      })
+    ),
+    answers: v.optional(
+      v.array(
+        v.object({
+          questionId: v.string(),
+          answerText: v.string(),
+        })
+      )
+    ),
+    feedback: v.optional(
+      v.array(
+        v.object({
+          questionId: v.string(),
+          score: v.number(),
+          comments: v.string(),
+          strengths: v.array(v.string()),
+          weaknesses: v.array(v.string()),
+        })
+      )
+    ),
+    readinessScore: v.optional(v.number()),
+    weakAreas: v.optional(v.array(v.string())),
+    createdAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_jobId", ["jobId"])
+  .index("by_userId_jobId", ["userId", "jobId"]),
+
+  career_recommendations: defineTable({
+    userId: v.id("users"),
+    recommendationType: v.string(), // "resume" | "skill" | "project" | "course" | "certification" | "networking" | "experience"
+    priority: v.string(), // "high" | "medium" | "low"
+    reason: v.string(),
+    confidence: v.number(),
+    expectedImpact: v.string(),
+    status: v.string(), // "pending" | "completed" | "dismissed"
+    createdAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_status", ["status"])
+  .index("by_userId_status", ["userId", "status"]),
+
+  career_analytics: defineTable({
+    userId: v.id("users"),
+    applications: v.number(),
+    responses: v.number(),
+    interviews: v.number(),
+    offers: v.number(),
+    acceptances: v.number(),
+    resumeVersions: v.number(),
+    profileGrowth: v.number(),
+    skillGrowth: v.number(),
+    historicalMetrics: v.array(
+      v.object({
+        date: v.number(),
+        careerScore: v.number(),
+        resumeScore: v.number(),
+        applications: v.number(),
+        interviews: v.number(),
+      })
+    ),
+    updatedAt: v.number(),
+  })
+  .index("by_userId", ["userId"]),
+
+  opportunity_radar: defineTable({
+    userId: v.id("users"),
+    jobId: v.id("jobs"),
+    reason: v.string(),
+    scoreIncrease: v.number(),
+    newSkillsUnlocked: v.array(v.string()),
+    createdAt: v.number(),
+    seen: v.boolean(),
+    dismissed: v.boolean(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_userId_seen", ["userId", "seen"]),
 });
