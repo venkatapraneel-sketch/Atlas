@@ -9,6 +9,8 @@
  */
 
 import type * as applications from "../applications.js";
+import type * as companies from "../companies.js";
+import type * as ingestionRuns from "../ingestionRuns.js";
 import type * as jobs from "../jobs.js";
 import type * as processingJobs from "../processingJobs.js";
 import type * as profiles from "../profiles.js";
@@ -23,6 +25,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   applications: typeof applications;
+  companies: typeof companies;
+  ingestionRuns: typeof ingestionRuns;
   jobs: typeof jobs;
   processingJobs: typeof processingJobs;
   profiles: typeof profiles;

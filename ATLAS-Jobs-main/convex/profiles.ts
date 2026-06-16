@@ -35,6 +35,22 @@ export const createDraft = mutation({
       await ctx.db.delete(existingProfile._id);
     }
 
+    // Invalidate candidate intelligence and matches when profile draft is created
+    const existingIntel = await ctx.db
+      .query("candidate_intelligence")
+      .withIndex("by_resumeId", (q) => q.eq("resumeId", args.resumeId))
+      .unique();
+    if (existingIntel) {
+      await ctx.db.delete(existingIntel._id);
+    }
+    const existingMatches = await ctx.db
+      .query("job_matches")
+      .withIndex("by_userId", (q) => q.eq("userId", resume.userId))
+      .collect();
+    for (const match of existingMatches) {
+      await ctx.db.delete(match._id);
+    }
+
     const profile = args.profile;
     const profileId = await ctx.db.insert("candidate_profiles", {
       userId: resume.userId,
@@ -120,6 +136,25 @@ export const updateDraft = mutation({
   handler: async (ctx, args) => {
     const { profileId, ...fields } = args;
     await ctx.db.patch(profileId, fields);
+
+    // Invalidate candidate intelligence and cached matches
+    const profile = await ctx.db.get(profileId);
+    if (profile) {
+      const existingIntel = await ctx.db
+        .query("candidate_intelligence")
+        .withIndex("by_resumeId", (q) => q.eq("resumeId", profile.resumeId))
+        .unique();
+      if (existingIntel) {
+        await ctx.db.delete(existingIntel._id);
+      }
+      const existingMatches = await ctx.db
+        .query("job_matches")
+        .withIndex("by_userId", (q) => q.eq("userId", profile.userId))
+        .collect();
+      for (const match of existingMatches) {
+        await ctx.db.delete(match._id);
+      }
+    }
   },
 });
 
@@ -140,5 +175,32 @@ export const verify = mutation({
     await ctx.db.patch(profile.resumeId, {
       status: "verified",
     });
+
+    // Invalidate candidate intelligence and cached matches on verification
+    const existingIntel = await ctx.db
+      .query("candidate_intelligence")
+      .withIndex("by_resumeId", (q) => q.eq("resumeId", profile.resumeId))
+      .unique();
+    if (existingIntel) {
+      await ctx.db.delete(existingIntel._id);
+    }
+    const existingMatches = await ctx.db
+      .query("job_matches")
+      .withIndex("by_userId", (q) => q.eq("userId", profile.userId))
+      .collect();
+    for (const match of existingMatches) {
+      await ctx.db.delete(match._id);
+    }
   },
 });
+
+export const getByResumeId = query({
+  args: { resumeId: v.id("resumes") },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("candidate_profiles")
+      .withIndex("by_resumeId", (q) => q.eq("resumeId", args.resumeId))
+      .unique();
+  },
+});
+

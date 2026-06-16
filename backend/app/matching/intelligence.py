@@ -1,0 +1,433 @@
+import re
+import time
+import logging
+from typing import Dict, Any, List, Optional
+from litellm import completion
+from pydantic import BaseModel, Field
+
+from app.schemas.matching import (
+    CandidateIntelligence,
+    JobIntelligence,
+    CanonicalSkill,
+    ExperienceTimeline,
+    TimelineInterval,
+    TimelineGap,
+    ResumeQualityMetrics,
+    JobSkill,
+    EducationRequirements,
+    ExperienceRequirements,
+    LegalRequirements,
+    SalaryBounds,
+    AlgorithmConfig,
+    CandidateEducation,
+    CandidateProject,
+    CandidateLeadership,
+    CandidateCertification
+)
+
+logger = logging.getLogger(__name__)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Pydantic Schemas for LLM Extraction Structured Outputs
+# ──────────────────────────────────────────────────────────────────────────────
+
+class ExtractedSkill(BaseModel):
+    name: str = Field(..., description="Name of the skill, e.g., Python")
+    category: str = Field(..., description="Category of the skill, e.g., Programming Languages")
+    isCritical: bool = Field(default=False, description="True if marked as mandatory / must-have in text")
+    surroundingTextSpan: str = Field(..., description="Exact context snippet containing the keyword")
+
+class ExtractedEducation(BaseModel):
+    degreeRequired: str = Field(default="none", description="none | bachelors | masters | phd")
+    fieldOfStudy: List[str] = Field(default_factory=list, description="e.g., ['Computer Science', 'Mathematics']")
+    details: str = Field(default="", description="Any details about education")
+
+class ExtractedExperience(BaseModel):
+    minYears: float = Field(default=0.0, description="Minimum years of experience required")
+    seniorityRequired: str = Field(default="entry", description="intern | entry | mid | senior | lead")
+    details: str = Field(default="", description="Any details about experience")
+
+class ExtractedLegal(BaseModel):
+    workAuthorizationRequired: str = Field(default="unspecified", description="us_citizen | green_card | unspecified")
+    sponsorshipAvailable: bool = Field(default=False, description="True if sponsorship is available")
+
+class ExtractedSalary(BaseModel):
+    min: Optional[float] = None
+    max: Optional[float] = None
+    currency: str = "USD"
+    interval: str = "yearly"
+
+class JobIntelligenceExtractionSchema(BaseModel):
+    requiredSkills: List[ExtractedSkill] = []
+    preferredSkills: List[ExtractedSkill] = []
+    educationRequirements: ExtractedEducation = Field(default_factory=ExtractedEducation)
+    experienceRequirements: ExtractedExperience = Field(default_factory=ExtractedExperience)
+    legalRequirements: ExtractedLegal = Field(default_factory=ExtractedLegal)
+    remotePolicy: str = Field(default="onsite", description="remote | hybrid | onsite")
+    employmentType: str = Field(default="full-time", description="full-time | part-time | internship | contract")
+    salaryRange: Optional[ExtractedSalary] = None
+    responsibilities: List[str] = []
+
+
+EXTRACT_JOB_INTEL_PROMPT = """You are a factual entity extractor. Parse the job description into a structured JobIntelligence model.
+Strictly adhere to the following rules:
+1. Required Skills: Extract skills mentioned as mandatory or must-have. For each, specify name, category, isCritical=True, and the exact surrounding text span.
+2. Preferred Skills: Extract skills mentioned as optional, nice-to-have, or desired. For each, specify name, category, isCritical=False, and the exact surrounding text span.
+3. Education Requirements: Extract degree level (none | bachelors | masters | phd), fields of study (e.g. ['Computer Science']), and any details.
+4. Experience Requirements: Extract minYears of experience needed (default to 0.0) and required seniority level (intern | entry | mid | senior | lead).
+5. Legal Requirements: Extract required work authorization (us_citizen | green_card | unspecified) and whether sponsorship is available (true/false).
+6. Remote Policy: Classify remote policy as 'remote', 'hybrid', or 'onsite'.
+7. Employment Type: Classify employment type as 'full-time', 'part-time', 'internship', or 'contract'.
+8. Salary Bounds: Extract salary details if present (min, max, currency, interval).
+9. Responsibilities: Extract a list of core responsibilities.
+
+Job Title: {title}
+Company: {company}
+Job Description:
+---
+{description}
+---
+"""
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Candidate Intelligence Deterministic Compiler
+# ──────────────────────────────────────────────────────────────────────────────
+
+def extract_location_from_text(text: str) -> str:
+    """Helper to deterministically extract location from text using simple regex."""
+    if not text:
+        return "San Francisco, CA"
+    # Look for City, State pattern (e.g., Portland, OR) in first 1000 characters
+    snippet = text[:1000]
+    match = re.search(r'\b([A-Z][a-zA-Z\s.]+),\s*([A-Z]{2})\b', snippet)
+    if match:
+        return f"{match.group(1).strip()}, {match.group(2).strip()}"
+    return "San Francisco, CA"
+
+def compile_candidate_intelligence(
+    profile_dict: Dict[str, Any],
+    raw_resume_text: str,
+    user_id: str,
+    resume_id: str
+) -> CandidateIntelligence:
+    """
+    Deterministically compiles CandidateIntelligence from the candidate profile draft
+    saved in the database and the raw resume text.
+    No LLM is called during this compilation.
+    """
+    summary = profile_dict.get("summary") or ""
+    exp_years = float(profile_dict.get("experienceYears") or 0.0)
+    
+    # Estimate seniority
+    if exp_years < 1.0:
+        seniority = "intern"
+    elif exp_years < 3.0:
+        seniority = "junior"
+    elif exp_years < 6.0:
+        seniority = "mid"
+    elif exp_years < 10.0:
+        seniority = "senior"
+    else:
+        seniority = "lead"
+
+    # Extract location
+    location = extract_location_from_text(raw_resume_text)
+
+    # Classify domains
+    domains = []
+    summary_lower = summary.lower()
+    
+    # Skills aggregation
+    all_skills_lower = []
+    for skill_group in profile_dict.get("skills", []):
+        all_skills_lower.extend([s.lower().strip() for s in skill_group.get("skills", [])])
+    skills_str = " ".join(all_skills_lower)
+
+    if any(k in summary_lower or k in skills_str for k in ["backend", "django", "flask", "fastapi", "spring boot", "node.js"]):
+        domains.append("backend")
+    if any(k in summary_lower or k in skills_str for k in ["frontend", "react", "angular", "vue", "typescript", "javascript", "css", "html"]):
+        domains.append("frontend")
+    if "fullstack" in summary_lower or "full-stack" in summary_lower or ("backend" in domains and "frontend" in domains):
+        domains.append("fullstack")
+    if any(k in summary_lower or k in skills_str for k in ["machine learning", "ml", "pytorch", "tensorflow", "nlp", "computer vision"]):
+        domains.append("ml")
+    if any(k in summary_lower or k in skills_str for k in ["devops", "docker", "kubernetes", "terraform", "jenkins"]):
+        domains.append("devops")
+    if any(k in summary_lower or k in skills_str for k in ["data engineer", "spark", "hadoop", "kafka"]):
+        domains.append("data")
+    if any(k in summary_lower or k in skills_str for k in ["ios", "android", "flutter", "react native", "swift"]):
+        domains.append("mobile")
+    if any(k in summary_lower or k in skills_str for k in ["security", "cybersecurity", "penetration", "encryption"]):
+        domains.append("security")
+        
+    if not domains:
+        domains = ["fullstack"]
+
+    # Specialization areas
+    specs = []
+    if "distributed systems" in summary_lower:
+        specs.append("distributed systems")
+    if "cloud native" in summary_lower:
+        specs.append("cloud native")
+    if "ui/ux" in summary_lower:
+        specs.append("ui/ux")
+        
+    # Standard quality metrics calculation
+    completeness = 0.0
+    if summary: completeness += 0.25
+    if profile_dict.get("education"): completeness += 0.25
+    if profile_dict.get("skills"): completeness += 0.25
+    if profile_dict.get("projects"): completeness += 0.25
+
+    quality = ResumeQualityMetrics(
+        score=int(completeness * 100),
+        completeness=completeness,
+        experienceQuality=0.85 if exp_years > 0 else 0.0,
+        projectQuality=0.80 if profile_dict.get("projects") else 0.0,
+        leadershipQuality=0.80 if profile_dict.get("leadership") else 0.0,
+        educationQuality=0.85 if profile_dict.get("education") else 0.0,
+        certificationCoverage=0.80 if profile_dict.get("certifications") else 0.0,
+        skillsCoverage=0.85 if profile_dict.get("skills") else 0.0,
+        improvementFeedback=[]
+    )
+
+    # Experience timeline
+    intervals = []
+    timeline = ExperienceTimeline(
+        totalMonths=int(exp_years * 12),
+        intervals=intervals,
+        gaps=[]
+    )
+
+    # Resolve taxonomy skills
+    canonical_skills = []
+    config = AlgorithmConfig()
+    for group in profile_dict.get("skills", []):
+        category = group.get("category", "")
+        skills_list = group.get("skills", [])
+        for sk in skills_list:
+            clean_name = sk.strip().lower()
+            norm_name = config.synonyms.get(clean_name, sk.strip())
+            
+            # Find matching category in config taxonomy
+            matched_category = None
+            for cat, kw_list in config.taxonomy.items():
+                if norm_name.lower() in [k.lower() for k in kw_list]:
+                    matched_category = cat
+                    break
+                    
+            canonical_skills.append(CanonicalSkill(
+                name=norm_name,
+                category=matched_category or category or "Developer Tools",
+                confidence=1.0,
+                extractionSource="profile.skills",
+                surroundingTextSpan=sk,
+                extractionMethod="regex_taxonomy"
+            ))
+
+    # Map profile sub-models
+    education = []
+    for edu in profile_dict.get("education", []):
+        education.append(CandidateEducation(
+            institution=edu.get("institution") or "",
+            degree=edu.get("degree") or "",
+            fieldOfStudy=edu.get("fieldOfStudy") or "",
+            years=edu.get("years") or "",
+            gpa=edu.get("gpa")
+        ))
+        
+    projects = []
+    for proj in profile_dict.get("projects", []):
+        projects.append(CandidateProject(
+            name=proj.get("name") or "",
+            description=proj.get("description") or [],
+            technologies=proj.get("technologies") or [],
+            url=proj.get("url")
+        ))
+        
+    leadership = []
+    for lead in profile_dict.get("leadership", []) or []:
+        leadership.append(CandidateLeadership(
+            organization=lead.get("organization") or "",
+            role=lead.get("role") or "",
+            years=lead.get("years") or "",
+            description=lead.get("description") or []
+        ))
+        
+    certifications = []
+    for cert in profile_dict.get("certifications", []) or []:
+        certifications.append(CandidateCertification(
+            name=cert.get("name") or "",
+            issuer=cert.get("issuer") or "",
+            date=cert.get("date"),
+            credentialId=cert.get("credentialId")
+        ))
+
+    return CandidateIntelligence(
+        userId=user_id,
+        resumeId=resume_id,
+        careerSummary=summary,
+        seniorityEstimate=seniority,
+        experienceYears=exp_years,
+        location=location,
+        careerDomains=domains,
+        specializationAreas=specs,
+        experienceTimeline=timeline,
+        resumeQuality=quality,
+        canonicalSkills=canonical_skills,
+        education=education,
+        projects=projects,
+        leadership=leadership,
+        certifications=certifications,
+        employmentPreferences=["full-time", "internship"],
+        createdAt=time.time()
+    )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job Intelligence LLM Extractor (With Fallback)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def fallback_extract_job_intelligence(job_id: str, title: str, company: str, description: str) -> JobIntelligence:
+    """Fallback parser if LLM extraction fails."""
+    logger.info(f"Using rule-based fallback job intelligence extraction for job: {title}")
+    
+    desc_lower = description.lower()
+    
+    # Simple remote check
+    if any(k in desc_lower or k in title.lower() for k in ["remote", "work from home"]):
+        remote = "remote"
+    elif any(k in desc_lower or k in title.lower() for k in ["hybrid"]):
+        remote = "hybrid"
+    else:
+        remote = "onsite"
+        
+    # Seniority check
+    if "intern" in title.lower() or "co-op" in title.lower() or "intern" in desc_lower:
+        seniority = "intern"
+        emp_type = "internship"
+    elif "senior" in title.lower() or "senior" in desc_lower:
+        seniority = "senior"
+        emp_type = "full-time"
+    elif "lead" in title.lower() or "lead" in desc_lower:
+        seniority = "lead"
+        emp_type = "full-time"
+    else:
+        seniority = "entry"
+        emp_type = "full-time"
+        
+    # Simple regex for experience years
+    min_years = 0.0
+    exp_match = re.search(r'(\d+)\+?\s*years?\s+of\s+experience', desc_lower)
+    if exp_match:
+        min_years = float(exp_match.group(1))
+
+    # Basic degree checks
+    degree = "none"
+    if "ph.d" in desc_lower or "phd" in desc_lower:
+        degree = "phd"
+    elif "master" in desc_lower or "ms" in desc_lower:
+        degree = "masters"
+    elif "bachelor" in desc_lower or "bs" in desc_lower or "degree in computer science" in desc_lower:
+        degree = "bachelors"
+
+    # Default matching location (e.g., from job database if available, otherwise general)
+    return JobIntelligence(
+        jobId=job_id,
+        title=title,
+        company=company,
+        location="Unknown",
+        requiredSkills=[],
+        preferredSkills=[],
+        educationRequirements=EducationRequirements(
+            degreeRequired=degree,
+            fieldOfStudy=["Computer Science"],
+            details="Degree required" if degree != "none" else "None specified"
+        ),
+        experienceRequirements=ExperienceRequirements(
+            minYears=min_years,
+            seniorityRequired=seniority,
+            details=f"{min_years} years of experience required"
+        ),
+        legalRequirements=LegalRequirements(
+            workAuthorizationRequired="unspecified",
+            sponsorshipAvailable=False
+        ),
+        remotePolicy=remote,
+        employmentType=emp_type,
+        salaryRange=None,
+        responsibilities=[],
+        createdAt=time.time()
+    )
+
+
+async def extract_job_intelligence(job_id: str, title: str, company: str, location: str, description: str) -> JobIntelligence:
+    """Extract structured JobIntelligence using litellm."""
+    if not description or len(description.strip()) < 50:
+        return fallback_extract_job_intelligence(job_id, title, company, description)
+        
+    try:
+        response = completion(
+            model="groq/llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": "You are a precise job data extractor."},
+                {"role": "user", "content": EXTRACT_JOB_INTEL_PROMPT.format(title=title, company=company, description=description)}
+            ],
+            response_format=JobIntelligenceExtractionSchema,
+            temperature=0.0
+        )
+        extracted_json = response.choices[0].message.content
+        extracted = JobIntelligenceExtractionSchema.model_validate_json(extracted_json)
+        
+        # Convert Extracted sub-models into matching.py schemas
+        required_skills = [
+            JobSkill(name=s.name, category=s.category, isCritical=s.isCritical, surroundingTextSpan=s.surroundingTextSpan)
+            for s in extracted.requiredSkills
+        ]
+        preferred_skills = [
+            JobSkill(name=s.name, category=s.category, isCritical=s.isCritical, surroundingTextSpan=s.surroundingTextSpan)
+            for s in extracted.preferredSkills
+        ]
+        
+        salary_bounds = None
+        if extracted.salaryRange:
+            salary_bounds = SalaryBounds(
+                min=extracted.salaryRange.min,
+                max=extracted.salaryRange.max,
+                currency=extracted.salaryRange.currency,
+                interval=extracted.salaryRange.interval
+            )
+            
+        return JobIntelligence(
+            jobId=job_id,
+            title=title,
+            company=company,
+            location=location or "Unknown",
+            requiredSkills=required_skills,
+            preferredSkills=preferred_skills,
+            educationRequirements=EducationRequirements(
+                degreeRequired=extracted.educationRequirements.degreeRequired,
+                fieldOfStudy=extracted.educationRequirements.fieldOfStudy,
+                details=extracted.educationRequirements.details
+            ),
+            experienceRequirements=ExperienceRequirements(
+                minYears=extracted.experienceRequirements.minYears,
+                seniorityRequired=extracted.experienceRequirements.seniorityRequired,
+                details=extracted.experienceRequirements.details
+            ),
+            legalRequirements=LegalRequirements(
+                workAuthorizationRequired=extracted.legalRequirements.workAuthorizationRequired,
+                sponsorshipAvailable=extracted.legalRequirements.sponsorshipAvailable
+            ),
+            remotePolicy=extracted.remotePolicy,
+            employmentType=extracted.employmentType,
+            salaryRange=salary_bounds,
+            responsibilities=extracted.responsibilities,
+            createdAt=time.time()
+        )
+        
+    except Exception as e:
+        logger.error(f"Job intelligence extraction failed for '{title}': {e}. Using fallback.")
+        intel = fallback_extract_job_intelligence(job_id, title, company, description)
+        intel.location = location or "Unknown"
+        return intel

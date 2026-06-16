@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.routers import health
 from app.resume.router import router as resume_router
+from app.jobs.router import router as jobs_router
+from app.matching.router import router as matching_router
 
 app = FastAPI(
     title="ATLAS Foundation Backend",
@@ -21,4 +23,7 @@ app.add_middleware(
 
 app.include_router(health.router, prefix="/api")
 app.include_router(resume_router, prefix="/api")
+app.include_router(jobs_router, prefix="/api")
+app.include_router(matching_router, prefix="/api")
+
 

@@ -114,15 +114,40 @@ export default defineSchema({
     url: v.string(),
     active: v.boolean(),
     description: v.string(),
-    embedding: v.array(v.number()), // 384-dimensional vector
+    embedding: v.optional(v.array(v.number())), // 384-dimensional vector (optional, unused in Phase 3)
     terms: v.array(v.string()), // ["Summer 2026", "Fall 2025"]
     atsPlatform: v.optional(v.string()), // "greenhouse", "lever", "ashby"
     atsSlug: v.optional(v.string()),
     atsConfidence: v.optional(v.number()), // URL parser confidence (0.0 to 1.0)
     datePosted: v.number(),
+    
+    // Normalization & Ingestion Metadata
+    remoteStatus: v.optional(v.string()),   // "remote" | "hybrid" | "onsite"
+    experienceLevel: v.optional(v.string()),// "intern" | "entry" | "mid" | "senior" | "lead"
+    employmentType: v.optional(v.string()), // "full-time" | "part-time" | "internship" | "contract"
+    salary: v.optional(
+      v.object({
+        min: v.optional(v.number()),
+        max: v.optional(v.number()),
+        currency: v.optional(v.string()),
+        interval: v.optional(v.string()),
+      })
+    ),
+    createdAt: v.optional(v.number()),
+    updatedAt: v.optional(v.number()),
+
+    // Future Matching Readiness
+    companyId: v.optional(v.id("companies")),
+    requiredSkills: v.optional(v.array(v.string())),
+    preferredSkills: v.optional(v.array(v.string())),
+    experienceYearsRequired: v.optional(v.number()),
+    educationRequired: v.optional(v.string()),
   })
   .index("by_externalId", ["externalId"])
-  .index("by_active", ["active"]),
+  .index("by_active", ["active"])
+  .index("by_company", ["company"])
+  .index("by_atsPlatform", ["atsPlatform"])
+  .index("by_datePosted", ["datePosted"]),
 
   job_matches: defineTable({
     userId: v.id("users"),
@@ -134,10 +159,78 @@ export default defineSchema({
     difficulty: v.string(), // "easy", "medium", "hard", "very_hard"
     tailoredResumeId: v.optional(v.id("resumes")),
     createdAt: v.number(),
+
+    // Phase 4 Extensions
+    confidence: v.optional(v.number()),
+    fitExplanation: v.optional(v.string()),
+    breakdown: v.optional(
+      v.object({
+        Skills: v.number(),
+        Experience: v.number(),
+        Projects: v.number(),
+        Education: v.number(),
+        Domain: v.number(),
+        Title: v.number(),
+        Location: v.number(),
+        Leadership: v.number(),
+        Dealbreakers: v.number(),
+      })
+    ),
+    skillsComparison: v.optional(
+      v.object({
+        matched: v.array(v.string()),
+        missing: v.array(v.string()),
+        transferable: v.array(
+          v.object({
+            requiredSkill: v.string(),
+            candidateSkill: v.string(),
+            category: v.string(),
+            transferabilityScore: v.number(),
+          })
+        ),
+        criticalMissing: v.array(v.string()),
+      })
+    ),
+    alignments: v.optional(
+      v.object({
+        education: v.object({ matched: v.boolean(), details: v.string() }),
+        experience: v.object({ matched: v.boolean(), requiredYears: v.number(), actualYears: v.number(), details: v.string() }),
+        projects: v.object({ relevanceScore: v.number(), details: v.string() }),
+        location: v.object({ compatible: v.boolean(), candidateLocation: v.string(), jobLocation: v.string(), details: v.string() }),
+      })
+    ),
+    gapAnalysis: v.optional(
+      v.object({
+        topMissingSkills: v.array(v.string()),
+        topStrengths: v.array(v.string()),
+        weaknesses: v.array(v.string()),
+        missingCertifications: v.array(v.string()),
+        experienceGaps: v.array(v.string()),
+        educationGaps: v.array(v.string()),
+        projectGaps: v.array(v.string()),
+        careerSummary: v.string(),
+      })
+    ),
+    careerAlignment: v.optional(
+      v.array(
+        v.object({
+          path: v.string(),
+          score: v.number(),
+          reasoning: v.string(),
+        })
+      )
+    ),
+    algorithmVersion: v.optional(v.string()),
+    weightsVersion: v.optional(v.string()),
+    profileVersion: v.optional(v.string()),
+    jobVersion: v.optional(v.string()),
+    processingTimeMs: v.optional(v.number()),
+    cacheStatus: v.optional(v.string()),
   })
   .index("by_userId", ["userId"])
   .index("by_jobId", ["jobId"])
-  .index("by_userId_score", ["userId", "matchScore"]),
+  .index("by_userId_score", ["userId", "matchScore"])
+  .index("by_userId_cache", ["userId", "profileVersion", "jobVersion", "algorithmVersion", "weightsVersion"]),
 
   saved_jobs: defineTable({
     userId: v.id("users"),
@@ -171,4 +264,160 @@ export default defineSchema({
   })
   .index("by_userId_status", ["userId", "status"])
   .index("by_status", ["status"]),
+
+  companies: defineTable({
+    name: v.string(),                       // Normalized unique company name
+    website: v.optional(v.string()),        // Clean corporate portal URL
+    logoUrl: v.optional(v.string()),        // Logo asset link
+    industry: v.optional(v.string()),       // Corporate category tag
+    description: v.optional(v.string()),    // Copied description summary
+    atsPlatform: v.optional(v.string()),    // Identified ATS type
+    atsSlug: v.optional(v.string()),        // Company identifier for the ATS
+    createdAt: v.number(),
+    updatedAt: v.optional(v.number()),      // Optional for backwards compatibility
+    
+    // Legacy / Phase 1 & 2 compatibility fields
+    slug: v.optional(v.string()),
+    tier: v.optional(v.number()),
+    isActive: v.optional(v.boolean()),
+    atsUrl: v.optional(v.string()),
+  })
+  .index("by_name", ["name"])
+  .index("by_atsSlug", ["atsPlatform", "atsSlug"]),
+
+  job_ingestion_runs: defineTable({
+    source: v.string(),                     // Source file/API namespace
+    status: v.string(),                     // "pending" | "running" | "completed" | "failed"
+    jobsFetched: v.number(),                // Items retrieved in this stream
+    jobsUpserted: v.number(),               // Total records committed
+    jobsSkipped: v.number(),                // Total records ignored (duplicates/errors)
+    error: v.optional(v.string()),          // Stack error outputs if failed
+    startedAt: v.number(),                  // Run trigger epoch
+    completedAt: v.optional(v.number()),    // Run completion epoch
+  })
+  .index("by_status", ["status"])
+  .index("by_startedAt", ["startedAt"]),
+
+  candidate_intelligence: defineTable({
+    userId: v.id("users"),
+    resumeId: v.id("resumes"),
+    careerSummary: v.string(),
+    seniorityEstimate: v.string(), // "intern" | "junior" | "mid" | "senior" | "lead"
+    careerDomains: v.array(v.string()),
+    specializationAreas: v.array(v.string()),
+    experienceTimeline: v.object({
+      totalMonths: v.number(),
+      intervals: v.array(
+        v.object({
+          company: v.string(),
+          role: v.string(),
+          durationMonths: v.number(),
+          isRecent: v.boolean(),
+        })
+      ),
+      gaps: v.array(v.object({ afterCompany: v.string(), gapMonths: v.number() })),
+    }),
+    resumeQuality: v.object({
+      score: v.number(),
+      completeness: v.number(),
+      experienceQuality: v.number(),
+      projectQuality: v.number(),
+      leadershipQuality: v.number(),
+      educationQuality: v.number(),
+      certificationCoverage: v.number(),
+      skillsCoverage: v.number(),
+      improvementFeedback: v.array(v.string()),
+    }),
+    canonicalSkills: v.array(
+      v.object({
+        name: v.string(),
+        category: v.string(),
+        confidence: v.number(),
+        extractionSource: v.string(),
+surroundingTextSpan: v.string(),
+        extractionMethod: v.string(),
+      })
+    ),
+    createdAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_resumeId", ["resumeId"]),
+
+  job_intelligence: defineTable({
+    jobId: v.id("jobs"),
+    requiredSkills: v.array(
+      v.object({
+        name: v.string(),
+        category: v.string(),
+        isCritical: v.boolean(),
+        surroundingTextSpan: v.string(),
+      })
+    ),
+    preferredSkills: v.array(
+      v.object({
+        name: v.string(),
+        category: v.string(),
+        isCritical: v.boolean(),
+        surroundingTextSpan: v.string(),
+      })
+    ),
+    educationRequirements: v.object({
+      degreeRequired: v.string(),
+      fieldOfStudy: v.array(v.string()),
+      details: v.string(),
+    }),
+    experienceRequirements: v.object({
+      minYears: v.number(),
+      seniorityRequired: v.string(),
+      details: v.string(),
+    }),
+    legalRequirements: v.object({
+      workAuthorizationRequired: v.string(),
+      sponsorshipAvailable: v.boolean(),
+    }),
+    remotePolicy: v.string(),
+    salaryRange: v.optional(
+      v.object({
+        min: v.optional(v.number()),
+        max: v.optional(v.number()),
+        currency: v.string(),
+        interval: v.string(),
+      })
+    ),
+    responsibilities: v.array(v.string()),
+    createdAt: v.number(),
+  })
+  .index("by_jobId", ["jobId"]),
+
+  match_history: defineTable({
+    userId: v.id("users"),
+    jobId: v.id("jobs"),
+    matchScore: v.number(),
+    algorithmVersion: v.string(),
+    weightsVersion: v.string(),
+    profileVersion: v.string(),
+    createdAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_userId_jobId", ["userId", "jobId"]),
+
+  match_weights: defineTable({
+    userId: v.string(), // "global" | clerkId
+    weights: v.object({
+      requiredSkills: v.number(),
+      preferredSkills: v.number(),
+      experience: v.number(),
+      projects: v.number(),
+      education: v.number(),
+      leadership: v.number(),
+      certifications: v.number(),
+      domainSimilarity: v.number(),
+      titleSimilarity: v.number(),
+      locationPreference: v.number(),
+      employmentType: v.number(),
+    }),
+    version: v.string(),
+    updatedAt: v.number(),
+  })
+  .index("by_userId", ["userId"]),
 });

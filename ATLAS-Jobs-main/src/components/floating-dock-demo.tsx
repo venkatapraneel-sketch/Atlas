@@ -49,6 +49,15 @@ export default function FloatingDockDemo() {
       href: "/tracker",
     },
     {
+      title: "System",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+          System
+        </span>
+      ),
+      href: "/system",
+    },
+    {
       title: "Profile",
       icon: (
         <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
