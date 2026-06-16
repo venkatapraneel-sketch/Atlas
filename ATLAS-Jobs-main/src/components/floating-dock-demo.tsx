@@ -40,6 +40,24 @@ export default function FloatingDockDemo() {
       href: "/results",
     },
     {
+      title: "Oracle",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
+          Oracle
+        </span>
+      ),
+      href: "/oracle",
+    },
+    {
+      title: "Resume Builder",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
+          Resume Builder
+        </span>
+      ),
+      href: "/resume-builder",
+    },
+    {
       title: "Career",
       icon: (
         <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">

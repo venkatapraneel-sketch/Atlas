@@ -293,3 +293,57 @@ async def generate_follow_up_email(
     if not clerk_id:
         raise HTTPException(status_code=401, detail="Invalid token")
     return await orchestrator.generate_follow_up_email(clerk_id, req.jobId, req.stage)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# INTERNSHIP ORACLE AI CHAT ENDPOINTS
+# ──────────────────────────────────────────────────────────────────────────────
+
+class OracleAskRequest(BaseModel):
+    question: str
+    history: Optional[List[Dict[str, str]]] = Field(default_factory=list)
+
+class OracleAskResponse(BaseModel):
+    answer: str
+
+@router.post("/oracle/ask", response_model=OracleAskResponse)
+async def ask_oracle(
+    req: OracleAskRequest,
+    payload: dict = Depends(verify_token)
+):
+    clerk_id = payload.get("sub")
+    if not clerk_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    from litellm import completion
+
+    system_prompt = (
+        "You are 'Internship Oracle', a world-class AI career advisor specializing in helping students and "
+        "early-career professionals secure high-quality internships. Provide expert, actionable, encouraging, "
+        "and clear answers. Use structured formatting with headers or bullet points when appropriate."
+    )
+
+    messages = [{"role": "system", "content": system_prompt}]
+    
+    if req.history:
+        for msg in req.history[-10:]:
+            messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+
+    messages.append({"role": "user", "content": req.question})
+
+    try:
+        response = completion(
+            model="groq/llama-3.3-70b-versatile",
+            messages=messages,
+            temperature=0.7,
+            max_tokens=1000
+        )
+        answer = response.choices[0].message.content.strip()
+        return OracleAskResponse(answer=answer)
+    except Exception as e:
+        logger.error(f"Error calling Groq for Oracle: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"AI advisor service failed: {str(e)}"
+        )
+

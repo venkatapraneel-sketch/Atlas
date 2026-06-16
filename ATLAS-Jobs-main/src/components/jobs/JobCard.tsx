@@ -34,9 +34,10 @@ interface JobCardProps {
   saved: boolean
   match?: JobMatch
   onMatchUpdate?: (updatedMatch: JobMatch) => void
+  theme?: 'light' | 'dark'
 }
 
-export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatchUpdate }: JobCardProps) {
+export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatchUpdate, theme = 'dark' }: JobCardProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -105,8 +106,11 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
   return (
     <div
       ref={ref}
-      className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl overflow-hidden
-                 hover:border-white/[0.12] hover:bg-[#121212] transition-all duration-300 group"
+      className={`rounded-2xl overflow-hidden transition-all duration-300 group ${
+        theme === 'light'
+          ? 'bg-white border border-slate-200 hover:border-slate-300 shadow-sm hover:shadow'
+          : 'bg-[#0f0f0f] border border-white/[0.06] hover:border-white/[0.12] hover:bg-[#121212]'
+      }`}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       style={{ transformStyle: 'preserve-3d', willChange: 'transform' }}
@@ -116,9 +120,12 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
           
           {/* Logo Placeholder */}
           <div className="flex-shrink-0 flex flex-col items-center gap-2 pt-1">
-            <div className="w-11 h-11 bg-white/[0.03] rounded-xl border border-white/[0.06]
-                            flex items-center justify-center group-hover:border-white/10 transition-colors">
-              <span className="font-mono text-sm font-bold text-white/55">
+            <div className={`w-11 h-11 rounded-xl border flex items-center justify-center transition-colors ${
+              theme === 'light'
+                ? 'bg-slate-50 border-slate-200'
+                : 'bg-white/[0.03] border-white/[0.06] group-hover:border-white/10'
+            }`}>
+              <span className={`font-mono text-sm font-bold ${theme === 'light' ? 'text-slate-400' : 'text-white/55'}`}>
                 {job.company.slice(0, 2).toUpperCase()}
               </span>
             </div>
@@ -131,17 +138,19 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-4 mb-1.5">
               <div className="min-w-0 flex-1">
-                <h3 className="font-display text-lg font-bold text-white leading-snug truncate group-hover:text-[#5b73ff] transition-colors">
+                <h3 className={`font-display text-lg font-bold leading-snug truncate group-hover:text-[#5b73ff] transition-colors ${
+                  theme === 'light' ? 'text-slate-800' : 'text-white'
+                }`}>
                   {job.title}
                 </h3>
-                <p className="text-sm font-medium text-white/50 capitalize mt-0.5">{job.company}</p>
+                <p className={`text-sm font-medium capitalize mt-0.5 ${theme === 'light' ? 'text-slate-500' : 'text-white/55'}`}>{job.company}</p>
               </div>
 
               {/* Match Score Indicator Ring */}
               {localMatch && (
                 <div className="flex flex-col items-center gap-1 flex-shrink-0">
                   <MatchScoreRing score={localMatch.matchScore} />
-                  <span className="text-[9px] font-mono text-white/40">Match Fit</span>
+                  <span className={`text-[9px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/40'}`}>Match Fit</span>
                 </div>
               )}
             </div>
@@ -151,20 +160,28 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
               <LocationBadge type={locationType} />
               
               {job.location && (
-                <div className="flex items-center gap-1 text-[10px] text-white/35 font-mono">
-                  <MapPin className="w-3 h-3 text-white/20" />
+                <div className={`flex items-center gap-1 text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                  <MapPin className={`w-3 h-3 ${theme === 'light' ? 'text-slate-300' : 'text-white/20'}`} />
                   <span>{job.location}</span>
                 </div>
               )}
               
               {job.employmentType && (
-                <span className="px-2 py-0.5 rounded-md text-[9px] font-mono border border-white/[0.06] bg-white/[0.02] text-white/40 capitalize">
+                <span className={`px-2 py-0.5 rounded-md text-[9px] font-mono border capitalize ${
+                  theme === 'light'
+                    ? 'border-slate-200 bg-slate-50 text-slate-500'
+                    : 'border-white/[0.06] bg-white/[0.02] text-white/40'
+                }`}>
                   {job.employmentType}
                 </span>
               )}
 
               {job.experienceLevel && (
-                <span className="px-2 py-0.5 rounded-md text-[9px] font-mono border border-white/[0.06] bg-white/[0.02] text-white/40 capitalize">
+                <span className={`px-2 py-0.5 rounded-md text-[9px] font-mono border capitalize ${
+                  theme === 'light'
+                    ? 'border-slate-200 bg-slate-50 text-slate-500'
+                    : 'border-white/[0.06] bg-white/[0.02] text-white/40'
+                }`}>
                   {job.experienceLevel}
                 </span>
               )}
@@ -184,7 +201,7 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
             </div>
 
             {/* Main Action Links */}
-            <div className="flex items-center gap-3 pt-1 border-t border-white/[0.04] mt-4">
+            <div className={`flex items-center gap-3 pt-1 border-t mt-4 ${theme === 'light' ? 'border-slate-100' : 'border-white/[0.04]'}`}>
               <a
                 href={job.url}
                 target="_blank"
@@ -204,7 +221,9 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
                   saved
                     ? 'border-[#f59e0b]/30 text-[#f59e0b] bg-[#f59e0b]/10 hover:border-[#f59e0b]/40'
-                    : 'border-white/[0.07] text-white/35 hover:text-white/60 hover:border-white/15 bg-white/[0.01]'
+                    : theme === 'light'
+                      ? 'border-slate-200 text-slate-500 bg-white hover:text-slate-700 hover:bg-slate-50'
+                      : 'border-white/[0.07] text-white/35 hover:text-white/60 hover:border-white/15 bg-white/[0.01]'
                 }`}
               >
                 <Bookmark className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />
@@ -222,7 +241,11 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
 
               <button
                 onClick={() => setExpanded(p => !p)}
-                className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs text-white/35 border border-white/[0.07] bg-white/[0.01] hover:text-white/60 hover:border-white/15 transition-all ml-auto font-mono"
+                className={`flex items-center gap-1 px-3 py-2 rounded-xl text-xs border transition-all ml-auto font-mono ${
+                  theme === 'light'
+                    ? 'text-slate-400 border-slate-200 bg-white hover:text-slate-600 hover:bg-slate-50'
+                    : 'text-white/35 border-white/[0.07] bg-white/[0.01] hover:text-white/60 hover:border-white/15'
+                }`}
               >
                 {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 {expanded ? 'Hide Details' : 'View Details'}
@@ -231,15 +254,19 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
 
             {/* Description expand view */}
             {expanded && (
-              <div className="mt-4 pt-4 border-t border-white/[0.04] animate-fadeIn">
-                <h4 className="text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-2">
+              <div className={`mt-4 pt-4 border-t animate-fadeIn ${theme === 'light' ? 'border-slate-100' : 'border-white/[0.04]'}`}>
+                <h4 className={`text-[10px] font-mono uppercase tracking-[0.12em] mb-2 ${theme === 'light' ? 'text-slate-400' : 'text-white/25'}`}>
                   Job Description Summary
                 </h4>
-                <p className="text-xs text-white/45 leading-relaxed bg-white/[0.01] p-4 rounded-xl border border-white/[0.04]">
+                <p className={`text-xs leading-relaxed p-4 rounded-xl border ${
+                  theme === 'light'
+                    ? 'bg-slate-50 border-slate-100 text-slate-600'
+                    : 'bg-white/[0.01] border-white/[0.04] text-white/45'
+                }`}>
                   {job.description}
                 </p>
                 
-                <div className="flex items-center gap-2 text-[10px] text-white/25 font-mono mt-3">
+                <div className={`flex items-center gap-2 text-[10px] font-mono mt-3 ${theme === 'light' ? 'text-slate-400' : 'text-white/25'}`}>
                   <Calendar className="w-3.5 h-3.5" />
                   <span>Posted on: {formattedDate}</span>
                 </div>
