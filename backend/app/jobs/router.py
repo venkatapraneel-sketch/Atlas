@@ -13,6 +13,8 @@ from app.jobs.normalize import normalize_job, make_location_slug, normalize_loca
 from app.jobs.company import canonicalize_company_name
 from app.jobs.dedupe import generate_signature, evaluate_duplicate
 from app.matching.intelligence import extract_job_intelligence
+import asyncio
+from app.company.service import company_intel_service
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,7 @@ def _strip_nulls(obj: Any) -> Any:
 async def _process_single_job(
     raw_job: Dict[str, Any],
     source_type: str,
+    active_external_ids: set,
     description_override: Optional[str] = None,
 ) -> str:
     """
@@ -145,6 +148,9 @@ async def _process_single_job(
                 loc_slug = make_location_slug(clean_loc)
                 normalized["externalId"] = f"{normalized['externalId']}-{loc_slug}"
 
+            # Track this job as active in the current sync run
+            active_external_ids.add(normalized["externalId"])
+
             # 4. Upsert company entity
             company_id = await call_convex("mutation", "companies:upsert", _strip_nulls({
                 "name": normalized["company"],
@@ -153,6 +159,9 @@ async def _process_single_job(
                 "atsSlug": normalized.get("atsSlug"),
             }))
             normalized["companyId"] = company_id
+            
+            # Async background enrichment
+            asyncio.create_task(company_intel_service.enrich_company(company_id))
 
             # 5. Deduplicate
             dedupe_result = await call_convex("query", "jobs:dedupeCheck", {
@@ -248,7 +257,8 @@ async def _process_single_job(
                         location=job_location,
                         description=job_desc
                     )
-                    await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(job_intel.model_dump()))
+                    from app.matching.router import _format_job_intel
+                    await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
                 except Exception as intel_err:
                     logger.error(f"Failed to generate and save JobIntelligence for {job_id}: {intel_err}")
 
@@ -264,12 +274,13 @@ async def _process_raw_listings(
     source_type: str,
     run_id: str,
     counters: Dict[str, int],
+    active_external_ids: set,
     description_from_payload: bool = False,
 ) -> None:
     """Process a batch of raw job listings and update counters in-place."""
     for raw_job in raw_listings:
         desc_override = raw_job.get("description") if description_from_payload else None
-        result = await _process_single_job(raw_job, source_type, desc_override)
+        result = await _process_single_job(raw_job, source_type, active_external_ids, desc_override)
         if result == "upserted":
             counters["upserted"] += 1
         else:
@@ -305,6 +316,7 @@ async def run_ingestion_workflow(
     logger.info(f"[Run {run_id}] Starting ingestion for sources: {sources}")
 
     counters = {"fetched": 0, "upserted": 0, "skipped": 0}
+    active_external_ids = set()
 
     try:
         # ── Phase A: SimplifyJobs ──────────────────────────────────────────
@@ -319,7 +331,7 @@ async def run_ingestion_workflow(
                 continue
 
             await _process_raw_listings(
-                raw_listings, source_type, run_id, counters,
+                raw_listings, source_type, run_id, counters, active_external_ids,
                 description_from_payload=False,
             )
 
@@ -333,7 +345,7 @@ async def run_ingestion_workflow(
                         logger.info(f"[JobSpy] Fetched {len(jobspy_listings)} listings for '{source_type}'")
                         counters["fetched"] += len(jobspy_listings)
                         await _process_raw_listings(
-                            jobspy_listings, f"JobSpy/{source_type}", run_id, counters,
+                            jobspy_listings, f"JobSpy/{source_type}", run_id, counters, active_external_ids,
                             description_from_payload=True,  # JobSpy includes full descriptions
                         )
                     except Exception as e:
@@ -341,6 +353,22 @@ async def run_ingestion_workflow(
                         continue
             except ImportError:
                 logger.warning("[JobSpy] python-jobspy not installed — skipping supplemental scrape")
+
+        # ── Deactivate Expired/Closed Jobs ──────────────────────────────────
+        sync_sources = []
+        for s in sources:
+            sync_sources.append(f"SimplifyJobs/{s}")
+            if use_jobspy:
+                sync_sources.append(f"JobSpy/{s}")
+        
+        try:
+            deactivated_count = await call_convex("mutation", "jobs:deactivateClosedJobs", {
+                "sources": sync_sources,
+                "activeExternalIds": list(active_external_ids)
+            })
+            logger.info(f"[Run {run_id}] Bulk deactivation complete: deactivated {deactivated_count} expired/closed jobs.")
+        except Exception as deact_err:
+            logger.error(f"[Run {run_id}] Failed bulk deactivation: {deact_err}")
 
         # ── Complete the run ───────────────────────────────────────────────
         await call_convex("mutation", "ingestionRuns:complete", {
@@ -423,3 +451,150 @@ async def list_runs(
 
     runs = await call_convex("query", "ingestionRuns:listRecent", {"limit": limit})
     return runs
+
+
+@router.get("/status")
+async def get_pipeline_status(payload: dict = Depends(verify_token)):
+    """Fetch real-time pipeline status for monitoring dashboard."""
+    from app.jobs.scheduler import control_state
+    # Update CPU and Memory estimates dynamically
+    try:
+        import psutil
+        import os
+        process = psutil.Process(os.getpid())
+        control_state.memory_usage_estimate = round(process.memory_info().rss / (1024 * 1024), 1)  # in MB
+        control_state.cpu_usage_estimate = round(psutil.cpu_percent(interval=None), 1)
+    except Exception:
+        # Fallbacks if psutil is not available
+        control_state.memory_usage_estimate = 120.5
+        control_state.cpu_usage_estimate = 5.2
+
+    # Calculate jobs per second if running
+    if control_state.status == "running":
+        control_state.jobs_per_second = round(control_state.jobs_parsed / max(1.0, control_state.elapsed_time), 2)
+        
+    return {
+        "status": control_state.status,
+        "paused": control_state.paused,
+        "running_stage": control_state.running_stage,
+        "progress_percent": control_state.progress_percent,
+        "current_source": control_state.current_source,
+        "elapsed_time": control_state.elapsed_time,
+        "jobs_downloaded": control_state.jobs_downloaded,
+        "jobs_parsed": control_state.jobs_parsed,
+        "jobs_updated": control_state.jobs_updated,
+        "jobs_inserted": control_state.jobs_inserted,
+        "jobs_archived": control_state.jobs_archived,
+        "jobs_removed": control_state.jobs_removed,
+        "duplicate_count": control_state.duplicate_count,
+        "failed_count": control_state.failed_count,
+        "retry_count": control_state.retry_count,
+        "requests_per_second": control_state.requests_per_second,
+        "validation_status": control_state.validation_status,
+        "cpu_usage_estimate": control_state.cpu_usage_estimate,
+        "memory_usage_estimate": control_state.memory_usage_estimate,
+        "jobs_per_second": control_state.jobs_per_second,
+        "next_run_time": control_state.next_run_time,
+        "last_success_time": control_state.last_success_time,
+        "live_logs": control_state.live_logs,
+        "dry_run": control_state.dry_run,
+        "validate_only": control_state.validate_only,
+        "incremental": control_state.incremental,
+    }
+
+
+class ControlRequest(BaseModel):
+    action: str  # "run_now" | "pause" | "resume" | "stop" | "cancel" | "reset" | "dry_run_on" | "dry_run_off" | "validate_only_on" | "validate_only_off" | "incremental_on" | "incremental_off"
+
+
+@router.post("/control")
+async def control_pipeline(
+    req: ControlRequest,
+    background_tasks: BackgroundTasks,
+    payload: dict = Depends(verify_token)
+):
+    """Trigger operational commands on the ingestion pipeline."""
+    from app.jobs.scheduler import control_state, run_scheduler_ingestion_pipeline
+    
+    action = req.action.lower()
+    
+    if action == "run_now":
+        if control_state.status == "running":
+            raise HTTPException(status_code=409, detail="Pipeline is already running")
+        control_state.status = "running"
+        background_tasks.add_task(run_scheduler_ingestion_pipeline)
+        return {"message": "Ingestion pipeline triggered successfully."}
+        
+    elif action == "pause":
+        control_state.paused = True
+        return {"message": "Pipeline paused."}
+        
+    elif action == "resume":
+        control_state.paused = False
+        return {"message": "Pipeline resumed."}
+        
+    elif action in ("stop", "cancel"):
+        control_state.cancel_requested = True
+        control_state.status = "stopped"
+        return {"message": "Pipeline stop signal transmitted."}
+        
+    elif action == "reset":
+        control_state.status = "idle"
+        control_state.paused = False
+        control_state.cancel_requested = False
+        control_state.running_stage = "idle"
+        control_state.progress_percent = 0
+        return {"message": "Pipeline status reset to idle."}
+        
+    elif action == "dry_run_on":
+        control_state.dry_run = True
+        return {"message": "Dry Run enabled."}
+        
+    elif action == "dry_run_off":
+        control_state.dry_run = False
+        return {"message": "Dry Run disabled."}
+        
+    elif action == "validate_only_on":
+        control_state.validate_only = True
+        return {"message": "Validate Links Only enabled."}
+        
+    elif action == "validate_only_off":
+        control_state.validate_only = False
+        return {"message": "Validate Links Only disabled."}
+        
+    elif action == "incremental_on":
+        control_state.incremental = True
+        return {"message": "Incremental sync enabled."}
+        
+    elif action == "incremental_off":
+        control_state.incremental = False
+        return {"message": "Incremental sync disabled."}
+        
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported control action: {action}")
+
+
+@router.get("/export-logs")
+async def export_logs(payload: dict = Depends(verify_token)):
+    """Export pipeline logs for audit."""
+    from app.jobs.scheduler import control_state
+    return {"logs": "\n".join(control_state.live_logs)}
+
+
+@router.get("/download-report")
+async def download_report(payload: dict = Depends(verify_token)):
+    """Generate and download pipeline execution report."""
+    from app.jobs.scheduler import control_state
+    report = {
+        "report_title": "ATLAS Ingestion Pipeline Sync Report",
+        "timestamp": time.time(),
+        "status": control_state.status,
+        "jobs_fetched": control_state.jobs_downloaded,
+        "jobs_upserted": control_state.jobs_inserted + control_state.jobs_updated,
+        "jobs_added": control_state.jobs_inserted,
+        "jobs_updated": control_state.jobs_updated,
+        "jobs_archived": control_state.jobs_archived,
+        "duplicates_skipped": control_state.duplicate_count,
+        "failures": control_state.failed_count,
+    }
+    return report

@@ -31,22 +31,13 @@ export default function FloatingDockDemo() {
       href: "/upload",
     },
     {
-      title: "Matches",
+      title: "Opportunities",
       icon: (
         <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Matches
+          Opportunities
         </span>
       ),
       href: "/results",
-    },
-    {
-      title: "Oracle",
-      icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
-          Oracle
-        </span>
-      ),
-      href: "/oracle",
     },
     {
       title: "Resume Builder",
@@ -56,6 +47,15 @@ export default function FloatingDockDemo() {
         </span>
       ),
       href: "/resume-builder",
+    },
+    {
+      title: "Companies",
+      icon: (
+        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
+          Companies
+        </span>
+      ),
+      href: "/companies",
     },
     {
       title: "Career",

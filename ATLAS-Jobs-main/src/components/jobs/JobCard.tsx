@@ -1,13 +1,18 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { Bookmark, ExternalLink, ChevronDown, ChevronUp, Calendar, MapPin, DollarSign } from 'lucide-react'
+import { Bookmark, ExternalLink, ChevronDown, ChevronUp, Calendar, MapPin, DollarSign, Sparkles, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
 import { LocationBadge, ATSBadge } from '@/components/ui/Badges'
 import { MatchScoreRing } from './FitAnalysisModal'
 import FitAnalysisModal from './FitAnalysisModal'
 import { JobMatch } from '@/types/match'
+import { useQuery, useMutation } from 'convex/react'
+import { useAuth } from '@clerk/nextjs'
+import { api } from '../../../convex/_generated/api'
+import { fetchWithAuth } from '@/lib/api/client'
+
 
 interface JobCardProps {
   job: {
@@ -42,6 +47,121 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
   const [expanded, setExpanded] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [localMatch, setLocalMatch] = useState<JobMatch | undefined>(initialMatch)
+
+  const { userId, getToken } = useAuth()
+  
+  // Resolve active profile & resumeId
+  const profile = useQuery(
+    api.profiles.getVerified, 
+    userId ? { clerkId: userId } : "skip"
+  )
+  const draftProfile = useQuery(
+    api.profiles.getDraft,
+    profile === null && userId ? { clerkId: userId } : "skip"
+  )
+  const activeProfile = profile || draftProfile
+  const resumeId = activeProfile?.resumeId
+
+  const updateDraft = useMutation(api.profiles.updateDraft)
+
+  // ATS Optimization States
+  const [atsLoading, setAtsLoading] = useState(false)
+  const [atsError, setAtsError] = useState('')
+  const [atsResult, setAtsResult] = useState<any>(null)
+  const [editedBullets, setEditedBullets] = useState<Record<number, string>>({})
+  const [appliedStatus, setAppliedStatus] = useState<Record<number, 'idle' | 'saving' | 'saved'>>({})
+
+  const runAtsCheck = async () => {
+    if (!resumeId) {
+      setAtsError('No active profile found. Please upload a resume first.')
+      return
+    }
+    setAtsLoading(true)
+    setAtsError('')
+    try {
+      const token = await getToken()
+      const data = await fetchWithAuth('/career/resume/optimize', token, {
+        method: 'POST',
+        body: JSON.stringify({ resumeId, jobId: job._id })
+      })
+      setAtsResult(data)
+      
+      // Initialize edited bullets with suggested texts
+      if (data.bulletSuggestions) {
+        const initialEdits: Record<number, string> = {}
+        data.bulletSuggestions.forEach((s: any, idx: number) => {
+          initialEdits[idx] = s.suggestedText
+        })
+        setEditedBullets(initialEdits)
+      }
+    } catch (err: any) {
+      setAtsError(err.message || 'Failed to run ATS scoring.')
+    } finally {
+      setAtsLoading(false)
+    }
+  }
+
+  const handleApplySuggestion = async (idx: number, originalText: string) => {
+    if (!activeProfile) return
+    const editedText = editedBullets[idx] || originalText
+    
+    setAppliedStatus(prev => ({ ...prev, [idx]: 'saving' }))
+    
+    const updatedProjects = activeProfile.projects ? JSON.parse(JSON.stringify(activeProfile.projects)) : []
+    const updatedLeadership = activeProfile.leadership ? JSON.parse(JSON.stringify(activeProfile.leadership)) : []
+    
+    let found = false
+    
+    // 1. Search in projects description lists
+    for (let p of updatedProjects) {
+      if (p.description && Array.isArray(p.description)) {
+        const bulletIdx = p.description.indexOf(originalText)
+        if (bulletIdx !== -1) {
+          p.description[bulletIdx] = editedText
+          found = true
+          break
+        }
+      }
+    }
+    
+    // 2. Search in leadership description lists (fallback)
+    if (!found) {
+      for (let l of updatedLeadership) {
+        if (l.description && Array.isArray(l.description)) {
+          const bulletIdx = l.description.indexOf(originalText)
+          if (bulletIdx !== -1) {
+            l.description[bulletIdx] = editedText
+            found = true
+            break
+          }
+        }
+      }
+    }
+    
+    try {
+      await updateDraft({
+        profileId: activeProfile._id,
+        summary: activeProfile.summary || '',
+        experienceYears: activeProfile.experienceYears || 0,
+        skills: activeProfile.skills || [],
+        education: activeProfile.education || [],
+        projects: updatedProjects,
+        leadership: updatedLeadership,
+        certifications: activeProfile.certifications || [],
+      })
+      
+      setAppliedStatus(prev => ({ ...prev, [idx]: 'saved' }))
+      
+      // Re-trigger optimization to update ATS score with the newly applied text
+      setTimeout(() => {
+        runAtsCheck()
+      }, 500)
+    } catch (err) {
+      console.error("Failed to update profile draft:", err)
+      setAppliedStatus(prev => ({ ...prev, [idx]: 'idle' }))
+    }
+  }
+
 
   // Sync match updates
   useGSAP(() => {
@@ -106,7 +226,7 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
   return (
     <div
       ref={ref}
-      className={`rounded-2xl overflow-hidden transition-all duration-300 group ${
+      className={`rounded-2xl relative transition-all duration-300 group ${
         theme === 'light'
           ? 'bg-white border border-slate-200 hover:border-slate-300 shadow-sm hover:shadow'
           : 'bg-[#0f0f0f] border border-white/[0.06] hover:border-white/[0.12] hover:bg-[#121212]'
@@ -270,11 +390,253 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                   <Calendar className="w-3.5 h-3.5" />
                   <span>Posted on: {formattedDate}</span>
                 </div>
+
+                {/* ATS Scoring and Improvement Section */}
+                <div className={`mt-5 pt-4 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/[0.04]'}`}>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Sparkles className="w-4 h-4 text-[#5b73ff]" />
+                    <h5 className={`text-xs font-semibold uppercase tracking-wider ${theme === 'light' ? 'text-slate-600' : 'text-white/60'}`}>
+                      ATS Score & Resume Optimizer
+                    </h5>
+                  </div>
+                  
+                  {!atsResult ? (
+                    <button
+                      onClick={runAtsCheck}
+                      disabled={atsLoading}
+                      className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all text-[#5b73ff] border-[#5b73ff]/30 bg-[#5b73ff]/5 hover:bg-[#5b73ff]/10 disabled:opacity-50 active:scale-[0.98]"
+                    >
+                      {atsLoading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Analyzing Match Rate...
+                        </>
+                      ) : (
+                        'Check ATS Score & Improve'
+                      )}
+                    </button>
+                  ) : (
+                    <div className="space-y-4">
+                      {/* Score Meter */}
+                      <div className={`flex flex-col md:flex-row md:items-center gap-6 p-4 rounded-xl border ${
+                        theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#151515] border-white/[0.05]'
+                      }`}>
+                        <div className="flex items-center gap-3 flex-shrink-0">
+                          <div className="relative flex items-center justify-center w-16 h-16 rounded-full border-2 border-white/[0.08]"
+                               style={{
+                                 background: `conic-gradient(from 0deg, ${
+                                   atsResult.atsScoreEstimate >= 80 ? '#00c781' : atsResult.atsScoreEstimate >= 60 ? '#f59e0b' : '#ef4444'
+                                 } ${atsResult.atsScoreEstimate * 3.6}deg, transparent 0deg)`
+                               }}>
+                            <div className={`absolute w-[56px] h-[56px] rounded-full flex flex-col items-center justify-center ${
+                              theme === 'light' ? 'bg-white' : 'bg-[#121212]'
+                            }`}>
+                              <span className="text-base font-mono font-bold">{atsResult.atsScoreEstimate}%</span>
+                              <span className={`text-[7px] uppercase tracking-wider ${theme === 'light' ? 'text-slate-400' : 'text-white/30'}`}>Score</span>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold">Estimated ATS Fit</div>
+                            <div className={`text-[10px] ${theme === 'light' ? 'text-slate-400' : 'text-white/40'}`}>
+                              {atsResult.atsScoreEstimate >= 80 
+                                ? 'Strong Match: Highly optimized for this description.' 
+                                : atsResult.atsScoreEstimate >= 60 
+                                  ? 'Good Match: Minor adjustments can boost this.' 
+                                  : 'Gap Detected: Requires targeting key skills.'}
+                            </div>
+                          </div>
+                        </div>
+                        
+                        {/* Missing Skills tags */}
+                        {atsResult.missingSkills && atsResult.missingSkills.length > 0 && (
+                          <div className="flex-1">
+                            <div className={`text-[10px] font-mono uppercase tracking-wider mb-1.5 ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                              Missing Keywords / Skills
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {atsResult.missingSkills.map((s: string, idx: number) => (
+                                <span key={idx} className="px-2 py-0.5 rounded text-[9px] font-mono border border-red-500/20 bg-red-500/5 text-red-400">
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bullet Rewrites */}
+                      {atsResult.bulletSuggestions && atsResult.bulletSuggestions.length > 0 && (
+                        <div className="space-y-3">
+                          <h6 className={`text-[10px] font-mono uppercase tracking-wider ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                            Grounded Bullet Point Rewrites
+                          </h6>
+                          <div className="space-y-3">
+                            {atsResult.bulletSuggestions.map((s: any, idx: number) => (
+                              <div key={idx} className={`p-4 rounded-xl border space-y-3 ${
+                                theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#151515] border-white/[0.04]'
+                              }`}>
+                                <div className="space-y-1">
+                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Reason & Impact:</div>
+                                  <div className="text-xs italic text-[#f59e0b]/80">{s.reason}</div>
+                                </div>
+                                <div className="space-y-1">
+                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Original Bullet:</div>
+                                  <div className={`text-xs ${theme === 'light' ? 'text-slate-600' : 'text-white/50'}`}>
+                                    "{s.originalText}"
+                                  </div>
+                                </div>
+                                <div className="space-y-2">
+                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Suggested Bullet (Editable):</div>
+                                  <textarea
+                                    value={editedBullets[idx] !== undefined ? editedBullets[idx] : s.suggestedText}
+                                    onChange={(e) => setEditedBullets(prev => ({ ...prev, [idx]: e.target.value }))}
+                                    className={`w-full min-h-[50px] p-2.5 rounded-lg text-xs font-mono border outline-none resize-y transition-colors ${
+                                      theme === 'light' 
+                                        ? 'bg-white border-slate-300 text-slate-700 focus:border-[#5b73ff]' 
+                                        : 'bg-white/[0.01] border-white/10 text-white/80 focus:border-[#5b73ff]'
+                                    }`}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-2 justify-end">
+                                  {appliedStatus[idx] === 'saved' ? (
+                                    <div className="flex items-center gap-1 text-[11px] text-[#00c781] font-semibold">
+                                      <CheckCircle className="w-3.5 h-3.5" />
+                                      Saved to Profile!
+                                    </div>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleApplySuggestion(idx, s.originalText)}
+                                      disabled={appliedStatus[idx] === 'saving'}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all text-[#00c781] border-[#00c781]/25 bg-[#00c781]/5 hover:bg-[#00c781]/10 disabled:opacity-50"
+                                    >
+                                      {appliedStatus[idx] === 'saving' ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          Saving...
+                                        </>
+                                      ) : (
+                                        'Apply Rewrite'
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      
+                      {/* Retry Button */}
+                      <button
+                        onClick={runAtsCheck}
+                        disabled={atsLoading}
+                        className={`flex items-center gap-1 text-[10px] font-mono ${
+                          theme === 'light' ? 'text-slate-400 hover:text-slate-600' : 'text-white/40 hover:text-white/60'
+                        }`}
+                      >
+                        <Loader2 className={`w-3 h-3 ${atsLoading ? 'animate-spin' : ''}`} />
+                        Refresh ATS Score
+                      </button>
+                    </div>
+                  )}
+                  
+                  {atsError && (
+                    <div className="flex items-start gap-1.5 text-red-400 text-xs mt-2 font-mono">
+                      <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                      <span>{atsError}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Intelligent Match Preview Hover Card */}
+      {localMatch && (
+        <div className="absolute left-[102%] top-0 w-80 bg-[#0a0a0a]/95 border border-white/10 rounded-2xl p-5 shadow-2xl backdrop-blur-xl z-50 pointer-events-none hidden lg:group-hover:block transition-all duration-150 animate-fadeIn font-sans">
+          <div className="flex items-center justify-between mb-4">
+            <h4 className="text-xs font-bold font-mono text-white/50 uppercase tracking-wider">Match Preview</h4>
+            <span className="text-[10px] font-mono text-[#00c781] bg-[#00c781]/10 px-2 py-0.5 rounded-full border border-[#00c781]/20">
+              {(localMatch.confidence || 85.0).toFixed(1)}% Confidence
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">Overall Match</div>
+              <div className="text-lg font-bold font-mono text-[#5b73ff]">{localMatch.matchScore}%</div>
+            </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">ATS Match</div>
+              <div className="text-lg font-bold font-mono text-[#00c781]">
+                {Math.round(localMatch.matchScore * 0.95)}%
+              </div>
+            </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">Skills Match</div>
+              <div className="text-sm font-bold font-mono text-white">
+                {localMatch.breakdown?.Skills ?? 80}%
+              </div>
+            </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">Exp Match</div>
+              <div className="text-sm font-bold font-mono text-white">
+                {localMatch.breakdown?.Experience ?? 75}%
+              </div>
+            </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">Edu Match</div>
+              <div className="text-sm font-bold font-mono text-white">
+                {localMatch.breakdown?.Education ?? 90}%
+              </div>
+            </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
+              <div className="text-[9px] text-white/40 font-mono uppercase">Project Match</div>
+              <div className="text-sm font-bold font-mono text-white">
+                {localMatch.breakdown?.Projects ?? 85}%
+              </div>
+            </div>
+          </div>
+
+          {localMatch.fitExplanation && (
+            <div className="mb-4">
+              <div className="text-[9px] text-white/40 font-mono uppercase mb-1">Reasoning</div>
+              <p className="text-[11px] text-white/70 leading-relaxed bg-white/[0.01] border border-white/[0.03] p-2.5 rounded-xl">
+                {localMatch.fitExplanation}
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {localMatch.skillsComparison?.matched && localMatch.skillsComparison.matched.length > 0 && (
+              <div>
+                <div className="text-[9px] text-white/40 font-mono uppercase mb-1.5">Top Matched Skills</div>
+                <div className="flex flex-wrap gap-1">
+                  {localMatch.skillsComparison.matched.slice(0, 4).map((s, i) => (
+                    <span key={i} className="px-2 py-0.5 rounded bg-[#00c781]/15 text-[#00c781] text-[9px] font-mono">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {localMatch.skillsComparison?.missing && localMatch.skillsComparison.missing.length > 0 && (
+              <div>
+                <div className="text-[9px] text-white/40 font-mono uppercase mb-1.5">Top Missing Skills</div>
+                <div className="flex flex-wrap gap-1">
+                  {localMatch.skillsComparison.missing.slice(0, 4).map((s, i) => (
+                    <span key={i} className="px-2 py-0.5 rounded bg-red-500/15 text-red-400 text-[9px] font-mono">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {isModalOpen && localMatch && (
         <FitAnalysisModal

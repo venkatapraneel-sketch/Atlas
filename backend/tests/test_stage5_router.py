@@ -85,21 +85,27 @@ def test_run_matching_cache_hit():
 
     # Construct correct signatures to trigger cache hit
     coordinator = MatchingCoordinator()
-    from app.schemas.matching import CandidateIntelligence, ExperienceTimeline, ResumeQualityMetrics, JobIntelligence, EducationRequirements, ExperienceRequirements, LegalRequirements
-    cand_intel = CandidateIntelligence(
-        userId="user_123",
-        resumeId="resume_123",
-        careerSummary="Python Developer",
-        seniorityEstimate="junior",
-        experienceYears=1.0,
-        location="Portland, OR",
-        careerDomains=["backend"],
-        specializationAreas=[],
-        experienceTimeline=ExperienceTimeline(totalMonths=12, intervals=[], gaps=[]),
-        resumeQuality=ResumeQualityMetrics(score=80, completeness=1.0, experienceQuality=1.0, projectQuality=1.0, leadershipQuality=0.0, educationQuality=1.0, certificationCoverage=0.0, skillsCoverage=1.0, improvementFeedback=[]),
-        canonicalSkills=[],
-        createdAt=1718000000.0
+    from app.schemas.matching import JobIntelligence, EducationRequirements, ExperienceRequirements, LegalRequirements
+    from app.matching.intelligence import compile_candidate_intelligence
+    
+    mock_profile = {
+        "summary": "Python Developer",
+        "experienceYears": 1.0,
+        "education": [{"degree": "bachelors"}],
+        "skills": [{"skills": ["python"]}],
+        "projects": [{"name": "project"}]
+    }
+    mock_resume = {
+        "rawText": "Portland, OR"
+    }
+    
+    cand_intel = compile_candidate_intelligence(
+        profile_dict=mock_profile,
+        raw_resume_text=mock_resume["rawText"],
+        user_id="user_123",
+        resume_id="resume_123"
     )
+    
     job_intel = JobIntelligence(
         jobId="job_123",
         title="Python Developer",
@@ -119,15 +125,15 @@ def test_run_matching_cache_hit():
     with patch("app.matching.router.call_convex", new_callable=AsyncMock) as mock_cc:
         mock_cc.side_effect = lambda endpoint_type, path, args: {
             "users:getUserByClerkId": {"_id": "user_123"},
-            "profiles:getByResumeId": {
-                "summary": "Python Developer",
-                "experienceYears": 1.0
-            },
+            "profiles:getByResumeId": mock_profile,
+            "resumes:get": mock_resume,
             "matching:getCandidateIntelligence": cand_intel.model_dump(),
             "jobs:get": {
                 "_id": "job_123",
                 "title": "Python Developer",
-                "company": "Stripe"
+                "company": "Stripe",
+                "location": "San Francisco, CA",
+                "employmentType": "full-time"
             },
             "matching:getJobIntelligence": job_intel.model_dump(),
             "matching:getMatchByKeys": {

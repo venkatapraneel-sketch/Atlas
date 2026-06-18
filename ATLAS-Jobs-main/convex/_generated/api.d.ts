@@ -9,9 +9,11 @@
  */
 
 import type * as applications from "../applications.js";
+import type * as career from "../career.js";
 import type * as companies from "../companies.js";
 import type * as ingestionRuns from "../ingestionRuns.js";
 import type * as jobs from "../jobs.js";
+import type * as matching from "../matching.js";
 import type * as processingJobs from "../processingJobs.js";
 import type * as profiles from "../profiles.js";
 import type * as resumes from "../resumes.js";
@@ -25,9 +27,11 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   applications: typeof applications;
+  career: typeof career;
   companies: typeof companies;
   ingestionRuns: typeof ingestionRuns;
   jobs: typeof jobs;
+  matching: typeof matching;
   processingJobs: typeof processingJobs;
   profiles: typeof profiles;
   resumes: typeof resumes;

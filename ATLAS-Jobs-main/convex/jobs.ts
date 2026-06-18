@@ -82,6 +82,14 @@ export const update = mutation({
       ...fields,
       updatedAt: Date.now(),
     });
+    // Invalidate matches for this job
+    const existingMatches = await ctx.db
+      .query("job_matches")
+      .withIndex("by_jobId", (q) => q.eq("jobId", id))
+      .collect();
+    for (const match of existingMatches) {
+      await ctx.db.delete(match._id);
+    }
     return id;
   },
 });
@@ -300,6 +308,34 @@ export const getSavedIds = query({
   },
 });
 
+export const listSavedJobs = query({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_clerkId", (q) => q.eq("clerkId", args.userId))
+      .unique();
+
+    if (!user) return [];
+
+    const saved = await ctx.db
+      .query("saved_jobs")
+      .withIndex("by_userId", (q) => q.eq("userId", user._id))
+      .collect();
+
+    const activeSaved = saved.filter((s) => s.deletedAt === undefined);
+    
+    const jobs = [];
+    for (const s of activeSaved) {
+      const job = await ctx.db.get(s.jobId);
+      if (job && job.active) {
+        jobs.push(job);
+      }
+    }
+    return jobs;
+  },
+});
+
 // For backwards compatibility with ResultsPage which queries api.jobs.getMatchResults
 // We return all active jobs wrapped in a mock MatchResult structure
 export const getMatchResults = query({
@@ -342,3 +378,36 @@ export const getMatchResults = query({
     }));
   },
 });
+
+// Bulk deactivate jobs that are no longer active in the sync sources
+export const deactivateClosedJobs = mutation({
+  args: {
+    sources: v.array(v.string()),
+    activeExternalIds: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const activeJobs = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", (q) => q.eq("active", true))
+      .collect();
+
+    const activeSet = new Set(args.activeExternalIds);
+    let count = 0;
+    for (const job of activeJobs) {
+      if (args.sources.includes(job.source) && !activeSet.has(job.externalId)) {
+        await ctx.db.patch(job._id, { active: false, updatedAt: Date.now() });
+        // Invalidate matches for this deactivated job
+        const existingMatches = await ctx.db
+          .query("job_matches")
+          .withIndex("by_jobId", (q) => q.eq("jobId", job._id))
+          .collect();
+        for (const match of existingMatches) {
+          await ctx.db.delete(match._id);
+        }
+        count++;
+      }
+    }
+    return count;
+  },
+});
+

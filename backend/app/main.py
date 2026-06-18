@@ -6,6 +6,7 @@ from app.resume.router import router as resume_router
 from app.jobs.router import router as jobs_router
 from app.matching.router import router as matching_router
 from app.career.router import router as career_router
+from app.company.router import router as company_router
 
 app = FastAPI(
     title="ATLAS Foundation Backend",
@@ -27,5 +28,13 @@ app.include_router(resume_router, prefix="/api")
 app.include_router(jobs_router, prefix="/api")
 app.include_router(matching_router, prefix="/api")
 app.include_router(career_router, prefix="/api")
+app.include_router(company_router, prefix="/api")
+
+
+@app.on_event("startup")
+async def startup_event():
+    import asyncio
+    from app.jobs.scheduler import start_scheduler
+    asyncio.create_task(start_scheduler())
 
 

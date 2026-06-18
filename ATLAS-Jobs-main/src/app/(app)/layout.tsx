@@ -7,7 +7,8 @@ import FloatingDockDemo from '@/components/floating-dock-demo'
 import { UserButton, useUser } from '@clerk/nextjs'
 import { useMutation } from 'convex/react'
 import { api } from '../../../convex/_generated/api'
-import { useEffect } from 'react'
+import { useEffect, useState, useRef } from 'react'
+import gsap from 'gsap'
 
 export default function DashboardLayout({
   children,
@@ -31,6 +32,49 @@ export default function DashboardLayout({
     }
   }, [user, syncClerkUser])
 
+  // Creative and Dynamic Page Transition Loader State & Animation
+  const [isPageLoading, setIsPageLoading] = useState(false)
+  const loadingOverlayRef = useRef<HTMLDivElement>(null)
+  const loadingLineRef = useRef<HTMLDivElement>(null)
+  const prevPathnameRef = useRef(pathname)
+
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname
+      
+      setIsPageLoading(true)
+      
+      gsap.killTweensOf([loadingOverlayRef.current, loadingLineRef.current])
+      
+      gsap.fromTo(loadingOverlayRef.current,
+        { opacity: 0, scale: 0.98, pointerEvents: 'auto' },
+        { 
+          opacity: 1, 
+          scale: 1, 
+          duration: 0.2, 
+          ease: 'power2.out',
+          onComplete: () => {
+            setTimeout(() => {
+              gsap.to(loadingOverlayRef.current, {
+                opacity: 0,
+                scale: 1.02,
+                duration: 0.25,
+                ease: 'power2.inOut',
+                pointerEvents: 'none',
+                onComplete: () => setIsPageLoading(false)
+              })
+            }, 350)
+          }
+        }
+      )
+
+      gsap.fromTo(loadingLineRef.current,
+        { width: '0%', opacity: 1 },
+        { width: '100%', duration: 0.5, ease: 'power2.out' }
+      )
+    }
+  }, [pathname])
+
   const navItems = [
     { href: '/upload', label: 'Upload Resume', icon: Upload },
     { href: '/results', label: 'Matches', icon: Sparkles },
@@ -39,6 +83,37 @@ export default function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white flex flex-col font-sans antialiased selection:bg-[#5b73ff]/30 selection:text-white">
+      
+      {/* Dynamic Page Transition Loader */}
+      <div 
+        ref={loadingOverlayRef}
+        className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0a0a0a]/90 backdrop-blur-xl pointer-events-none opacity-0"
+        style={{ willChange: 'opacity, transform' }}
+      >
+        <div className="absolute w-72 h-72 bg-[#5b73ff]/10 rounded-full blur-3xl pointer-events-none animate-pulse" />
+        <div className="relative flex flex-col items-center gap-4">
+          <svg className="w-14 h-14 drop-shadow-[0_0_25px_rgba(91,115,255,0.55)] animate-pulse" viewBox="0 0 100 100" fill="none">
+            <defs>
+              <linearGradient id="loader-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#5b73ff" />
+                <stop offset="100%" stopColor="#00c781" />
+              </linearGradient>
+            </defs>
+            <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#loader-grad)" />
+            <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#loader-grad)" />
+          </svg>
+          <span className="font-display font-extrabold text-[10px] text-white/50 tracking-[0.25em] uppercase font-mono animate-pulse">
+            ATLAS CONNECTING
+          </span>
+          <div className="w-32 h-[1px] bg-white/5 rounded-full overflow-hidden mt-1 relative">
+            <div 
+              ref={loadingLineRef}
+              className="absolute left-0 top-0 h-full bg-gradient-to-r from-[#5b73ff] to-[#00c781] rounded-full"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Background ambient light */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[350px] bg-[radial-gradient(ellipse_at_top,rgba(91,115,255,0.08),transparent_50%)] pointer-events-none -z-10" />
 

@@ -315,7 +315,8 @@ async def ask_oracle(
     if not clerk_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    from litellm import completion
+    from app.utils.ai_gateway import ai_gateway
+    completion = ai_gateway.completion
 
     system_prompt = (
         "You are 'Internship Oracle', a world-class AI career advisor specializing in helping students and "

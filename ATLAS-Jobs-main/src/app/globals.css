@@ -78,3 +78,25 @@ html.lenis, html.lenis body {
   pointer-events: none;
 }
 
+/* Custom loading progress bar animation */
+@keyframes progress-anim {
+  0% {
+    left: -50%;
+    width: 30%;
+  }
+  50% {
+    left: 25%;
+    width: 50%;
+  }
+  100% {
+    left: 100%;
+    width: 30%;
+  }
+}
+
+.animate-progress-bar {
+  position: absolute;
+  height: 100%;
+  border-radius: 9999px;
+  animation: progress-anim 2s ease-in-out infinite;
+}

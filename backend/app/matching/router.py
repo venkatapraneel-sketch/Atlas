@@ -84,6 +84,102 @@ def _strip_nulls(obj: Any) -> Any:
         return [_strip_nulls(item) for item in obj]
     return obj
 
+def _format_candidate_intel(candidate_intel: Any) -> dict:
+    return {
+        "userId": candidate_intel.userId,
+        "resumeId": candidate_intel.resumeId,
+        "careerSummary": candidate_intel.careerSummary,
+        "seniorityEstimate": candidate_intel.seniorityEstimate,
+        "careerDomains": candidate_intel.careerDomains,
+        "specializationAreas": candidate_intel.specializationAreas,
+        "experienceTimeline": {
+            "totalMonths": candidate_intel.experienceTimeline.totalMonths,
+            "intervals": [
+                {
+                    "company": i.company,
+                    "role": i.role,
+                    "durationMonths": i.durationMonths,
+                    "isRecent": i.isRecent
+                }
+                for i in candidate_intel.experienceTimeline.intervals
+            ],
+            "gaps": [
+                {
+                    "afterCompany": g.afterCompany,
+                    "gapMonths": g.gapMonths
+                }
+                for g in candidate_intel.experienceTimeline.gaps
+            ]
+        },
+        "resumeQuality": {
+            "score": candidate_intel.resumeQuality.score,
+            "completeness": candidate_intel.resumeQuality.completeness,
+            "experienceQuality": candidate_intel.resumeQuality.experienceQuality,
+            "projectQuality": candidate_intel.resumeQuality.projectQuality,
+            "leadershipQuality": candidate_intel.resumeQuality.leadershipQuality,
+            "educationQuality": candidate_intel.resumeQuality.educationQuality,
+            "certificationCoverage": candidate_intel.resumeQuality.certificationCoverage,
+            "skillsCoverage": candidate_intel.resumeQuality.skillsCoverage,
+            "improvementFeedback": candidate_intel.resumeQuality.improvementFeedback
+        },
+        "canonicalSkills": [
+            {
+                "name": s.name,
+                "category": s.category,
+                "confidence": s.confidence,
+                "extractionSource": s.extractionSource,
+                "surroundingTextSpan": s.surroundingTextSpan,
+                "extractionMethod": s.extractionMethod
+            }
+            for s in candidate_intel.canonicalSkills
+        ]
+    }
+
+def _format_job_intel(job_intel: Any) -> dict:
+    return {
+        "jobId": job_intel.jobId,
+        "requiredSkills": [
+            {
+                "name": s.name,
+                "category": s.category,
+                "isCritical": s.isCritical,
+                "surroundingTextSpan": s.surroundingTextSpan
+            }
+            for s in job_intel.requiredSkills
+        ],
+        "preferredSkills": [
+            {
+                "name": s.name,
+                "category": s.category,
+                "isCritical": s.isCritical,
+                "surroundingTextSpan": s.surroundingTextSpan
+            }
+            for s in job_intel.preferredSkills
+        ],
+        "educationRequirements": {
+            "degreeRequired": job_intel.educationRequirements.degreeRequired,
+            "fieldOfStudy": job_intel.educationRequirements.fieldOfStudy,
+            "details": job_intel.educationRequirements.details
+        },
+        "experienceRequirements": {
+            "minYears": job_intel.experienceRequirements.minYears,
+            "seniorityRequired": job_intel.experienceRequirements.seniorityRequired,
+            "details": job_intel.experienceRequirements.details
+        },
+        "legalRequirements": {
+            "workAuthorizationRequired": job_intel.legalRequirements.workAuthorizationRequired,
+            "sponsorshipAvailable": job_intel.legalRequirements.sponsorshipAvailable
+        },
+        "remotePolicy": job_intel.remotePolicy,
+        "salaryRange": {
+            "min": job_intel.salaryRange.min,
+            "max": job_intel.salaryRange.max,
+            "currency": job_intel.salaryRange.currency,
+            "interval": job_intel.salaryRange.interval
+        } if job_intel.salaryRange else None,
+        "responsibilities": job_intel.responsibilities
+    }
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Endpoints
 # ──────────────────────────────────────────────────────────────────────────────
@@ -112,31 +208,46 @@ async def run_matching(
     cand_intel_dict = await call_convex("query", "matching:getCandidateIntelligence", {"resumeId": req.resumeId})
     coordinator = MatchingCoordinator()
     
-    if cand_intel_dict:
-        # Load existing candidate intelligence from DB
-        from app.schemas.matching import CandidateIntelligence
-        candidate_intel = CandidateIntelligence.model_validate(cand_intel_dict)
-    else:
-        # Compile it ONCE and save to Convex
-        resume = await call_convex("query", "resumes:get", {"resumeId": req.resumeId})
-        raw_text = resume.get("rawText", "") if resume else ""
-        candidate_intel = compile_candidate_intelligence(
-            profile_dict=cand_profile,
-            raw_resume_text=raw_text,
-            user_id=user_id,
-            resume_id=req.resumeId
-        )
+    # We always compile/re-compile to ensure all derived profile fields are populated
+    resume = await call_convex("query", "resumes:get", {"resumeId": req.resumeId})
+    raw_text = resume.get("rawText", "") if resume else ""
+    candidate_intel = compile_candidate_intelligence(
+        profile_dict=cand_profile,
+        raw_resume_text=raw_text,
+        user_id=user_id,
+        resume_id=req.resumeId
+    )
+    if not cand_intel_dict:
         # Save to database
-        await call_convex("mutation", "matching:upsertCandidateIntelligence", _strip_nulls(candidate_intel.model_dump()))
+        await call_convex("mutation", "matching:upsertCandidateIntelligence", _strip_nulls(_format_candidate_intel(candidate_intel)))
 
-    # 4. Resolve Job IDs to match against
-    job_ids = req.jobIds
-    if not job_ids:
-        # Fetch up to 150 active jobs from Convex
-        active_jobs = await call_convex("query", "jobs:listActive", {})
-        job_ids = [j["_id"] for j in active_jobs]
+    # 4. Resolve Job records to match against
+    job_records = []
+    if req.jobIds:
+        # Fetch only requested job IDs
+        for job_id in req.jobIds:
+            job = await call_convex("query", "jobs:get", {"id": job_id})
+            if job:
+                # Retrieve associated JobIntelligence
+                job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
+                job["jobIntel"] = job_intel_dict
+                job_records.append(job)
+    else:
+        # Fetch ALL active jobs from Convex using listActiveJobsWithIntelligence paginated
+        cursor = None
+        while True:
+            res = await call_convex("query", "matching:listActiveJobsWithIntelligence", {
+                "paginationOpts": {
+                    "numItems": 1000,
+                    "cursor": cursor
+                }
+            })
+            job_records.extend(res.get("page", []))
+            cursor = res.get("continueCursor")
+            if res.get("isDone") or not cursor:
+                break
 
-    if not job_ids:
+    if not job_records:
         return RunMatchResponse(
             status="success",
             matchesProcessed=0,
@@ -148,20 +259,21 @@ async def run_matching(
     results = []
     cache_hits = 0
     cache_misses = 0
+    matches_to_upsert = []
+    history_to_add = []
 
     # 5. Run matching for each job
-    for job_id in job_ids:
+    for job in job_records:
+        job_id = job["_id"]
         try:
-            # Get Job Details
-            job = await call_convex("query", "jobs:get", {"id": job_id})
-            if not job:
-                logger.warning(f"Job {job_id} not found, skipping matching")
-                continue
-
             # Get or generate JobIntelligence (immutable, generated on ingestion - fallback if missing)
-            job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
+            job_intel_dict = job.get("jobIntel")
             if job_intel_dict:
                 from app.schemas.matching import JobIntelligence
+                job_intel_dict["title"] = job.get("title", "")
+                job_intel_dict["company"] = job.get("company", "")
+                job_intel_dict["location"] = job.get("location", "") or "Unknown"
+                job_intel_dict["employmentType"] = job.get("employmentType") or "full-time"
                 job_intel = JobIntelligence.model_validate(job_intel_dict)
             else:
                 # Legacy fallback to generate JobIntelligence if missing (pure algorithm/no LLM)
@@ -172,7 +284,7 @@ async def run_matching(
                     description=job.get("description", "")
                 )
                 job_intel.location = job.get("location", "") or "Unknown"
-                await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(job_intel.model_dump()))
+                await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
 
             # Check cache in Convex using signatures
             profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
@@ -193,7 +305,6 @@ async def run_matching(
             if is_cache_hit:
                 cache_hits += 1
                 score = cached_match["matchScore"]
-                tier = cached_match["fitExplanation"] # wait, let's use the explanation or compute the tier from score
                 # Let's retrieve matching tier mapping
                 tier = coordinator.config.thresholds
                 score_tier = "Weak Match"
@@ -245,10 +356,10 @@ async def run_matching(
                     "cacheStatus": match_intel.metadata.cacheStatus,
                 }
                 
-                await call_convex("mutation", "matching:upsertMatch", _strip_nulls(db_payload))
+                matches_to_upsert.append(_strip_nulls(db_payload))
                 
                 # Add to match history
-                await call_convex("mutation", "matching:addMatchHistory", {
+                history_to_add.append({
                     "userId": user_id,
                     "jobId": job_id,
                     "matchScore": match_intel.score,
@@ -278,6 +389,17 @@ async def run_matching(
             logger.error(f"Error matching job {job_id}: {job_err}")
             continue
 
+    # Bulk upsert matches in batches
+    batch_size = 200
+    for i in range(0, len(matches_to_upsert), batch_size):
+        batch = matches_to_upsert[i:i + batch_size]
+        await call_convex("mutation", "matching:upsertMatchesBulk", {"matches": batch})
+
+    # Bulk add history in batches
+    for i in range(0, len(history_to_add), batch_size):
+        batch = history_to_add[i:i + batch_size]
+        await call_convex("mutation", "matching:addMatchHistoryBulk", {"historyItems": batch})
+
     return RunMatchResponse(
         status="success",
         matchesProcessed=len(results),
@@ -285,6 +407,7 @@ async def run_matching(
         cacheMisses=cache_misses,
         results=results
     )
+
 
 @router.get("/results")
 async def get_results(
@@ -340,20 +463,17 @@ async def refresh_match(
     resume_id = active_profile["resumeId"]
 
     # 2. Retrieve/compile Candidate Intelligence
+    resume = await call_convex("query", "resumes:get", {"resumeId": resume_id})
+    raw_text = resume.get("rawText", "") if resume else ""
+    candidate_intel = compile_candidate_intelligence(
+        profile_dict=active_profile,
+        raw_resume_text=raw_text,
+        user_id=user_id,
+        resume_id=resume_id
+    )
     cand_intel_dict = await call_convex("query", "matching:getCandidateIntelligence", {"resumeId": resume_id})
-    if cand_intel_dict:
-        from app.schemas.matching import CandidateIntelligence
-        candidate_intel = CandidateIntelligence.model_validate(cand_intel_dict)
-    else:
-        resume = await call_convex("query", "resumes:get", {"resumeId": resume_id})
-        raw_text = resume.get("rawText", "") if resume else ""
-        candidate_intel = compile_candidate_intelligence(
-            profile_dict=active_profile,
-            raw_resume_text=raw_text,
-            user_id=user_id,
-            resume_id=resume_id
-        )
-        await call_convex("mutation", "matching:upsertCandidateIntelligence", _strip_nulls(candidate_intel.model_dump()))
+    if not cand_intel_dict:
+        await call_convex("mutation", "matching:upsertCandidateIntelligence", _strip_nulls(_format_candidate_intel(candidate_intel)))
 
     # 3. Retrieve Job & Job Intelligence
     job = await call_convex("query", "jobs:get", {"id": req.jobId})
@@ -363,6 +483,10 @@ async def refresh_match(
     job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": req.jobId})
     if job_intel_dict:
         from app.schemas.matching import JobIntelligence
+        job_intel_dict["title"] = job.get("title", "")
+        job_intel_dict["company"] = job.get("company", "")
+        job_intel_dict["location"] = job.get("location", "") or "Unknown"
+        job_intel_dict["employmentType"] = job.get("employmentType") or "full-time"
         job_intel = JobIntelligence.model_validate(job_intel_dict)
     else:
         # Pure algorithm fallback (no LLM)
@@ -373,7 +497,7 @@ async def refresh_match(
             description=job.get("description", "")
         )
         job_intel.location = job.get("location", "") or "Unknown"
-        await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(job_intel.model_dump()))
+        await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
 
     # 4. Perform match bypassing cache
     coordinator = MatchingCoordinator()

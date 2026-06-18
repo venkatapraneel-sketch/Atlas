@@ -1,6 +1,7 @@
 import logging
 from typing import Optional
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from app.schemas.matching import CandidateIntelligence, JobIntelligence, MatchIntelligence
 from app.schemas.career import CoverLetterModel
 
@@ -17,6 +18,10 @@ Follow these rules strictly:
 COVER_LETTER_USER = """Candidate Name: {cand_name}
 Target Role: {job_title}
 Target Company: {company}
+Company Industry: {company_industry}
+Company Headquarters: {company_hq}
+Company Products/Services: {company_products}
+Company Tech Stack: {company_tech}
 Career Summary: {summary}
 Canonical Skills: {skills}
 Verified Projects: {projects}
@@ -40,10 +45,36 @@ class CoverLetterService:
         projects_str = "; ".join([f"{p.name}: {', '.join(p.description)}" for p in candidate.projects])
         req_skills_str = ", ".join([s.name for s in job.requiredSkills])
 
+        # Fetch Company Intelligence
+        company_industry = "Technology"
+        company_hq = "Unknown"
+        company_products = "Enterprise solutions"
+        company_tech = ""
+        
+        if getattr(job, "companyId", None):
+            try:
+                from app.company.service import call_convex
+                intel = await call_convex("query", "company_intelligence:getByCompanyId", {"companyId": job.companyId})
+                if intel:
+                    company_industry = intel.get("industry") or company_industry
+                    company_hq = intel.get("headquarters") or company_hq
+                    if intel.get("productsServices"):
+                        company_products = ", ".join(intel["productsServices"])
+                    stack = intel.get("technologyStack", {})
+                    tech_list = (stack.get("languages", []) + stack.get("frameworks", []) + stack.get("cloudPlatforms", []))
+                    if tech_list:
+                        company_tech = ", ".join(tech_list)
+            except Exception as e:
+                logger.warning(f"Could not load company intelligence for cover letter: {e}")
+
         user_prompt = COVER_LETTER_USER.format(
             cand_name=cand_name,
             job_title=job.title,
             company=job.company,
+            company_industry=company_industry,
+            company_hq=company_hq,
+            company_products=company_products,
+            company_tech=company_tech,
             summary=candidate.careerSummary,
             skills=skills_str,
             projects=projects_str,

@@ -134,7 +134,7 @@ export default function TrackerPage() {
   const containerRef = useRef<HTMLDivElement>(null)
   const { userId }   = useAuth()
 
-  const rawApps       = useQuery(api.applications.getAll, { userId: userId ?? '' })
+  const rawApps       = useQuery(api.applications.getAll, { userId: userId ?? '' }) as any
   const updateStatus  = useMutation(api.applications.updateStatus)
 
   const [activeId, setActiveId] = useState<string | null>(null)

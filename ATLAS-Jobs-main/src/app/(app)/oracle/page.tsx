@@ -95,7 +95,7 @@ export default function OraclePage() {
       if (parts.length > 1) {
         return (
           <p key={idx} className="mb-2 leading-relaxed">
-            {parts.map((part, pIdx) => pIdx % 2 === 1 ? <strong key={pIdx} className="text-slate-800 font-bold">{part}</strong> : part)}
+            {parts.map((part, pIdx) => pIdx % 2 === 1 ? <strong key={pIdx} className="text-white font-bold">{part}</strong> : part)}
           </p>
         )
       }
@@ -104,19 +104,19 @@ export default function OraclePage() {
   }
 
   return (
-    <div className="bg-[#f8fafc] text-slate-800 -mx-6 -my-10 px-8 py-10 min-h-screen flex flex-col justify-between">
+    <div className="bg-[#0a0a0a] text-white -mx-6 -my-10 px-8 py-10 min-h-screen flex flex-col justify-between">
       
       {/* Tabs Navigation */}
-      <div className="flex items-center gap-6 border-b border-slate-200/80 mb-6 shrink-0 max-w-4xl w-full mx-auto">
+      <div className="flex items-center gap-6 border-b border-white/[0.06] mb-6 shrink-0 max-w-4xl w-full mx-auto">
         <Link 
           href="/results" 
-          className="text-sm font-semibold text-slate-400 hover:text-slate-600 transition-colors pb-3 -mb-[2px]"
+          className="text-sm font-semibold text-white/45 hover:text-white/70 transition-colors pb-3 -mb-[2px]"
         >
           Matches
         </Link>
         <Link 
           href="/oracle" 
-          className="text-sm font-bold text-slate-900 border-b-2 border-slate-900 pb-3 -mb-[2px]"
+          className="text-sm font-bold text-white border-b-2 border-[#5b73ff] pb-3 -mb-[2px]"
         >
           Internship Oracle
         </Link>
@@ -124,33 +124,33 @@ export default function OraclePage() {
 
       {/* Title Header */}
       <div className="text-center max-w-2xl mx-auto mb-6">
-        <button className="bg-[#1e293b] text-white px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase mb-3 hover:bg-slate-700 transition-colors shadow-sm">
+        <button className="bg-[#5b73ff]/10 hover:bg-[#5b73ff]/20 text-[#5b73ff] border border-[#5b73ff]/25 px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase mb-3 transition-colors shadow-sm">
           Start Free Trial
         </button>
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-1">
+        <h1 className="text-3xl font-extrabold text-white tracking-tight mb-1">
           Internship Oracle
         </h1>
-        <p className="text-slate-500 text-sm">
+        <p className="text-white/45 text-sm">
           Your AI career advisor — get expert answers to all your internship questions, instantly
         </p>
       </div>
 
       {/* Browser Mockup Container */}
-      <div className="flex-1 max-w-4xl w-full mx-auto bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col min-h-[500px]">
+      <div className="flex-1 max-w-4xl w-full mx-auto bg-[#0f0f0f]/60 border border-white/[0.06] backdrop-blur-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-[500px]">
         {/* Browser Top Bar */}
-        <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex items-center gap-3 shrink-0">
+        <div className="bg-white/[0.02] border-b border-white/[0.06] px-4 py-3 flex items-center gap-3 shrink-0">
           <div className="flex gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-400" />
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+            <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
           </div>
-          <div className="flex-1 max-w-md mx-auto bg-slate-200/50 rounded-lg py-1 px-4 text-center text-[10px] font-mono text-slate-400 font-semibold tracking-wide">
+          <div className="flex-1 max-w-md mx-auto bg-white/[0.03] rounded-lg py-1 px-4 text-center text-[10px] font-mono text-white/35 font-semibold tracking-wide">
             🌍 interndock.com/oracle
           </div>
         </div>
 
         {/* Conversation Chat Board */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6 min-h-0 bg-white">
+        <div className="flex-1 overflow-y-auto p-6 space-y-6 min-h-0 bg-transparent">
           {messages.map((m, idx) => (
             <div key={idx} className={`flex items-start gap-3.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               
@@ -162,8 +162,8 @@ export default function OraclePage() {
 
               <div className={`max-w-[85%] rounded-2xl px-5 py-3 text-xs leading-relaxed ${
                 m.role === 'user'
-                  ? 'bg-[#0f172a] text-white rounded-tr-none font-medium'
-                  : 'text-slate-600 font-medium whitespace-pre-line'
+                  ? 'bg-[#5b73ff] text-white rounded-tr-none font-semibold shadow-md'
+                  : 'bg-white/[0.03] border border-white/[0.05] text-white/80 rounded-tl-none font-medium whitespace-pre-line'
               }`}>
                 {m.role === 'user' ? m.content : renderMessageContent(m.content)}
               </div>
@@ -175,8 +175,8 @@ export default function OraclePage() {
               <div className="w-7 h-7 bg-[#5b73ff]/10 rounded-lg flex items-center justify-center shrink-0 border border-[#5b73ff]/15 animate-pulse">
                 <Sparkles className="w-3.5 h-3.5 text-[#5b73ff]" />
               </div>
-              <div className="bg-slate-50 border border-slate-100 rounded-2xl px-5 py-3 text-xs text-slate-400 font-semibold flex items-center gap-2">
-                <Loader2 className="w-3 h-3 animate-spin text-slate-400" />
+              <div className="bg-white/[0.03] border border-white/[0.05] rounded-2xl px-5 py-3 text-xs text-white/40 font-semibold flex items-center gap-2">
+                <Loader2 className="w-3 h-3 animate-spin text-white/40" />
                 Consulting the Oracle...
               </div>
             </div>
@@ -185,7 +185,7 @@ export default function OraclePage() {
         </div>
 
         {/* Input Message Form Footer */}
-        <form onSubmit={handleSend} className="border-t border-slate-100 p-4 bg-slate-50 shrink-0">
+        <form onSubmit={handleSend} className="border-t border-white/[0.05] p-4 bg-white/[0.01] shrink-0">
           <div className="relative flex items-center">
             <input
               type="text"
@@ -193,12 +193,12 @@ export default function OraclePage() {
               value={input}
               onChange={e => setInput(e.target.value)}
               disabled={loading}
-              className="w-full bg-white border border-slate-200 rounded-xl pl-4 pr-12 py-3 text-xs text-slate-700 placeholder-slate-400 focus:border-[#5b73ff]/50 focus:outline-none transition-all shadow-sm disabled:opacity-50"
+              className="w-full bg-white/[0.02] border border-white/[0.08] text-white placeholder-white/20 rounded-xl pl-4 pr-12 py-3 text-xs focus:border-[#5b73ff]/40 focus:bg-white/[0.04] focus:outline-none transition-all shadow-sm disabled:opacity-50"
             />
             <button
               type="submit"
               disabled={!input.trim() || loading}
-              className="absolute right-2 p-2 bg-[#0f172a] hover:bg-[#1e293b] text-white rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="absolute right-2 p-2 bg-[#5b73ff] hover:bg-[#4a62ee] text-white rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />
             </button>

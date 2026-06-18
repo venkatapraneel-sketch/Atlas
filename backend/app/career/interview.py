@@ -2,7 +2,8 @@ import logging
 import uuid
 import json
 from typing import List, Optional
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from app.schemas.matching import CandidateIntelligence, JobIntelligence, MatchIntelligence
 from app.schemas.career import (
     InterviewSessionModel, 
@@ -32,6 +33,7 @@ Do not hallucinate candidate achievements or make generic templates. Output ONLY
 
 INTERVIEW_GEN_USER = """Target Role: {job_title}
 Target Company: {company}
+{company_interview_context}
 Candidate Summary: {summary}
 Candidate Experience Level: {seniority}
 Candidate Skills: {skills}
@@ -62,9 +64,39 @@ class InterviewService:
         Generate custom, tailored technical and behavioral questions for the mock interview workspace.
         """
         skills_str = ", ".join([s.name for s in candidate.canonicalSkills])
+
+        # Fetch Company Intelligence
+        company_interview_context = ""
+        if getattr(job, "companyId", None):
+            try:
+                from app.company.service import call_convex
+                intel = await call_convex("query", "company_intelligence:getByCompanyId", {"companyId": job.companyId})
+                if intel:
+                    stages = ", ".join(intel.get("interviewStages", []))
+                    topics = ", ".join(intel.get("commonTechnicalTopics", []))
+                    behaviors = ", ".join(intel.get("behavioralFocus", []))
+                    format_style = intel.get("interviewFormat") or "standard loops"
+                    coding_exp = intel.get("codingExpectations") or ""
+                    sys_exp = intel.get("systemDesignExpectations") or ""
+                    
+                    company_interview_context = (
+                        f"Company interview info:\n"
+                        f"- Process Stages: {stages}\n"
+                        f"- Format: {format_style}\n"
+                        f"- Standard Topics: {topics}\n"
+                        f"- Behavioral Core Values: {behaviors}\n"
+                    )
+                    if coding_exp:
+                        company_interview_context += f"- Coding Assessment Expectations: {coding_exp}\n"
+                    if sys_exp:
+                        company_interview_context += f"- System Design Expectations: {sys_exp}\n"
+            except Exception as e:
+                logger.warning(f"Could not load company intelligence for interview generation: {e}")
+
         user_prompt = INTERVIEW_GEN_USER.format(
             job_title=job.title,
             company=job.company,
+            company_interview_context=company_interview_context,
             summary=candidate.careerSummary,
             seniority=candidate.seniorityEstimate,
             skills=skills_str

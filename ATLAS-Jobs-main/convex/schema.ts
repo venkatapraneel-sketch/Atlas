@@ -294,6 +294,13 @@ export default defineSchema({
     error: v.optional(v.string()),          // Stack error outputs if failed
     startedAt: v.number(),                  // Run trigger epoch
     completedAt: v.optional(v.number()),    // Run completion epoch
+    duration: v.optional(v.number()),
+    jobsAdded: v.optional(v.number()),
+    jobsUpdated: v.optional(v.number()),
+    jobsArchived: v.optional(v.number()),
+    jobsRemoved: v.optional(v.number()),
+    duplicates: v.optional(v.number()),
+    errors: v.optional(v.number()),
   })
   .index("by_status", ["status"])
   .index("by_startedAt", ["startedAt"]),
@@ -560,4 +567,99 @@ surroundingTextSpan: v.string(),
   })
   .index("by_userId", ["userId"])
   .index("by_userId_seen", ["userId", "seen"]),
+
+  company_intelligence: defineTable({
+    companyId: v.id("companies"),
+    canonicalName: v.string(),
+    aliases: v.array(v.string()),
+    officialWebsite: v.optional(v.string()),
+    careersWebsite: v.optional(v.string()),
+    logo: v.optional(v.string()),
+    headquarters: v.optional(v.string()),
+    officeLocations: v.array(v.string()),
+    industry: v.optional(v.string()),
+    subIndustry: v.optional(v.string()),
+    companySize: v.optional(v.string()),
+    foundedYear: v.optional(v.number()),
+    publicPrivateStatus: v.string(), // "public" | "private"
+    stockTicker: v.optional(v.string()),
+    fundingStage: v.optional(v.string()),
+    description: v.optional(v.string()),
+    productsServices: v.array(v.string()),
+    businessDomains: v.array(v.string()),
+
+    // Hiring Intelligence
+    hiringActivity: v.string(), // "high" | "medium" | "low"
+    hiringVelocity: v.number(), // openings per month
+    hiringTrend: v.string(), // "increasing" | "stable" | "decreasing"
+    activeOpenings: v.number(),
+    hiringLocations: v.array(v.string()),
+    internshipHiring: v.boolean(),
+    newGradHiring: v.boolean(),
+    experiencedHiring: v.boolean(),
+    remoteHiring: v.boolean(),
+    hybridHiring: v.boolean(),
+    onsiteHiring: v.boolean(),
+    historicalHiringPatterns: v.optional(v.array(v.object({ year: v.number(), openingsCount: v.number() }))),
+
+    // Technology Intelligence
+    technologyStack: v.object({
+      languages: v.array(v.string()),
+      frameworks: v.array(v.string()),
+      cloudPlatforms: v.array(v.string()),
+      databases: v.array(v.string()),
+      developerTools: v.array(v.string()),
+      aiTechnologies: v.array(v.string()),
+      infrastructureTools: v.array(v.string()),
+    }),
+
+    // Role Intelligence
+    rolesDistribution: v.object({
+      commonTitles: v.array(v.string()),
+      commonDepartments: v.array(v.string()),
+      engineeringRolesCount: v.number(),
+      dataRolesCount: v.number(),
+      aiRolesCount: v.number(),
+      productRolesCount: v.number(),
+      businessRolesCount: v.number(),
+    }),
+
+    // Skill Intelligence
+    skillsRequested: v.array(v.object({ name: v.string(), count: v.number(), category: v.string() })),
+    fastestGrowingSkills: v.array(v.string()),
+    certificationsRequested: v.array(v.string()),
+    educationRequirements: v.array(v.string()),
+    experienceRequirements: v.array(v.string()),
+
+    // ATS Intelligence
+    atsProvider: v.optional(v.string()),
+    atsPlatform: v.optional(v.string()),
+    applicationUrlPatterns: v.array(v.string()),
+    applicationSuccessValidation: v.optional(v.string()),
+    jobFreshnessDays: v.optional(v.number()),
+
+    // Interview Intelligence
+    interviewStages: v.array(v.string()),
+    interviewFormat: v.optional(v.string()),
+    commonTechnicalTopics: v.array(v.string()),
+    behavioralFocus: v.array(v.string()),
+    codingExpectations: v.optional(v.string()),
+    systemDesignExpectations: v.optional(v.string()),
+    estimatedInterviewDifficulty: v.string(), // "easy" | "medium" | "hard"
+
+    // Company Analytics
+    analytics: v.object({
+      hiringScore: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      engineeringHiringScore: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      aiHiringScore: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      internshipFriendliness: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      newGradFriendliness: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      careerGrowthScore: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+      applicationCompetitiveness: v.object({ score: v.number(), reasoning: v.string(), confidence: v.number() }),
+    }),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+  .index("by_companyId", ["companyId"])
+  .index("by_canonicalName", ["canonicalName"]),
 });

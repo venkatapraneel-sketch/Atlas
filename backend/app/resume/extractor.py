@@ -3,7 +3,8 @@ import re
 import string
 import time
 from typing import Any, Tuple, Optional
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from app.schemas.profile import CandidateProfile
 from app.resume.parser import restore_dates_from_markdown
 

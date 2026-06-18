@@ -1,5 +1,6 @@
 import logging
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from app.schemas.matching import CandidateIntelligence, JobIntelligence
 from app.schemas.career import FollowUpEmailModel
 

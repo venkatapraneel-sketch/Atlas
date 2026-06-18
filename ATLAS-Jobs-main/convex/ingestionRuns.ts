@@ -51,13 +51,24 @@ export const complete = mutation({
     jobsFetched: v.number(),
     jobsUpserted: v.number(),
     jobsSkipped: v.number(),
+    duration: v.optional(v.number()),
+    jobsAdded: v.optional(v.number()),
+    jobsUpdated: v.optional(v.number()),
+    jobsArchived: v.optional(v.number()),
+    jobsRemoved: v.optional(v.number()),
+    duplicates: v.optional(v.number()),
+    errors: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { id, ...fields } = args;
+    const run = await ctx.db.get(id);
+    const completedAt = Date.now();
+    const duration = fields.duration ?? (run ? completedAt - run.startedAt : 0);
     await ctx.db.patch(id, {
       ...fields,
       status: "completed",
-      completedAt: Date.now(),
+      completedAt,
+      duration,
     });
     return id;
   },
@@ -68,14 +79,30 @@ export const fail = mutation({
   args: {
     id: v.id("job_ingestion_runs"),
     error: v.string(),
+    duration: v.optional(v.number()),
+    jobsFetched: v.optional(v.number()),
+    jobsUpserted: v.optional(v.number()),
+    jobsSkipped: v.optional(v.number()),
+    jobsAdded: v.optional(v.number()),
+    jobsUpdated: v.optional(v.number()),
+    jobsArchived: v.optional(v.number()),
+    jobsRemoved: v.optional(v.number()),
+    duplicates: v.optional(v.number()),
+    errors: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await ctx.db.patch(args.id, {
+    const { id, error, ...fields } = args;
+    const run = await ctx.db.get(id);
+    const completedAt = Date.now();
+    const duration = fields.duration ?? (run ? completedAt - run.startedAt : 0);
+    await ctx.db.patch(id, {
+      ...fields,
       status: "failed",
-      error: args.error,
-      completedAt: Date.now(),
+      error,
+      completedAt,
+      duration,
     });
-    return args.id;
+    return id;
   },
 });
 

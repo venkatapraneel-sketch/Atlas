@@ -2,7 +2,8 @@ import re
 import time
 import logging
 from typing import Dict, Any, List, Optional
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from pydantic import BaseModel, Field
 
 from app.schemas.matching import (

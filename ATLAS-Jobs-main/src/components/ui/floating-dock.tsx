@@ -17,6 +17,7 @@ import {
 } from "motion/react";
 
 import { useRef, useState, useEffect } from "react";
+import Link from "next/link";
 
 export const FloatingDock = ({
   items,
@@ -79,13 +80,13 @@ const FloatingDockMobile = ({
                 }}
                 transition={{ delay: (items.length - 1 - idx) * 0.05 }}
               >
-                <a
+                <Link
                   href={item.href}
                   key={item.title}
                   className="flex h-10 w-24 items-center justify-center rounded-full bg-black/90 dark:bg-black/95 border border-white/[0.08]"
                 >
                   <div className="flex items-center justify-center">{item.icon}</div>
-                </a>
+                </Link>
               </motion.div>
             ))}
           </motion.div>
@@ -195,7 +196,7 @@ function IconContainer({
   const [hovered, setHovered] = useState(false);
 
   return (
-    <a href={href}>
+    <Link href={href} className="block">
       <motion.div
         ref={ref}
         style={{ width, height }}
@@ -225,6 +226,6 @@ function IconContainer({
           {icon}
         </motion.div>
       </motion.div>
-    </a>
+    </Link>
   );
 }

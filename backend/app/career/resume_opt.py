@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, List, Any
-from litellm import completion
+from app.utils.ai_gateway import ai_gateway
+completion = ai_gateway.completion
 from app.schemas.matching import CandidateIntelligence, JobIntelligence, MatchIntelligence
 from app.schemas.career import OptimizeResumeResponse, OptimizeBulletSuggestion
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
@@ -51,6 +51,7 @@ export default function ProfileReviewPage() {
 
   const [activeTab, setActiveTab] = useState<'summary' | 'education' | 'projects' | 'leadership' | 'skills'>('summary')
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [isInitialized, setIsInitialized] = useState(false)
 
   // Form states
   const [summary, setSummary] = useState('')
@@ -82,8 +83,47 @@ export default function ProfileReviewPage() {
       setCertifications(draftProfile.certifications || [])
       setSkills(draftProfile.skills || [])
       setOtherLinks(draftProfile.otherLinks || [])
+      setIsInitialized(true)
     }
   }, [draftProfile])
+
+  // Track if any field in the profile review form has unsaved edits
+  const isDirty = useMemo(() => {
+    if (!draftProfile || !isInitialized) return false
+    return (
+      summary !== (draftProfile.summary || '') ||
+      experienceYears !== (draftProfile.experienceYears || 0) ||
+      githubUrl !== (draftProfile.githubUrl || '') ||
+      linkedinUrl !== (draftProfile.linkedinUrl || '') ||
+      portfolioUrl !== (draftProfile.portfolioUrl || '') ||
+      leetcodeUrl !== (draftProfile.leetcodeUrl || '') ||
+      JSON.stringify(education) !== JSON.stringify(draftProfile.education || []) ||
+      JSON.stringify(projects) !== JSON.stringify(draftProfile.projects || []) ||
+      JSON.stringify(leadership) !== JSON.stringify(draftProfile.leadership || []) ||
+      JSON.stringify(certifications) !== JSON.stringify(draftProfile.certifications || []) ||
+      JSON.stringify(skills) !== JSON.stringify(draftProfile.skills || []) ||
+      JSON.stringify(otherLinks) !== JSON.stringify(draftProfile.otherLinks || [])
+    )
+  }, [
+    draftProfile, summary, experienceYears, githubUrl, linkedinUrl, portfolioUrl, leetcodeUrl,
+    education, projects, leadership, certifications, skills, otherLinks
+  ])
+
+  // Dynamically register / clean up the beforeunload event listener
+  useEffect(() => {
+    if (!isDirty) return
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = 'Changes that you made may not be saved.'
+      return 'Changes that you made may not be saved.'
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [isDirty])
 
   if (!isLoaded || draftProfile === undefined) {
     return (

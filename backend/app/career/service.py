@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.schemas.matching import CandidateIntelligence, JobIntelligence, MatchIntelligence
+from app.matching.intelligence import compile_candidate_intelligence
 from app.schemas.career import (
     CareerProfileModel,
     ResumeVersionModel,
@@ -66,6 +67,96 @@ def _strip_nulls(obj: Any) -> Any:
         return [_strip_nulls(item) for item in obj]
     return obj
 
+async def _load_job_intelligence_optional(job_id: str) -> Optional[JobIntelligence]:
+    job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
+    if not job_intel_dict:
+        return None
+    job = await call_convex("query", "jobs:get", {"id": job_id})
+    if job:
+        job_intel_dict["title"] = job.get("title", "")
+        job_intel_dict["company"] = job.get("company", "")
+        job_intel_dict["location"] = job.get("location", "") or "Unknown"
+        job_intel_dict["employmentType"] = job.get("employmentType") or "full-time"
+    return JobIntelligence.model_validate(job_intel_dict)
+
+async def _get_job_intelligence(job_id: str) -> JobIntelligence:
+    job_intel = await _load_job_intelligence_optional(job_id)
+    if not job_intel:
+        raise HTTPException(status_code=404, detail="Job intelligence not found")
+    return job_intel
+
+def parse_db_match(m: dict) -> MatchIntelligence:
+    """Safely map flat Convex database keys and metadata fields into the MatchIntelligence schema."""
+    if not m:
+        raise ValueError("Match record is empty")
+    
+    score = m.get("score") or m.get("matchScore") or 0.0
+    explanation = m.get("explanation") or m.get("fitExplanation") or ""
+    
+    meta = m.get("metadata") or {}
+    metadata = {
+        "algorithmVersion": meta.get("algorithmVersion") or m.get("algorithmVersion") or "v1.0",
+        "weightsVersion": meta.get("weightsVersion") or m.get("weightsVersion") or "w1.0-default",
+        "profileVersion": meta.get("profileVersion") or m.get("profileVersion") or "",
+        "jobVersion": meta.get("jobVersion") or m.get("jobVersion") or "",
+        "generatedAt": meta.get("generatedAt") or m.get("createdAt") or m.get("_creationTime") or 0.0,
+        "processingTimeMs": meta.get("processingTimeMs") or m.get("processingTimeMs") or 0.0,
+        "cacheStatus": meta.get("cacheStatus") or m.get("cacheStatus") or "miss"
+    }
+    
+    skills_comp = m.get("skillsComparison") or {
+        "matched": [],
+        "missing": [],
+        "transferable": [],
+        "criticalMissing": []
+    }
+    
+    alignments = m.get("alignments") or {
+        "education": {"matched": True, "details": ""},
+        "experience": {"matched": True, "requiredYears": 0.0, "actualYears": 0.0, "details": ""},
+        "projects": {"relevanceScore": 0.0, "details": ""},
+        "location": {"compatible": True, "candidateLocation": "", "jobLocation": "", "details": ""}
+    }
+    
+    gap_analysis = m.get("gapAnalysis") or {
+        "topMissingSkills": [],
+        "topStrengths": [],
+        "weaknesses": [],
+        "missingCertifications": [],
+        "experienceGaps": [],
+        "educationGaps": [],
+        "projectGaps": [],
+        "careerSummary": ""
+    }
+    
+    career_alignment = m.get("careerAlignment") or []
+    
+    parsed = {
+        "jobId": m.get("jobId"),
+        "score": score,
+        "confidence": m.get("confidence") or 80.0,
+        "difficulty": m.get("difficulty") or "medium",
+        "explanation": explanation,
+        "breakdown": m.get("breakdown") or {
+            "Skills": 0.0,
+            "Experience": 0.0,
+            "Projects": 0.0,
+            "Education": 0.0,
+            "Domain": 0.0,
+            "Title": 0.0,
+            "Location": 0.0,
+            "Leadership": 0.0,
+            "Dealbreakers": 0.0
+        },
+        "skillsComparison": skills_comp,
+        "alignments": alignments,
+        "gapAnalysis": gap_analysis,
+        "careerAlignment": career_alignment,
+        "metadata": metadata
+    }
+    return MatchIntelligence.model_validate(parsed)
+
+
 class CareerCopilotOrchestrator:
     def __init__(self):
         self.resume_opt_service = ResumeOptimizationService()
@@ -95,14 +186,15 @@ class CareerCopilotOrchestrator:
         resume_id = profile["resumeId"]
 
         # 3. Load Candidate Intelligence
-        cand_intel_dict = await call_convex("query", "matching:getCandidateIntelligence", {"resumeId": resume_id})
-        if not cand_intel_dict:
-            raise HTTPException(
-                status_code=404, 
-                detail="Candidate intelligence not compiled yet. Please run matching once."
-            )
-        
-        return CandidateIntelligence.model_validate(cand_intel_dict), user_id
+        resume = await call_convex("query", "resumes:get", {"resumeId": resume_id})
+        raw_text = resume.get("rawText", "") if resume else ""
+        candidate_intel = compile_candidate_intelligence(
+            profile_dict=profile,
+            raw_resume_text=raw_text,
+            user_id=user_id,
+            resume_id=resume_id
+        )
+        return candidate_intel, user_id
 
     async def optimize_resume(self, clerk_id: str, resume_id: str, job_id: str) -> OptimizeResumeResponse:
         """Analyze and build bullet optimization suggestions for a specific job."""
@@ -110,10 +202,7 @@ class CareerCopilotOrchestrator:
         candidate, _ = await self.get_candidate_context(clerk_id)
         
         # Load target job intelligence
-        job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
-        if not job_intel_dict:
-            raise HTTPException(status_code=404, detail="Job intelligence not found")
-        job_intel = JobIntelligence.model_validate(job_intel_dict)
+        job_intel = await _get_job_intelligence(job_id)
 
         # Retrieve match details
         match_dict = await call_convex("query", "matching:getMatchByKeys", {
@@ -126,7 +215,7 @@ class CareerCopilotOrchestrator:
             coordinator = MatchingCoordinator()
             match_intel = coordinator.match(candidate, job_intel)
         else:
-            match_intel = MatchIntelligence.model_validate(match_dict)
+            match_intel = parse_db_match(match_dict)
 
         # Optimize
         return await self.resume_opt_service.optimize(candidate, job_intel, match_intel)
@@ -135,10 +224,7 @@ class CareerCopilotOrchestrator:
         """Draft a grounded cover letter for a job."""
         candidate, _ = await self.get_candidate_context(clerk_id)
 
-        job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
-        if not job_intel_dict:
-            raise HTTPException(status_code=404, detail="Job intelligence not found")
-        job_intel = JobIntelligence.model_validate(job_intel_dict)
+        job_intel = await _get_job_intelligence(job_id)
 
         match_dict = await call_convex("query", "matching:getMatchByKeys", {
             "userId": candidate.userId, 
@@ -149,7 +235,7 @@ class CareerCopilotOrchestrator:
             coordinator = MatchingCoordinator()
             match_intel = coordinator.match(candidate, job_intel)
         else:
-            match_intel = MatchIntelligence.model_validate(match_dict)
+            match_intel = parse_db_match(match_dict)
 
         # Generate and save letter to Convex
         cover_letter = await self.cover_letter_service.generate(candidate, job_intel, match_intel, template)
@@ -169,10 +255,7 @@ class CareerCopilotOrchestrator:
         """Generate custom interview prep questions."""
         candidate, _ = await self.get_candidate_context(clerk_id)
 
-        job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
-        if not job_intel_dict:
-            raise HTTPException(status_code=404, detail="Job intelligence not found")
-        job_intel = JobIntelligence.model_validate(job_intel_dict)
+        job_intel = await _get_job_intelligence(job_id)
 
         session = await self.interview_service.generate_session(candidate, job_intel)
 
@@ -227,7 +310,7 @@ class CareerCopilotOrchestrator:
         applications_list = await call_convex("query", "applications:listByUser", {"userId": user_id}) or []
         versions_list = await call_convex("query", "career:listResumeVersions", {"clerkId": clerk_id}) or []
 
-        matches = [MatchIntelligence.model_validate(m) for m in matches_list]
+        matches = [parse_db_match(m) for m in matches_list]
         avg_match_score = sum(m.score for m in matches) / len(matches) if matches else 75.0
 
         # 2. Build prioritized recommendations
@@ -255,9 +338,9 @@ class CareerCopilotOrchestrator:
         # Fetch JobIntelligence details for matches to display description notes
         jobs_dict = {}
         for m in matches[:10]:
-            job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": m.jobId})
-            if job_intel_dict:
-                jobs_dict[m.jobId] = JobIntelligence.model_validate(job_intel_dict)
+            job_intel = await _load_job_intelligence_optional(m.jobId)
+            if job_intel:
+                jobs_dict[m.jobId] = job_intel
 
         radar_alerts = self.opportunity_service.scan_opportunities(candidate, matches, jobs_dict)
         for alert in radar_alerts:
@@ -294,9 +377,6 @@ class CareerCopilotOrchestrator:
         """Draft a grounded follow-up email for a job application stage."""
         candidate, _ = await self.get_candidate_context(clerk_id)
 
-        job_intel_dict = await call_convex("query", "matching:getJobIntelligence", {"jobId": job_id})
-        if not job_intel_dict:
-            raise HTTPException(status_code=404, detail="Job intelligence not found")
-        job_intel = JobIntelligence.model_validate(job_intel_dict)
+        job_intel = await _get_job_intelligence(job_id)
 
         return await self.follow_up_service.generate(candidate, job_intel, stage)

@@ -65,7 +65,7 @@ export function ApplyModal({ match, onClose, onSuccess }: ApplyModalProps) {
   const [error, setError]             = useState('')
   const [showConfetti, setShowConfetti] = useState(false)
 
-  const { getToken } = useAuth()
+  const { userId, getToken } = useAuth()
   const saveApplication = useMutation(api.applications.save)
 
   // ── Typewriter effect for cover letter ───────────────────
@@ -156,9 +156,10 @@ export function ApplyModal({ match, onClose, onSuccess }: ApplyModalProps) {
         token,
       })
       await saveApplication({
+        userId:     userId ?? '',
         jobId:      match.jobId as any,
+        status:     "applied",
         coverLetter,
-        questionAnswers: questions.map(q => ({ questionId: q.id, answer: q.answer })),
         appliedAt:  Date.now(),
       })
       setStep('success')

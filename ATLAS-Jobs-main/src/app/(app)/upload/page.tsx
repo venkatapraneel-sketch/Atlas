@@ -289,13 +289,14 @@ export default function UploadPage() {
           className="drop-zone border-2 border-dashed border-white/[0.08] rounded-2xl p-16
                      flex flex-col items-center text-center cursor-pointer
                      transition-all hover:border-white/[0.15]"
+          suppressHydrationWarning
         >
           <input {...getInputProps()} />
 
           {phase === 'idle' && (
             <>
               <FileText className="upload-icon w-14 h-14 text-white/20 mb-5" />
-              <h3 className="font-display text-xl font-semibold mb-2">
+              <h3 className="font-display text-xl font-semibold mb-2" suppressHydrationWarning>
                 {isDragActive ? 'Drop it here' : 'Drop your resume here'}
               </h3>
               <p className="text-white/30 text-sm mb-6">
