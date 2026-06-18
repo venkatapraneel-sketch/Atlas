@@ -6,7 +6,7 @@ import { useQuery } from 'convex/react'
 import { api } from '../../../../convex/_generated/api'
 import { 
   Search, SlidersHorizontal, Briefcase, Globe, Users, 
-  MapPin, Check, X, Building, Loader2, Sparkles, Award
+  MapPin, Check, X, Building, Loader2, Sparkles, Award, Clock
 } from 'lucide-react'
 
 export default function CompaniesPage() {

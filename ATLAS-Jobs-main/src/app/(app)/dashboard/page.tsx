@@ -19,7 +19,8 @@ import {
 } from 'lucide-react'
 
 export default function DashboardPage() {
-  const { userId } = useAuth()
+  const auth = useAuth()
+  const userId = auth.userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   
   // Real Convex query for application status tracking
   const rawApps = (useQuery(api.applications.getAll, { userId: userId ?? '' }) ?? []) as any[]

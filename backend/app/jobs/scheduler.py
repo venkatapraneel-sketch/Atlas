@@ -166,7 +166,7 @@ async def run_scheduler_ingestion_pipeline():
         add_live_log("Stage 1/4: Fetching active jobs for URL validation pass...")
         
         # Get active jobs
-        active_jobs = await call_convex("query", "jobs:listActive", {})
+        active_jobs = await call_convex("query", "jobs:listAllActive", {})
         add_live_log(f"Found {len(active_jobs)} active jobs to validate.")
         
         headers = {
@@ -407,18 +407,51 @@ async def start_scheduler():
     """Infinite loop executing the ingestion cycle every 4 hours."""
     add_live_log("Autonomous Ingestion Scheduler background loop started.")
     
+    # 1. Cleanup any stuck runs on startup
+    try:
+        active_run = await call_convex("query", "ingestionRuns:getActive", {})
+        if active_run:
+            add_live_log(f"Found stuck active run on startup: {active_run['_id']}. Resetting it.")
+            await call_convex("mutation", "ingestionRuns:fail", {
+                "id": active_run["_id"],
+                "error": "Server restarted or interrupted"
+            })
+    except Exception as cleanup_err:
+        logger.error(f"Failed to cleanup stuck runs on scheduler startup: {cleanup_err}")
+
+    # 2. Check if we have a recent completed run within the last 4 hours to avoid redundant startup runs
+    should_run_now = True
+    try:
+        recent_runs = await call_convex("query", "ingestionRuns:listRecent", {"limit": 1})
+        if recent_runs:
+            last_run = recent_runs[0]
+            if last_run.get("status") == "completed" and last_run.get("completedAt"):
+                time_since_last_run = (time.time() * 1000) - last_run["completedAt"]
+                # 4 hours threshold
+                if time_since_last_run < 4 * 60 * 60 * 1000:
+                    should_run_now = False
+                    add_live_log(f"Last successful run was {round(time_since_last_run / (60 * 60 * 1000), 2)} hours ago. Skipping immediate startup run.")
+    except Exception as last_run_err:
+        logger.error(f"Failed to check last run status on scheduler startup: {last_run_err}")
+    
     # 4 Hours interval in seconds
     INTERVAL_SECONDS = 4 * 60 * 60
+    is_first_loop = True
     
     while True:
         control_state.next_run_time = time.time() + INTERVAL_SECONDS
         
         # Check paused or stopped control states before triggering
-        if control_state.status != "stopped":
-            try:
-                await run_scheduler_ingestion_pipeline()
-            except Exception as e:
-                logger.error(f"Scheduler pipeline error: {e}")
+        if is_first_loop and not should_run_now:
+            add_live_log("Skipping initial ingestion run on startup (recent successful run exists).")
+            is_first_loop = False
+        else:
+            is_first_loop = False
+            if control_state.status != "stopped":
+                try:
+                    await run_scheduler_ingestion_pipeline()
+                except Exception as e:
+                    logger.error(f"Scheduler pipeline error: {e}")
                 
         # Sleep in smaller increments to react to Pause/Resume/Cancel instantly
         sleep_elapsed = 0

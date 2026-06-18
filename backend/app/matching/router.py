@@ -262,7 +262,11 @@ async def run_matching(
     matches_to_upsert = []
     history_to_add = []
 
-    # 5. Run matching for each job
+    # 5. Fetch all existing matches for this user in one query to avoid N+1 database hits
+    existing_matches_list = await call_convex("query", "matching:listMatches", {"userId": user_id, "limit": 999999})
+    matches_by_job = {m["jobId"]: m for m in existing_matches_list} if existing_matches_list else {}
+
+    # 6. Run matching for each job
     for job in job_records:
         job_id = job["_id"]
         try:
@@ -288,7 +292,7 @@ async def run_matching(
 
             # Check cache in Convex using signatures
             profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
-            cached_match = await call_convex("query", "matching:getMatchByKeys", {"userId": user_id, "jobId": job_id})
+            cached_match = matches_by_job.get(job_id)
             
             # Match is a cache hit if:
             # - Existing match exists

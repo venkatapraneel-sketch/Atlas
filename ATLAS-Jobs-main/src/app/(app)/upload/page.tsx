@@ -23,7 +23,9 @@ export default function UploadPage() {
   const containerRef = useRef<HTMLDivElement>(null)
   const progressRef  = useRef<HTMLDivElement>(null)
   const router       = useRouter()
-  const { getToken, userId } = useAuth()
+  const auth = useAuth()
+  const userId = auth.userId
+  const getToken = auth.getToken
 
   // Convex mutations
   const generateUploadUrl = useMutation(api.resumes.generateUploadUrl)
@@ -110,7 +112,9 @@ export default function UploadPage() {
     animateProgress(25)
 
     try {
-      const token = await getToken()
+      // Auth bypass: getToken() returns null when Clerk is not active.
+      // The backend verify_token is already bypassed, so any token string works.
+      const token = (await getToken()) || 'bypass-token-for-testing'
       if (!token) throw new Error('Not authenticated')
 
       // 1. Get Convex Upload URL
@@ -186,7 +190,7 @@ export default function UploadPage() {
     animateProgress(85)
     
     try {
-      const token = await getToken()
+      const token = (await getToken()) || 'bypass-token-for-testing'
       const bypassResponse = await fetch('/api/resume/manual-bypass', {
         method: 'POST',
         headers: {

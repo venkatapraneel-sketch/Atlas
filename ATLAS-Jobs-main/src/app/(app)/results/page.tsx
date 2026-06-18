@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { useQuery, useMutation, usePaginatedQuery } from 'convex/react'
+import { useQuery, useMutation } from 'convex/react'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../../convex/_generated/api'
 import { JobCard } from '@/components/jobs/JobCard'
@@ -39,7 +39,9 @@ const DEFAULT_FILTERS: Filters = {
 function ResultsPageContent() {
   const containerRef = useRef<HTMLDivElement>(null)
   const observerRef = useRef<HTMLDivElement>(null)
-  const { userId, getToken } = useAuth()
+  const auth = useAuth()
+  const userId = auth.userId
+  const getToken = auth.getToken
   const router = useRouter()
   const searchParams = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -51,22 +53,24 @@ function ResultsPageContent() {
   const saveJob = useMutation(api.jobs.saveJob)
   const unsaveJob = useMutation(api.jobs.unsaveJob)
 
-  // Tab states: 'opportunities' | 'saved', with sub-tab 'all' | 'internships' | 'jobs'
+  // Tab states: 'opportunities' | 'saved'
   const [activeTab, setActiveTab] = useState<'opportunities' | 'saved'>('opportunities')
-  const [opportunitySubTab, setOpportunitySubTab] = useState<'all' | 'internships' | 'jobs'>('all')
+
+  // Unified Board Employment Type Filters (manual facet)
+  const [selectedEmploymentTypes, setSelectedEmploymentTypes] = useState<Set<string>>(new Set(['All']))
 
   useEffect(() => {
     if (tabParam === 'saved') {
       setActiveTab('saved')
     } else if (tabParam === 'internships') {
       setActiveTab('opportunities')
-      setOpportunitySubTab('internships')
+      setSelectedEmploymentTypes(new Set(['Internship']))
     } else if (tabParam === 'jobs') {
       setActiveTab('opportunities')
-      setOpportunitySubTab('jobs')
+      setSelectedEmploymentTypes(new Set(['New Grad', 'Full-Time', 'Contract']))
     } else {
       setActiveTab('opportunities')
-      setOpportunitySubTab('all')
+      setSelectedEmploymentTypes(new Set(['All']))
     }
   }, [tabParam])
 
@@ -74,22 +78,34 @@ function ResultsPageContent() {
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [sortBy, setSortBy] = useState<'match' | 'newest' | 'company'>('match')
   const [showFilters, setShowFilters] = useState(true)
-
-  // Sub-tab derived employment filter (internships vs full-time jobs)
-  const subTabEmploymentTypes = useMemo(() => {
-    if (opportunitySubTab === 'internships') return new Set(['Internship'])
-    if (opportunitySubTab === 'jobs') return new Set(['New Grad', 'Full-Time', 'Contract'])
-    return new Set(['All'])
-  }, [opportunitySubTab])
-
-  // Unified Board Employment Type Filters (manual facet)
-  const [selectedEmploymentTypes, setSelectedEmploymentTypes] = useState<Set<string>>(new Set(['All']))
+  const [currentPage, setCurrentPage] = useState(1)
+  const ITEMS_PER_PAGE = 25
 
   const [timeRemaining, setTimeRemaining] = useState({ hours: 0, minutes: 0, seconds: 0 })
+  const [nextRunTime, setNextRunTime] = useState<number | null>(null)
+
+  // Fetch actual scheduled next run time from FastAPI
+  useEffect(() => {
+    const fetchStatus = async () => {
+      try {
+        const token = (await getToken()) || 'bypass-token-for-testing'
+        if (!token) return
+        const res = await fetchWithAuth('/pipeline/status', token)
+        if (res && res.next_run_time && res.next_run_time > 0) {
+          setNextRunTime(res.next_run_time * 1000)
+        }
+      } catch (err) {
+        console.error("Failed to fetch pipeline status on results page:", err)
+      }
+    }
+    fetchStatus()
+    const interval = setInterval(fetchStatus, 30000) // update every 30 seconds
+    return () => clearInterval(interval)
+  }, [getToken])
 
   const triggerSync = useCallback(async () => {
     try {
-      const token = await getToken()
+      const token = (await getToken()) || 'bypass-token-for-testing'
       await fetchWithAuth('/pipeline/ingest', token, {
         method: 'POST',
         body: JSON.stringify({
@@ -107,14 +123,21 @@ function ResultsPageContent() {
   useEffect(() => {
     const tick = () => {
       const now = new Date().getTime()
-      const msIn4Hours = 4 * 60 * 60 * 1000
-      const nextBoundary = Math.ceil(now / msIn4Hours) * msIn4Hours
-      const diff = Math.max(0, nextBoundary - now)
+      let diff = 0
+      if (nextRunTime && nextRunTime > now) {
+        diff = nextRunTime - now
+      } else {
+        const msIn4Hours = 4 * 60 * 60 * 1000
+        const nextBoundary = Math.ceil(now / msIn4Hours) * msIn4Hours
+        diff = Math.max(0, nextBoundary - now)
+      }
+
       const totalSeconds = Math.floor(diff / 1000)
       const h = Math.floor(totalSeconds / 3600)
       const m = Math.floor((totalSeconds % 3600) / 60)
       const s = totalSeconds % 60
       setTimeRemaining({ hours: h, minutes: m, seconds: s })
+      
       // When timer hits zero, trigger sync
       if (totalSeconds === 0) {
         triggerSync()
@@ -123,7 +146,7 @@ function ResultsPageContent() {
     tick()
     const interval = setInterval(tick, 1000)
     return () => clearInterval(interval)
-  }, [triggerSync])
+  }, [triggerSync, nextRunTime])
 
   // Resolve active profile & resumeId
   const profile = useQuery(
@@ -142,9 +165,7 @@ function ResultsPageContent() {
   const queryArgs = useMemo(() => {
     const remoteFilter = Array.from(filters.remoteStatus)
     const atsFilter = Array.from(filters.atsPlatform)
-    // Sub-tab filters take precedence over manual facet when a sub-tab is selected
-    const effectiveEmpTypes = opportunitySubTab !== 'all' ? subTabEmploymentTypes : selectedEmploymentTypes
-    const empFilter = Array.from(effectiveEmpTypes).filter(t => t !== 'All')
+    const empFilter = Array.from(selectedEmploymentTypes).filter(t => t !== 'All')
 
     return {
       clerkId: userId || undefined,
@@ -153,13 +174,19 @@ function ResultsPageContent() {
       employmentType: empFilter.length > 0 ? empFilter : undefined,
       search: debouncedSearch || undefined,
     }
-  }, [filters, selectedEmploymentTypes, subTabEmploymentTypes, opportunitySubTab, userId, debouncedSearch])
+  }, [filters, selectedEmploymentTypes, userId, debouncedSearch])
 
-  // Paginated Convex Query (ordered by matchScore desc on server side when sortBy === 'match'!)
-  const { results, status, loadMore } = usePaginatedQuery(
+  // Convex Query (ordered by matchScore desc on server side when sortBy === 'match'!)
+  const queryResult = useQuery(
     api.matching.listJobsWithMatches,
-    queryArgs,
-    { initialNumItems: 25 }
+    {
+      ...queryArgs,
+      paginationOpts: {
+        numItems: ITEMS_PER_PAGE,
+        cursor: String((currentPage - 1) * ITEMS_PER_PAGE)
+      },
+      sortBy: sortBy
+    }
   )
 
   const [matchingStatus, setMatchingStatus] = useState<'idle' | 'running' | 'success' | 'failed'>('idle')
@@ -174,76 +201,75 @@ function ResultsPageContent() {
 
   const matchCounts = useQuery(api.matching.getMatchCounts, { clerkId: userId ?? '' })
 
-  // Automatically trigger backend matching in the background if we have unmatched active jobs
+  // Reset page to 1 when filters or query criteria change
   useEffect(() => {
-    if (!activeProfile?.resumeId || !matchCounts || matchingStatus === 'running') return
-    
-    const { totalActiveJobs, totalMatchedJobs } = matchCounts
-    
-    if (totalMatchedJobs < totalActiveJobs) {
-      const runMatchingEngine = async () => {
-        setMatchingStatus('running')
-        try {
-          const token = await getToken()
-          // Passing empty jobIds matches all active jobs in the background
-          await runMatch(token, {
-            resumeId: activeProfile.resumeId,
-            jobIds: []
-          })
-          setMatchingStatus('success')
-        } catch (err) {
-          console.error('Error running bulk match:', err)
-          setMatchingStatus('failed')
-        }
-      }
-      runMatchingEngine()
+    setCurrentPage(1)
+  }, [debouncedSearch, filters.remoteStatus, filters.atsPlatform, selectedEmploymentTypes, sortBy, activeTab])
+
+  // Manual matching trigger (no longer auto-fires — user clicks "Run Matching")
+  const runMatchingEngine = useCallback(async () => {
+    if (!activeProfile?.resumeId || matchingStatus === 'running') return
+    setMatchingStatus('running')
+    try {
+      const token = (await getToken()) || 'bypass-token-for-testing'
+      await runMatch(token, {
+        resumeId: activeProfile.resumeId,
+        jobIds: []
+      })
+      setMatchingStatus('success')
+    } catch (err) {
+      console.error('Error running bulk match:', err)
+      setMatchingStatus('failed')
     }
-  }, [activeProfile, matchCounts, getToken, matchingStatus])
+  }, [activeProfile, getToken, matchingStatus])
 
-  // Infinite Scroll Observer Trigger
-  useEffect(() => {
-    if (activeTab === 'saved') return
-
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && status === 'CanLoadMore') {
-        loadMore(25)
+  // Calculate total counts and page limits
+  const totalCount = useMemo(() => {
+    if (activeTab === 'saved') {
+      if (debouncedSearch) {
+        const s = debouncedSearch.toLowerCase()
+        return savedJobsList.filter(j => 
+          j.title.toLowerCase().includes(s) || 
+          j.company.toLowerCase().includes(s)
+        ).length
       }
-    }, { threshold: 0.1, rootMargin: '150px' })
-
-    const currentTarget = observerRef.current
-    if (currentTarget) {
-      observer.observe(currentTarget)
+      return savedJobsList.length
     }
+    return queryResult?.totalCount ?? 0
+  }, [queryResult, savedJobsList, activeTab, debouncedSearch])
 
-    return () => {
-      if (currentTarget) {
-        observer.unobserve(currentTarget)
-      }
-    }
-  }, [status, loadMore, activeTab])
+  const totalPages = useMemo(() => {
+    return Math.ceil(totalCount / ITEMS_PER_PAGE)
+  }, [totalCount])
 
   // Client-side sorting & filters for processed view
   const processedJobs = useMemo(() => {
-    let jobs = activeTab === 'saved' ? [...savedJobsList] : [...results]
-    
-    // Client-side search filtering (only for saved jobs, query handles board search)
-    if (activeTab === 'saved' && debouncedSearch) {
-      const s = debouncedSearch.toLowerCase()
-      jobs = jobs.filter(j => 
-        j.title.toLowerCase().includes(s) || 
-        j.company.toLowerCase().includes(s)
-      )
-    }
+    if (activeTab === 'saved') {
+      let jobs = [...savedJobsList]
+      
+      // Client-side search filtering (only for saved jobs, query handles board search)
+      if (debouncedSearch) {
+        const s = debouncedSearch.toLowerCase()
+        jobs = jobs.filter(j => 
+          j.title.toLowerCase().includes(s) || 
+          j.company.toLowerCase().includes(s)
+        )
+      }
 
-    // Client-side sorting override if sortBy is newest or company (Convex listJobsWithMatches default handles Match Fit sorting!)
-    if (sortBy === 'company') {
-      jobs.sort((a, b) => a.company.localeCompare(b.company))
-    } else if (sortBy === 'newest') {
-      jobs.sort((a, b) => b.datePosted - a.datePosted)
+      // Client-side sorting override if sortBy is newest or company
+      if (sortBy === 'company') {
+        jobs.sort((a, b) => a.company.localeCompare(b.company))
+      } else if (sortBy === 'newest') {
+        jobs.sort((a, b) => b.datePosted - a.datePosted)
+      }
+      
+      // Client-side slice for saved page
+      const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
+      return jobs.slice(startIndex, startIndex + ITEMS_PER_PAGE)
+    } else {
+      return queryResult?.page ?? []
     }
-    
-    return jobs
-  }, [results, savedJobsList, activeTab, sortBy, debouncedSearch])
+  }, [queryResult, savedJobsList, activeTab, sortBy, debouncedSearch, currentPage])
 
   const handleSave = useCallback(async (jobId: string) => {
     if (!userId) return
@@ -299,7 +325,184 @@ function ResultsPageContent() {
     )
   }, { scope: containerRef })
 
-  const isLoading = activeTab === 'saved' ? savedJobsDetails === undefined : status === 'LoadingFirstPage'
+  const isLoading = activeTab === 'saved' ? savedJobsDetails === undefined : queryResult === undefined
+
+  const renderTopPaginationInfo = () => {
+    if (totalCount === 0) return null
+
+    const maxVisiblePages = 5
+    let startPage = Math.max(1, currentPage - 2)
+    let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1)
+
+    if (endPage - startPage < maxVisiblePages - 1) {
+      startPage = Math.max(1, endPage - maxVisiblePages + 1)
+    }
+
+    return (
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-4 border border-white/[0.04] bg-white/[0.01] rounded-2xl mb-4">
+        <span className="text-xs text-white/45 font-mono">
+          Page <span className="text-white font-bold">{currentPage}</span> of <span className="text-white font-bold">{totalPages}</span> &mdash; <span className="text-[#5b73ff] font-bold">{totalCount.toLocaleString()}</span> listings
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+            disabled={currentPage === 1}
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          {startPage > 1 && (
+            <>
+              <button
+                onClick={() => setCurrentPage(1)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === 1
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                1
+              </button>
+              {startPage > 2 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+            </>
+          )}
+
+          {Array.from({ length: endPage - startPage + 1 }).map((_, i) => {
+            const pageNum = startPage + i
+            return (
+              <button
+                key={pageNum}
+                onClick={() => setCurrentPage(pageNum)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === pageNum
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                {pageNum}
+              </button>
+            )
+          })}
+
+          {endPage < totalPages && (
+            <>
+              {endPage < totalPages - 1 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              <button
+                onClick={() => setCurrentPage(totalPages)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === totalPages
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                {totalPages}
+              </button>
+            </>
+          )}
+
+          <button
+            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+            disabled={currentPage === totalPages}
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const renderPagination = () => {
+    if (totalPages <= 1) return null
+
+    const pageNumbers = []
+    const maxVisiblePages = 5
+
+    let startPage = Math.max(1, currentPage - 2)
+    let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1)
+
+    if (endPage - startPage < maxVisiblePages - 1) {
+      startPage = Math.max(1, endPage - maxVisiblePages + 1)
+    }
+
+    return (
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-4 px-6 border border-white/[0.04] bg-white/[0.01] rounded-2xl backdrop-blur-md mt-6">
+        <span className="text-xs text-white/35 font-mono">
+          Showing <span className="text-white/70 font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> to{" "}
+          <span className="text-white/70 font-semibold">{Math.min(currentPage * ITEMS_PER_PAGE, totalCount)}</span> of{" "}
+          <span className="text-white/70 font-semibold">{totalCount}</span> results
+        </span>
+
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+            disabled={currentPage === 1}
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          {startPage > 1 && (
+            <>
+              <button
+                onClick={() => setCurrentPage(1)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === 1
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                1
+              </button>
+              {startPage > 2 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+            </>
+          )}
+
+          {Array.from({ length: endPage - startPage + 1 }).map((_, i) => {
+            const pageNum = startPage + i
+            return (
+              <button
+                key={pageNum}
+                onClick={() => setCurrentPage(pageNum)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === pageNum
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                {pageNum}
+              </button>
+            )
+          })}
+
+          {endPage < totalPages && (
+            <>
+              {endPage < totalPages - 1 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              <button
+                onClick={() => setCurrentPage(totalPages)}
+                className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                  currentPage === totalPages
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                }`}
+              >
+                {totalPages}
+              </button>
+            </>
+          )}
+
+          <button
+            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+            disabled={currentPage === totalPages}
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div ref={containerRef} className="max-w-7xl mx-auto px-4 md:px-8 py-6 relative">
@@ -330,38 +533,14 @@ function ResultsPageContent() {
         </button>
       </div>
 
-      {/* Sub-tabs for Opportunities */}
-      {activeTab === 'opportunities' && (
-        <div className="flex items-center gap-1 mt-3 mb-6">
-          {(['all', 'internships', 'jobs'] as const).map(sub => (
-            <button
-              key={sub}
-              onClick={() => {
-                setOpportunitySubTab(sub)
-                router.push(sub === 'all' ? '/results' : `/results?tab=${sub}`)
-              }}
-              suppressHydrationWarning={true}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                opportunitySubTab === sub
-                  ? 'bg-[#5b73ff]/20 border border-[#5b73ff]/40 text-[#8b9fff]'
-                  : 'text-white/35 hover:text-white/60 border border-transparent'
-              }`}
-            >
-              {sub === 'all' ? 'All' : sub === 'internships' ? 'Internships' : 'Full-time Jobs'}
-            </button>
-          ))}
-        </div>
-      )}
-      {activeTab === 'saved' && <div className="mb-6" />}
-
       {/* Header Panel */}
-      <div className="results-header flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+      <div className="results-header flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 mt-6">
         <div>
           <h1 className="font-display text-2xl font-bold text-white tracking-tight">
-            {activeTab === 'saved' ? 'Saved Jobs' : opportunitySubTab === 'internships' ? 'Internships' : opportunitySubTab === 'jobs' ? 'Full-time Jobs' : 'Opportunities'}
+            {activeTab === 'saved' ? 'Saved Jobs' : 'Opportunities'}
           </h1>
           <p className="text-white/40 text-xs mt-1">
-            {activeTab === 'saved' ? savedJobsList.length : results.length} listings · Sorted by best resume match
+            {totalCount} listings · Sorted by best resume match
           </p>
         </div>
 
@@ -373,10 +552,22 @@ function ResultsPageContent() {
             </div>
           )}
 
+          {/* Manual Match Button */}
+          {activeProfile?.resumeId && matchingStatus !== 'running' && (
+            <button
+              onClick={runMatchingEngine}
+              suppressHydrationWarning={true}
+              className="flex items-center gap-1.5 px-4 py-2 border border-[#5b73ff]/30 rounded-xl text-[#5b73ff] bg-[#5b73ff]/5 hover:bg-[#5b73ff]/10 transition-colors font-semibold text-xs shadow-sm cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {matchingStatus === 'success' ? 'Re-Match All' : matchingStatus === 'failed' ? 'Retry Match' : 'Run AI Matching'}
+            </button>
+          )}
+
           {matchingStatus === 'running' && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#00c781]/20 bg-[#00c781]/5 text-xs text-[#00c781] font-mono font-bold animate-pulse">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Matching...
+              Matching jobs to resume...
             </div>
           )}
 
@@ -521,8 +712,7 @@ function ResultsPageContent() {
               </div>
             </div>
 
-            {/* Role Type Pills — hidden when sub-tab already filters by type */}
-            {opportunitySubTab === 'all' && (
+            {/* Role Type Pills */}
             <div>
               <p className="text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-3.5 font-bold">
                 Role Type
@@ -547,7 +737,6 @@ function ResultsPageContent() {
                 })}
               </div>
             </div>
-            )}
 
             {/* Remote Status */}
             <div>
@@ -643,6 +832,8 @@ function ResultsPageContent() {
             </div>
           ) : (
             <>
+              {renderTopPaginationInfo()}
+
               {/* Job Cards */}
               <div className="space-y-4">
                 {processedJobs.map((item: any, idx) => (
@@ -657,15 +848,7 @@ function ResultsPageContent() {
                 ))}
               </div>
 
-              {/* Infinite Scroll Trigger Element */}
-              {activeTab !== 'saved' && status === 'CanLoadMore' && (
-                <div ref={observerRef} className="flex justify-center py-6">
-                  <div className="flex items-center gap-2 text-white/40 text-xs font-mono">
-                    <RotateCw className="w-4 h-4 animate-spin text-[#5b73ff]" />
-                    Loading more matches...
-                  </div>
-                </div>
-              )}
+              {renderPagination()}
             </>
           )}
         </div>

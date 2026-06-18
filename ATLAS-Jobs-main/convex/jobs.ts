@@ -178,6 +178,17 @@ export const listActive = query({
   },
 });
 
+// List all active jobs without limit for background validation
+export const listAllActive = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("jobs")
+      .withIndex("by_active", (q) => q.eq("active", true))
+      .collect();
+  },
+});
+
 // Deduplication check by externalId and signature
 export const dedupeCheck = query({
   args: {

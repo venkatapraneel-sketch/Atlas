@@ -94,7 +94,7 @@ class AIGateway:
         self._register_provider("gemini", {
             "enabled": os.getenv("GEMINI_ENABLED", "true").lower() == "true" and bool(gemini_key),
             "api_key": gemini_key,
-            "default_model": os.getenv("GEMINI_MODEL", "gemini/gemini-1.5-pro"),
+            "default_model": os.getenv("GEMINI_MODEL", "gemini/gemini-2.5-flash"),
             "timeout": float(os.getenv("GEMINI_TIMEOUT", "45.0")),
             "retries": int(os.getenv("GEMINI_RETRIES", "2")),
             "priority": int(os.getenv("GEMINI_PRIORITY", "2")),
@@ -109,7 +109,7 @@ class AIGateway:
         self._register_provider("cerebras", {
             "enabled": os.getenv("CEREBRAS_ENABLED", "true").lower() == "true" and bool(cerebras_key),
             "api_key": cerebras_key,
-            "default_model": os.getenv("CEREBRAS_MODEL", "openai/llama3.1-70b"), # Uses OpenAI wrapper for bulletproof compatibility
+            "default_model": os.getenv("CEREBRAS_MODEL", "openai/gpt-oss-120b"), # Uses OpenAI wrapper for bulletproof compatibility
             "timeout": float(os.getenv("CEREBRAS_TIMEOUT", "20.0")),
             "retries": int(os.getenv("CEREBRAS_RETRIES", "2")),
             "priority": int(os.getenv("CEREBRAS_PRIORITY", "3")),
@@ -153,22 +153,23 @@ class AIGateway:
         self.provider_models = {
             "groq": [
                 os.getenv("GROQ_MODEL", "groq/llama-3.3-70b-versatile"),
-                "groq/qwen-2.5-coder-32b",
-                "groq/gemma2-9b-it"
+                "groq/llama-3.1-8b-instant"
             ],
             "gemini": [
-                os.getenv("GEMINI_MODEL", "gemini/gemini-1.5-flash"),
-                "gemini/gemini-1.5-pro",
+                os.getenv("GEMINI_MODEL", "gemini/gemini-2.5-flash"),
+                "gemini/gemini-2.5-pro",
+                "gemini/gemini-2.0-flash",
+                "gemini/gemini-1.5-flash-latest"
             ],
             "cerebras": [
-                os.getenv("CEREBRAS_MODEL", "openai/llama3.1-70b"),
-                "openai/llama3.1-8b"
+                os.getenv("CEREBRAS_MODEL", "openai/gpt-oss-120b"),
+                "openai/zai-glm-4.7"
             ],
             "openrouter": [
                 os.getenv("OPENROUTER_MODEL", "openai/meta-llama/llama-3.3-70b-instruct"),
                 "openai/google/gemma-2-9b-it:free",
                 "openai/deepseek/deepseek-chat",
-                "openai/qwen/qwen-2.5-coder-32b-instruct"
+                "openai/qwen-2.5-coder-32b-instruct"
             ],
             "together": [
                 os.getenv("TOGETHER_MODEL", "openai/meta-llama/Llama-3.3-70B-Instruct-Turbo")
@@ -200,18 +201,24 @@ class AIGateway:
                 if p.config["enabled"]:
                     active_list.append(p)
                     
-        # Sort active list based on priority configuration (lower priority value = higher priority)
-        active_list.sort(key=lambda x: x.config.get("priority", 99))
+        # Only sort by config priority if workload is not explicitly provided
+        if not workload or workload == "default":
+            active_list.sort(key=lambda x: x.config.get("priority", 99))
         return active_list
 
     def _is_transient_error(self, e: Exception) -> bool:
         """Determine if an exception is a transient error suitable for retries or failover."""
+        err_msg = str(e).lower()
+        
+        # Specific model-specific tool/function calling errors are fallback-eligible
+        if "tool_use_failed" in err_msg or "failed to call a function" in err_msg or "response_format" in err_msg:
+            return True
+            
         # Non-transient error categories
         from litellm import InvalidRequestError, AuthenticationError
         if isinstance(e, (InvalidRequestError, AuthenticationError)):
             return False
             
-        err_msg = str(e).lower()
         # Custom strings check
         if "invalid request" in err_msg or "context_length_exceeded" in err_msg or "validation error" in err_msg:
             return False
@@ -250,6 +257,16 @@ class AIGateway:
         # Find healthy providers, fallback to all if all are marked unhealthy
         healthy_providers = [p for p in providers if p.can_route(self.cooldown_period)]
         target_providers = healthy_providers if healthy_providers else providers
+        
+        # If a specific model is passed, move its provider to the front of target_providers
+        if model:
+            provider_prefix = model.split('/')[0]
+            if provider_prefix == "openai" and "cerebras" in self._providers:
+                provider_prefix = "cerebras"
+            
+            matching_provider = next((p for p in target_providers if p.name == provider_prefix), None)
+            if matching_provider:
+                target_providers = [matching_provider] + [p for p in target_providers if p.name != provider_prefix]
 
         last_error = None
         for provider in target_providers:
@@ -272,7 +289,10 @@ class AIGateway:
 
             litellm_args = provider.config["litellm_args"].copy()
 
+            skip_provider = False
             for target_model in models_to_try:
+                if skip_provider:
+                    break
                 logger.info(f"Attempting AI request via provider '{provider.name}' with model '{target_model}'.")
                 
                 t0 = time.time()
@@ -302,16 +322,31 @@ class AIGateway:
                         # Record error latency
                         latency = time.time() - t0
                         is_transient = self._is_transient_error(e)
+                        is_rate_limit = (
+                            isinstance(e, litellm.RateLimitError) or
+                            "rate_limit" in str(e).lower() or
+                            "429" in str(e).lower() or
+                            "quota exceeded" in str(e).lower() or
+                            "resource_exhausted" in str(e).lower()
+                        )
                         
                         logger.warning(
                             f"Attempt {attempt + 1}/{retries + 1} failed on '{provider.name}' model '{target_model}' "
-                            f"in {latency:.2f}s. Error: {str(e)} (Transient: {is_transient})"
+                            f"in {latency:.2f}s. Error: {str(e)} (Transient: {is_transient}, RateLimit: {is_rate_limit})"
                         )
                         
                         if not is_transient:
                             # Non-transient error: raise immediately without fallback
                             provider.active_requests -= 1
                             raise e
+ 
+                        if is_rate_limit:
+                            last_error = e
+                            provider.is_healthy = False
+                            provider.last_failure_time = time.time()
+                            provider.consecutive_failures = 3
+                            skip_provider = True
+                            break
 
                         # Wait with exponential backoff on transient errors before retrying same provider
                         if attempt < retries:

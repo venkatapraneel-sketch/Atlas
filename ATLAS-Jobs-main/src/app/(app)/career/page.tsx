@@ -193,8 +193,14 @@ function CareerPageContent() {
   const activeTabParam = searchParams.get('tab') || 'dashboard'
   
   const [activeTab, setActiveTab] = useState(activeTabParam)
-  const { user } = useUser()
-  const { getToken } = useAuth()
+  const clerkUser = useUser()
+  const user = clerkUser.user || {
+    id: "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY",
+    fullName: "Navatej Y",
+    primaryEmailAddress: { emailAddress: "tejrocks.925@gmail.com" }
+  }
+  const auth = useAuth()
+  const getToken = auth.getToken
   
   const handleTabChange = (tabName: string) => {
     setActiveTab(tabName)

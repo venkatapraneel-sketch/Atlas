@@ -136,6 +136,15 @@ def test_run_matching_cache_hit():
                 "employmentType": "full-time"
             },
             "matching:getJobIntelligence": job_intel.model_dump(),
+            "matching:listMatches": [{
+                "jobId": "job_123",
+                "matchScore": 85.0,
+                "profileVersion": prof_ver,
+                "jobVersion": job_ver,
+                "algorithmVersion": coordinator.config.version,
+                "confidence": 92.0,
+                "fitExplanation": "Strong Match"
+            }],
             "matching:getMatchByKeys": {
                 "matchScore": 85.0,
                 "profileVersion": prof_ver,

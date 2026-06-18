@@ -79,7 +79,7 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
     setAtsLoading(true)
     setAtsError('')
     try {
-      const token = await getToken()
+      const token = (await getToken()) || null
       const data = await fetchWithAuth('/career/resume/optimize', token, {
         method: 'POST',
         body: JSON.stringify({ resumeId, jobId: job._id })
@@ -235,6 +235,17 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
       onMouseLeave={handleMouseLeave}
       style={{ transformStyle: 'preserve-3d', willChange: 'transform' }}
     >
+      {/* ATS Match Score Hover Badge */}
+      {localMatch && (
+        <div 
+          className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-95 group-hover:scale-100 bg-[#00c781]/15 text-[#00c781] px-2.5 py-1.5 rounded-xl border border-[#00c781]/30 flex items-center gap-1 shadow-lg backdrop-blur-md z-10 font-mono text-[10px] font-extrabold"
+          style={{ transform: 'translateZ(20px)' }}
+        >
+          <Sparkles className="w-3 h-3 text-[#00c781] animate-pulse" />
+          <span>ATS Score: {Math.round(localMatch.matchScore * 0.95)}%</span>
+        </div>
+      )}
+
       <div className="p-6">
         <div className="flex items-start gap-4">
           

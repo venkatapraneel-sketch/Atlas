@@ -419,158 +419,103 @@ export const listJobsWithMatches = query({
         .unique();
     }
 
-    let hasMatches = false;
+    // 1. Fetch all active jobs in bulk
+    const activeJobs = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", (q) => q.eq("active", true))
+      .collect();
+
+    // 2. Fetch all matches for the user in bulk
+    const matchesByJobId = new Map();
     if (user) {
-      const firstMatch = await ctx.db
+      const matches = await ctx.db
         .query("job_matches")
         .withIndex("by_userId", (q) => q.eq("userId", user._id))
-        .first();
-      hasMatches = firstMatch !== null;
+        .collect();
+      for (const m of matches) {
+        matchesByJobId.set(m.jobId, m);
+      }
     }
-
-    const totalActiveJobs = 0;
-    const totalMatchedJobs = 0;
 
     const sortBy = args.sortBy || "match";
     const searchLower = args.search ? args.search.toLowerCase() : "";
 
-    // Helper function to resolve match details
-    const getJobWithMatch = async (job: any) => {
-      let match = undefined;
-      if (user) {
-        match = await ctx.db
-          .query("job_matches")
-          .withIndex("by_userId", (q) => q.eq("userId", user._id))
-          .filter((q) => q.eq(q.field("jobId"), job._id))
-          .first() || undefined;
-      }
-      return { ...job, match };
-    };
+    // 3. Map matches to jobs
+    let jobsWithMatches = activeJobs.map((job) => ({
+      ...job,
+      match: matchesByJobId.get(job._id),
+    }));
 
-    let hasMatches = totalMatchedJobs > 0;
-
-    if (sortBy === "match" && hasMatches && user) {
-      // 1. Query job_matches by userId, sorted by matchScore descending (Dream Match first)
-      const q = ctx.db
-        .query("job_matches")
-        .withIndex("by_userId_score", (qIndex) => qIndex.eq("userId", user._id))
-        .order("desc");
-
-      const paginatedMatches = await q.paginate(args.paginationOpts);
-      const page = [];
-
-      for (const match of paginatedMatches.page) {
-        const job = await ctx.db.get(match.jobId);
-        if (!job || !job.active) continue;
-
-        if (args.remoteStatus && args.remoteStatus.length > 0) {
-          if (!job.remoteStatus || !args.remoteStatus.includes(job.remoteStatus)) continue;
-        }
-
-        if (args.atsPlatform && args.atsPlatform.length > 0) {
-          if (!job.atsPlatform || !args.atsPlatform.includes(job.atsPlatform)) continue;
-        }
-
-        if (args.employmentType && args.employmentType.length > 0 && !args.employmentType.includes("All")) {
-          let matchesType = false;
-          for (const type of args.employmentType) {
-            if (type === "Internship" && (job.experienceLevel === "intern" || job.employmentType === "internship")) {
-              matchesType = true;
-            } else if (type === "New Grad" && job.experienceLevel === "entry") {
-              matchesType = true;
-            } else if (type === "Full-Time" && job.employmentType === "full-time") {
-              matchesType = true;
-            } else if (type === "Contract" && job.employmentType === "contract") {
-              matchesType = true;
-            }
-          }
-          if (!matchesType) continue;
-        }
-
-        if (searchLower) {
-          const titleMatch = job.title.toLowerCase().includes(searchLower);
-          const companyMatch = job.company.toLowerCase().includes(searchLower);
-          if (!titleMatch && !companyMatch) continue;
-        }
-
-        page.push({
-          ...job,
-          match,
-        });
-      }
-
-      return {
-        page,
-        isDone: paginatedMatches.isDone,
-        continueCursor: paginatedMatches.continueCursor,
-        totalActiveJobs,
-        totalMatchedJobs,
-      };
-    } else {
-      // 2. Query jobs directly (sorted by datePosted or company)
-      let q;
-      if (sortBy === "company") {
-        q = ctx.db
-          .query("jobs")
-          .withIndex("by_company")
-          .order("asc");
-      } else {
-        // sortBy === "newest" or fallback
-        q = ctx.db
-          .query("jobs")
-          .withIndex("by_datePosted")
-          .order("desc");
-      }
-
-      // Filter active status
-      q = q.filter((qFilter) => qFilter.eq(qFilter.field("active"), true));
-
-      const paginatedJobs = await q.paginate(args.paginationOpts);
-      const page = [];
-
-      for (const job of paginatedJobs.page) {
-        if (args.remoteStatus && args.remoteStatus.length > 0) {
-          if (!job.remoteStatus || !args.remoteStatus.includes(job.remoteStatus)) continue;
-        }
-
-        if (args.atsPlatform && args.atsPlatform.length > 0) {
-          if (!job.atsPlatform || !args.atsPlatform.includes(job.atsPlatform)) continue;
-        }
-
-        if (args.employmentType && args.employmentType.length > 0 && !args.employmentType.includes("All")) {
-          let matchesType = false;
-          for (const type of args.employmentType) {
-            if (type === "Internship" && (job.experienceLevel === "intern" || job.employmentType === "internship")) {
-              matchesType = true;
-            } else if (type === "New Grad" && job.experienceLevel === "entry") {
-              matchesType = true;
-            } else if (type === "Full-Time" && job.employmentType === "full-time") {
-              matchesType = true;
-            } else if (type === "Contract" && job.employmentType === "contract") {
-              matchesType = true;
-            }
-          }
-          if (!matchesType) continue;
-        }
-
-        if (searchLower) {
-          const titleMatch = job.title.toLowerCase().includes(searchLower);
-          const companyMatch = job.company.toLowerCase().includes(searchLower);
-          if (!titleMatch && !companyMatch) continue;
-        }
-
-        const jobWithMatch = await getJobWithMatch(job);
-        page.push(jobWithMatch);
-      }
-
-      return {
-        page,
-        isDone: paginatedJobs.isDone,
-        continueCursor: paginatedJobs.continueCursor,
-        totalActiveJobs,
-        totalMatchedJobs,
-      };
+    // 4. Apply filters in-memory
+    if (args.remoteStatus && args.remoteStatus.length > 0) {
+      jobsWithMatches = jobsWithMatches.filter(
+        (j) => j.remoteStatus && args.remoteStatus!.includes(j.remoteStatus)
+      );
     }
+
+    if (args.atsPlatform && args.atsPlatform.length > 0) {
+      jobsWithMatches = jobsWithMatches.filter(
+        (j) => j.atsPlatform && args.atsPlatform!.includes(j.atsPlatform)
+      );
+    }
+
+    if (args.employmentType && args.employmentType.length > 0 && !args.employmentType.includes("All")) {
+      jobsWithMatches = jobsWithMatches.filter((job) => {
+        let matchesType = false;
+        for (const type of args.employmentType!) {
+          if (type === "Internship" && (job.experienceLevel === "intern" || job.employmentType === "internship")) {
+            matchesType = true;
+          } else if (type === "New Grad" && job.experienceLevel === "entry") {
+            matchesType = true;
+          } else if (type === "Full-Time" && job.employmentType === "full-time") {
+            matchesType = true;
+          } else if (type === "Contract" && job.employmentType === "contract") {
+            matchesType = true;
+          }
+        }
+        return matchesType;
+      });
+    }
+
+    if (searchLower) {
+      jobsWithMatches = jobsWithMatches.filter(
+        (j) =>
+          j.title.toLowerCase().includes(searchLower) ||
+          j.company.toLowerCase().includes(searchLower)
+      );
+    }
+
+    // 5. Sort the filtered array
+    if (sortBy === "match") {
+      jobsWithMatches.sort((a, b) => {
+        const scoreA = a.match?.matchScore ?? -1;
+        const scoreB = b.match?.matchScore ?? -1;
+        return scoreB - scoreA;
+      });
+    } else if (sortBy === "company") {
+      jobsWithMatches.sort((a, b) => a.company.localeCompare(b.company));
+    } else {
+      // sortBy === "newest" or fallback
+      jobsWithMatches.sort((a, b) => b.datePosted - a.datePosted);
+    }
+
+    // 6. Manual pagination slicing
+    const numItems = args.paginationOpts.numItems || 25;
+    const cursor = args.paginationOpts.cursor || null;
+    const startIndex = cursor ? parseInt(cursor, 10) : 0;
+    const page = jobsWithMatches.slice(startIndex, startIndex + numItems);
+    const nextIndex = startIndex + numItems;
+    const continueCursor = nextIndex < jobsWithMatches.length ? String(nextIndex) : "";
+    const isDone = nextIndex >= jobsWithMatches.length;
+
+    return {
+      page,
+      isDone,
+      continueCursor,
+      totalActiveJobs: activeJobs.length,
+      totalMatchedJobs: matchesByJobId.size,
+      totalCount: jobsWithMatches.length,
+    };
   },
 });
 

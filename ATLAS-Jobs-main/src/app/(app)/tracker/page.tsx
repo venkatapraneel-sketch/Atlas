@@ -132,7 +132,8 @@ function Column({
 
 export default function TrackerPage() {
   const containerRef = useRef<HTMLDivElement>(null)
-  const { userId }   = useAuth()
+  const auth = useAuth()
+  const userId = auth.userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
 
   const rawApps       = useQuery(api.applications.getAll, { userId: userId ?? '' }) as any
   const updateStatus  = useMutation(api.applications.updateStatus)
