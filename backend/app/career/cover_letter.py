@@ -83,13 +83,14 @@ class CoverLetterService:
 
         try:
             response = completion(
-                model="groq/llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b",
                 messages=[
                     {"role": "system", "content": COVER_LETTER_SYSTEM.format(template=template)},
                     {"role": "user", "content": user_prompt}
                 ],
                 temperature=0.3,
-                max_tokens=800
+                max_tokens=800,
+                workload="cover_letter"
             )
             content = response.choices[0].message.content.strip()
         except Exception as e:

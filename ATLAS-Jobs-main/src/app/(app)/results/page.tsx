@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { useQuery, useMutation } from 'convex/react'
+import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../../convex/_generated/api'
 import { JobCard } from '@/components/jobs/JobCard'
@@ -27,13 +27,17 @@ interface Filters {
   remoteStatus: Set<RemoteStatusType>
   experienceLevel: Set<ExperienceLevelType>
   atsPlatform: Set<ATSPlatformType>
+  sponsorsVisa: boolean | null  // null = show all, true = only visa sponsors
+  disciplines: Set<string>
 }
 
 const DEFAULT_FILTERS: Filters = {
   search: '',
   remoteStatus: new Set(),
   experienceLevel: new Set(),
-  atsPlatform: new Set()
+  atsPlatform: new Set(),
+  sponsorsVisa: null,
+  disciplines: new Set(),
 }
 
 function ResultsPageContent() {
@@ -159,6 +163,12 @@ function ResultsPageContent() {
   )
   const activeProfile = profile || draftProfile
 
+  useEffect(() => {
+    if (profile === null && draftProfile === null && userId) {
+      router.push('/onboarding')
+    }
+  }, [profile, draftProfile, userId, router])
+
   const activeRun = useQuery(api.ingestionRuns.getActive)
 
   // Map filters for Convex query arguments — merge sub-tab filter with manual facet
@@ -166,6 +176,7 @@ function ResultsPageContent() {
     const remoteFilter = Array.from(filters.remoteStatus)
     const atsFilter = Array.from(filters.atsPlatform)
     const empFilter = Array.from(selectedEmploymentTypes).filter(t => t !== 'All')
+    const disciplineFilter = Array.from(filters.disciplines)
 
     return {
       clerkId: userId || undefined,
@@ -173,6 +184,8 @@ function ResultsPageContent() {
       atsPlatform: atsFilter.length > 0 ? atsFilter : undefined,
       employmentType: empFilter.length > 0 ? empFilter : undefined,
       search: debouncedSearch || undefined,
+      sponsorsVisa: filters.sponsorsVisa === true ? true : undefined,
+      disciplines: disciplineFilter.length > 0 ? disciplineFilter : undefined,
     }
   }, [filters, selectedEmploymentTypes, userId, debouncedSearch])
 
@@ -201,10 +214,9 @@ function ResultsPageContent() {
 
   const matchCounts = useQuery(api.matching.getMatchCounts, { clerkId: userId ?? '' })
 
-  // Reset page to 1 when filters or query criteria change
   useEffect(() => {
     setCurrentPage(1)
-  }, [debouncedSearch, filters.remoteStatus, filters.atsPlatform, selectedEmploymentTypes, sortBy, activeTab])
+  }, [debouncedSearch, filters.remoteStatus, filters.atsPlatform, filters.disciplines, selectedEmploymentTypes, sortBy, activeTab])
 
   // Manual matching trigger (no longer auto-fires — user clicks "Run Matching")
   const runMatchingEngine = useCallback(async () => {
@@ -289,6 +301,14 @@ function ResultsPageContent() {
       const next = new Set(prev[key] as Set<T>)
       next.has(val) ? next.delete(val) : next.add(val)
       return { ...prev, [key]: next }
+    })
+  }
+
+  const toggleDisciplineFilter = (val: string) => {
+    setFilters(prev => {
+      const next = new Set(prev.disciplines)
+      next.has(val) ? next.delete(val) : next.add(val)
+      return { ...prev, disciplines: next }
     })
   }
 
@@ -505,14 +525,19 @@ function ResultsPageContent() {
   }
 
   return (
-    <div ref={containerRef} className="max-w-7xl mx-auto px-4 md:px-8 py-6 relative">
+    <div ref={containerRef} className="max-w-full lg:max-w-6xl mx-auto px-4 md:px-6 py-6 relative">
+      {/* Background ambient light effects */}
+      <div className="absolute top-0 right-1/4 w-[500px] h-[500px] bg-[radial-gradient(circle,rgba(91,115,255,0.06),transparent_65%)] pointer-events-none -z-10 animate-pulse" />
+      <div className="absolute bottom-1/3 left-10 w-[400px] h-[400px] bg-[radial-gradient(circle,rgba(168,85,247,0.04),transparent_60%)] pointer-events-none -z-10" />
       
-      {/* Primary Tabs Navigation */}
+      {/* Primary Tabs Navigation - Glassmorphic design */}
       <div className="flex items-center gap-6 border-b border-white/[0.06] mb-0 shrink-0">
         <button 
-          onClick={() => router.push('/results')}
+          onClick={() => {
+            router.push('/results')
+          }}
           suppressHydrationWarning={true}
-          className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans ${
+          className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans relative ${
             activeTab === 'opportunities' 
               ? 'font-bold text-white border-b-2 border-[#5b73ff]' 
               : 'font-semibold text-white/40 hover:text-white/70'
@@ -521,9 +546,11 @@ function ResultsPageContent() {
           Opportunities
         </button>
         <button 
-          onClick={() => router.push('/results?tab=saved')}
+          onClick={() => {
+            router.push('/results?tab=saved')
+          }}
           suppressHydrationWarning={true}
-          className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans ${
+          className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans relative ${
             activeTab === 'saved' 
               ? 'font-bold text-white border-b-2 border-[#5b73ff]' 
               : 'font-semibold text-white/40 hover:text-white/70'
@@ -536,17 +563,17 @@ function ResultsPageContent() {
       {/* Header Panel */}
       <div className="results-header flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 mt-6">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white tracking-tight">
+          <h1 className="font-display text-3xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
             {activeTab === 'saved' ? 'Saved Jobs' : 'Opportunities'}
           </h1>
-          <p className="text-white/40 text-xs mt-1">
+          <p className="text-white/40 text-xs mt-1 font-mono">
             {totalCount} listings · Sorted by best resume match
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {activeRun && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#f59e0b]/20 bg-[#f59e0b]/5 text-xs text-[#f59e0b] font-mono font-bold animate-pulse">
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#f59e0b]/20 bg-[#f59e0b]/5 text-xs text-[#f59e0b] font-mono font-bold animate-pulse shadow-[0_0_15px_rgba(245,158,11,0.1)]">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               Ingesting new jobs...
             </div>
@@ -557,7 +584,7 @@ function ResultsPageContent() {
             <button
               onClick={runMatchingEngine}
               suppressHydrationWarning={true}
-              className="flex items-center gap-1.5 px-4 py-2 border border-[#5b73ff]/30 rounded-xl text-[#5b73ff] bg-[#5b73ff]/5 hover:bg-[#5b73ff]/10 transition-colors font-semibold text-xs shadow-sm cursor-pointer"
+              className="flex items-center gap-1.5 px-4.5 py-2.5 border border-[#5b73ff]/30 rounded-xl text-[#5b73ff] bg-[#5b73ff]/5 hover:bg-[#5b73ff]/10 active:scale-95 transition-all font-semibold text-xs shadow-md shadow-[#5b73ff]/5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               {matchingStatus === 'success' ? 'Re-Match All' : matchingStatus === 'failed' ? 'Retry Match' : 'Run AI Matching'}
@@ -565,7 +592,7 @@ function ResultsPageContent() {
           )}
 
           {matchingStatus === 'running' && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#00c781]/20 bg-[#00c781]/5 text-xs text-[#00c781] font-mono font-bold animate-pulse">
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#00c781]/20 bg-[#00c781]/5 text-xs text-[#00c781] font-mono font-bold animate-pulse shadow-[0_0_15px_rgba(0,199,129,0.1)]">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               Matching jobs to resume...
             </div>
@@ -574,7 +601,7 @@ function ResultsPageContent() {
           <button 
             onClick={() => window.location.reload()}
             suppressHydrationWarning={true}
-            className="flex items-center gap-1.5 px-4 py-2 border border-white/[0.07] rounded-xl text-white/80 bg-white/[0.02] hover:bg-white/[0.06] transition-colors font-semibold text-xs shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2.5 border border-white/[0.07] rounded-xl text-white/80 bg-white/[0.02] hover:bg-white/[0.06] active:scale-95 transition-all font-semibold text-xs shadow-sm cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5 text-white/40" />
             Refresh
@@ -583,9 +610,9 @@ function ResultsPageContent() {
           <button
             onClick={() => setShowFilters(p => !p)}
             suppressHydrationWarning={true}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs border font-medium
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs border font-medium active:scale-95
                         transition-all ${showFilters
-                          ? 'border-white/20 text-white bg-white/[0.06]'
+                          ? 'border-[#5b73ff]/30 text-[#5b73ff] bg-[#5b73ff]/10 shadow-[0_0_15px_rgba(91,115,255,0.15)]'
                           : 'border-white/[0.07] text-white/45 hover:border-white/15'
                         }`}
           >
@@ -594,17 +621,17 @@ function ResultsPageContent() {
           </button>
 
           {/* Sort selection */}
-          <div className="flex items-center bg-white/[0.02] border border-white/[0.07] rounded-xl overflow-hidden">
+          <div className="flex items-center bg-white/[0.02] border border-white/[0.07] rounded-xl overflow-hidden p-0.5">
             {(['match', 'newest', 'company'] as const).map(s => (
               <button
                 key={s}
                 onClick={() => setSortBy(s)}
                 suppressHydrationWarning={true}
-                className={`px-4 py-2.5 text-xs font-semibold transition-all capitalize cursor-pointer ${
-                  sortBy === s ? 'bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white' : 'text-white/40 hover:text-white/70'
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all capitalize cursor-pointer ${
+                  sortBy === s ? 'bg-[#5b73ff] text-white shadow-md shadow-[#5b73ff]/20' : 'text-white/40 hover:text-white/70'
                 }`}
               >
-                {s === 'match' ? 'Match Fit' : s === 'newest' ? 'Newest' : 'Company Name'}
+                {s === 'match' ? 'Match Fit' : s === 'newest' ? 'Newest' : 'Company'}
               </button>
             ))}
           </div>
@@ -612,67 +639,78 @@ function ResultsPageContent() {
       </div>
 
       {/* 2. Wave Countdown Banner */}
-      <div className="bg-white/[0.02] border border-white/[0.05] rounded-xl p-3 flex items-center gap-3 mb-6 shadow-sm">
-        <svg className="w-5 h-5 text-white/40 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 9h16.5m-16.5 6.75h16.5" />
-        </svg>
-        <span className="text-white/70 text-xs font-semibold">Next wave in</span>
-        <div className="flex items-center gap-1.5 ml-1 font-mono text-xs">
-          <span className="bg-white/[0.05] text-white px-2 py-0.5 rounded font-bold">{timeRemaining.hours.toString().padStart(2, '0')}</span>
-          <span className="text-[10px] text-white/30 font-sans font-bold">H</span>
-          <span className="text-white/20">:</span>
-          <span className="bg-white/[0.05] text-white px-2 py-0.5 rounded font-bold">{timeRemaining.minutes.toString().padStart(2, '0')}</span>
-          <span className="text-[10px] text-white/30 font-sans font-bold">M</span>
-          <span className="text-white/20">:</span>
-          <span className="bg-white/[0.05] text-white px-2 py-0.5 rounded font-bold">{timeRemaining.seconds.toString().padStart(2, '0')}</span>
-          <span className="text-[10px] text-white/30 font-sans font-bold">S</span>
+      <div className="bg-[#120f0a] border border-[#f59e0b]/20 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 shadow-lg shadow-[#f59e0b]/5 backdrop-blur-md">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-[#f59e0b]/10 flex items-center justify-center border border-[#f59e0b]/20 text-[#f59e0b] shrink-0 animate-pulse">
+            <Clock className="w-4 h-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold text-white leading-none">Automated Sync System</h4>
+            <p className="text-[10px] text-white/40 font-mono mt-1">Fetching live roles directly from 170,000+ career sites</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3.5 bg-black/40 border border-white/[0.04] px-4 py-2 rounded-xl">
+          <span className="text-white/50 text-[10px] font-mono tracking-wider font-bold">NEXT PIPELINE RUN:</span>
+          <div className="flex items-center gap-1.5 font-mono text-xs">
+            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.hours.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-white/30 font-sans font-bold">H</span>
+            <span className="text-white/20">:</span>
+            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.minutes.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-white/30 font-sans font-bold">M</span>
+            <span className="text-white/20">:</span>
+            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.seconds.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-white/30 font-sans font-bold">S</span>
+          </div>
         </div>
       </div>
 
       {/* 3. How This Board Works Box */}
-      <div className="bg-[#0f0f0f]/60 border border-white/[0.05] rounded-2xl p-6 mb-6 shadow-sm backdrop-blur-xl">
+      <div className="bg-gradient-to-br from-[#0c0c0e]/80 to-[#08080a]/90 border border-white/[0.05] rounded-2xl p-6 mb-6 shadow-xl backdrop-blur-xl relative overflow-hidden group">
+        <div className="absolute top-0 right-0 w-80 h-80 bg-[#5b73ff]/2 rounded-full blur-3xl pointer-events-none -z-10" />
         <div className="flex items-center gap-2 mb-3">
-          <Info className="w-4 h-4 text-white/40" />
-          <h3 className="font-bold text-sm text-white">How this board works</h3>
+          <div className="w-6 h-6 rounded-lg bg-white/5 flex items-center justify-center border border-white/10">
+            <Info className="w-3.5 h-3.5 text-white/60" />
+          </div>
+          <h3 className="font-bold text-sm text-white tracking-tight">System Architecture Overview</h3>
         </div>
-        <p className="text-white/60 text-xs leading-relaxed mb-6">
-          We pull AI-enriched listings directly from <strong className="text-white/80">170,000+ employer career sites & ATS</strong> — not aggregated job boards. Everything is ranked deterministically by your profile match score. Refreshed <strong className="text-white/80">hourly</strong>.
+        <p className="text-white/50 text-xs leading-relaxed mb-6 font-light max-w-4xl">
+          ATLAS bypasses aggregators to communicate directly with underlying ATS APIs. We normalize job requirements (experience, salary, visa, skills) using lightweight classification engines, generating direct compatibility scores for your profile.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6 border-b border-white/[0.05] pb-6">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 bg-white/[0.02] rounded-xl border border-white/[0.05] flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4 text-white/60" />
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+            <div className="w-9 h-9 bg-purple-500/10 rounded-xl border border-purple-500/20 flex items-center justify-center shrink-0 text-[#a78bfa]">
+              <Clock className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">4-Hour refresh</h4>
-              <p className="text-[11px] text-white/40 leading-normal">New waves synced 6x daily from 120k+ orgs</p>
+              <h4 className="font-bold text-xs text-white/80 mb-0.5">Continuous Syncing</h4>
+              <p className="text-[11px] text-white/40 leading-normal font-light">New jobs gathered 6x daily from Greenhouse, Lever, Ashby, Workday</p>
             </div>
           </div>
 
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 bg-white/[0.02] rounded-xl border border-white/[0.05] flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-white/60" />
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+            <div className="w-9 h-9 bg-emerald-500/10 rounded-xl border border-emerald-500/20 flex items-center justify-center shrink-0 text-[#00c781]">
+              <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">Direct source</h4>
-              <p className="text-[11px] text-white/40 leading-normal">Apply on the employer&apos;s own career site — no middleman</p>
+              <h4 className="font-bold text-xs text-white/80 mb-0.5">Clean Application Links</h4>
+              <p className="text-[11px] text-white/40 leading-normal font-light">Direct connection to target company hiring queues — zero trackers</p>
             </div>
           </div>
 
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 bg-white/[0.02] rounded-xl border border-white/[0.05] flex items-center justify-center shrink-0">
-              <Bell className="w-4 h-4 text-white/60" />
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+            <div className="w-9 h-9 bg-blue-500/10 rounded-xl border border-blue-500/20 flex items-center justify-center shrink-0 text-[#3b82f6]">
+              <Bell className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">Intelligent Matching</h4>
-              <p className="text-[11px] text-white/40 leading-normal">Deterministic matching with cached ATS compatibility metrics</p>
+              <h4 className="font-bold text-xs text-white/80 mb-0.5">Compatibility Matrix</h4>
+              <p className="text-[11px] text-white/40 leading-normal font-light">Automated breakdown comparing skills, projects, and degree targets</p>
             </div>
           </div>
         </div>
 
-        <div className="text-[10px] text-white/20 font-medium font-mono">
-          Sources include SimplifyJobs, JobSpy, Greenhouse, Lever, Workday, iCIMS, Ashby, BambooHR, SmartRecruiters, and 25+ more ATS platforms.
+        <div className="text-[10px] text-white/25 font-semibold font-mono tracking-wide">
+          Supported Platforms: Greenhouse, Lever, Ashby, Workday, iCIMS, SmartRecruiters, Bullhorn, Avature, Dayforce.
         </div>
       </div>
 
@@ -681,14 +719,16 @@ function ResultsPageContent() {
         
         {/* Faceted Filters Sidebar */}
         {showFilters && (
-          <aside className="w-full lg:w-64 flex-shrink-0 space-y-6 bg-[#0f0f0f]/60 border border-white/[0.05] p-5 rounded-2xl backdrop-blur-xl">
+          <aside className="w-full lg:w-60 flex-shrink-0 space-y-6 bg-[#0c0c0e]/80 border border-white/[0.06] p-5 rounded-2xl backdrop-blur-xl shadow-xl relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-32 h-32 bg-[#5b73ff]/2 rounded-full blur-2xl pointer-events-none -z-10" />
+            
             <div className="flex items-center justify-between pb-3 border-b border-white/[0.05]">
               <h3 className="text-xs font-bold font-mono text-white/50 uppercase tracking-wider">
                 Faceted Filters
               </h3>
               <button
                 onClick={clearAllFilters}
-                className="flex items-center gap-1 text-[10px] text-white/30 hover:text-[#ff4545] transition-colors font-mono cursor-pointer"
+                className="flex items-center gap-1 text-[10px] text-white/30 hover:text-[#ff4545] transition-colors font-mono cursor-pointer active:scale-95"
               >
                 <Trash2 className="w-3 h-3" />
                 Clear All
@@ -697,40 +737,40 @@ function ResultsPageContent() {
 
             {/* Search Input */}
             <div>
-              <label className="block text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-2 font-bold">
+              <label className="block text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-2 font-bold">
                 Search Roles
               </label>
-              <div className="relative">
+              <div className="relative focus-within:shadow-[0_0_15px_rgba(91,115,255,0.1)] rounded-xl transition-all">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20" />
                 <input
                   type="text"
                   placeholder="Title, company..."
                   value={filters.search}
                   onChange={e => setFilters(prev => ({ ...prev, search: e.target.value }))}
-                  className="w-full bg-white/[0.02] border border-white/[0.07] rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-white/25 focus:border-[#5b73ff]/50 focus:outline-none transition-colors font-sans"
+                  className="w-full bg-white/[0.02] border border-white/[0.07] rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-white/25 focus:border-[#5b73ff]/50 focus:outline-none transition-colors font-sans"
                 />
               </div>
             </div>
 
             {/* Role Type Pills */}
             <div>
-              <p className="text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-3.5 font-bold">
+              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Role Type
               </p>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {['All', 'Internship', 'New Grad', 'Full-Time', 'Contract'].map(type => {
                   const active = selectedEmploymentTypes.has(type)
                   return (
                     <button
                       key={type}
                       onClick={() => toggleEmploymentFilter(type)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer ${
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98] ${
                         active
                           ? 'border-[#5b73ff]/40 bg-[#5b73ff]/10 text-white font-bold'
-                          : 'border-white/[0.05] text-white/35 hover:border-white/10 bg-white/[0.01]'
+                          : 'border-white/[0.04] text-white/40 hover:border-white/10 bg-white/[0.01] hover:text-white/60'
                       }`}
                     >
-                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${active ? 'bg-[#5b73ff]' : 'bg-white/20'}`} />
+                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${active ? 'bg-[#5b73ff] shadow-[0_0_8px_#5b73ff]' : 'bg-white/20'}`} />
                       <span>{type}</span>
                     </button>
                   )
@@ -740,23 +780,26 @@ function ResultsPageContent() {
 
             {/* Remote Status */}
             <div>
-              <p className="text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-3.5 font-bold">
+              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Work Type
               </p>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {(['remote', 'hybrid', 'onsite'] as RemoteStatusType[]).map(r => {
                   const active = filters.remoteStatus.has(r)
+                  const colors = { remote: '#38bdf8', hybrid: '#a78bfa', onsite: '#eab308' }
                   return (
                     <button
                       key={r}
                       onClick={() => toggleFilter('remoteStatus', r)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer ${
-                        active
-                          ? 'border-[#38bdf8]/40 bg-[#38bdf8]/10 text-white'
-                          : 'border-white/[0.05] text-white/35 hover:border-white/10 bg-white/[0.01]'
-                      }`}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]`}
+                      style={{
+                        borderColor: active ? `${colors[r]}40` : 'rgba(255,255,255,0.04)',
+                        backgroundColor: active ? `${colors[r]}10` : 'rgba(255,255,255,0.01)',
+                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        fontWeight: active ? 'bold' : 'normal'
+                      }}
                     >
-                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${active ? 'bg-[#38bdf8]' : 'bg-white/20'}`} />
+                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? colors[r] : 'rgba(255,255,255,0.2)' }} />
                       <span className="capitalize">{r}</span>
                     </button>
                   )
@@ -766,10 +809,10 @@ function ResultsPageContent() {
 
             {/* ATS Platforms */}
             <div>
-              <p className="text-[10px] text-white/25 font-mono uppercase tracking-[0.12em] mb-3.5 font-bold">
+              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 ATS Platform
               </p>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {(['greenhouse', 'lever', 'ashby', 'workday'] as ATSPlatformType[]).map(p => {
                   const active = filters.atsPlatform.has(p)
                   const colors = { greenhouse: '#00c781', lever: '#5b73ff', ashby: '#f59e0b', workday: '#ff6b35' }
@@ -777,20 +820,90 @@ function ResultsPageContent() {
                     <button
                       key={p}
                       onClick={() => toggleFilter('atsPlatform', p)}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]"
                       style={{
                         background: active ? `${colors[p]}10` : 'rgba(255,255,255,0.01)',
-                        borderColor: active ? `${colors[p]}35` : 'rgba(255,255,255,0.05)',
-                        color: active ? colors[p] : 'rgba(255,255,255,0.35)'
+                        borderColor: active ? `${colors[p]}35` : 'rgba(255,255,255,0.04)',
+                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        fontWeight: active ? 'bold' : 'normal'
                       }}
                     >
                       <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" 
                            style={{ background: active ? colors[p] : 'rgba(255,255,255,0.2)' }} />
                       <span className="capitalize">{p}</span>
+                     </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Discipline Category */}
+            <div>
+              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+                Discipline
+              </p>
+              <div className="space-y-1.5">
+                {[
+                  'Computer Science / Software',
+                  'Electrical Engineering',
+                  'Mechanical Engineering',
+                  'Civil Engineering',
+                  'Aerospace / Aeronautical',
+                  'Chemical Engineering'
+                ].map(d => {
+                  const active = filters.disciplines.has(d)
+                  const disciplineColors: Record<string, string> = {
+                    'Computer Science / Software': '#a855f7',
+                    'Electrical Engineering': '#eab308',
+                    'Mechanical Engineering': '#06b6d4',
+                    'Civil Engineering': '#10b981',
+                    'Aerospace / Aeronautical': '#3b82f6',
+                    'Chemical Engineering': '#ec4899',
+                  }
+                  const color = disciplineColors[d] || '#5b73ff'
+                  return (
+                    <button
+                      key={d}
+                      onClick={() => toggleDisciplineFilter(d)}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]"
+                      style={{
+                        borderColor: active ? `${color}40` : 'rgba(255,255,255,0.04)',
+                        backgroundColor: active ? `${color}10` : 'rgba(255,255,255,0.01)',
+                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        fontWeight: active ? 'bold' : 'normal'
+                      }}
+                    >
+                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? color : 'rgba(255,255,255,0.2)' }} />
+                      <span className="truncate">{d.replace('Engineering', 'Eng')}</span>
                     </button>
                   )
                 })}
               </div>
+            </div>
+
+            {/* Visa Sponsorship Filter */}
+            <div>
+              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+                Visa Sponsorship
+              </p>
+              <div className="space-y-1.5">
+                <button
+                  onClick={() => setFilters(prev => ({ ...prev, sponsorsVisa: prev.sponsorsVisa === true ? null : true }))}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98] ${
+                    filters.sponsorsVisa === true
+                      ? 'border-[#10b981]/40 bg-[#10b981]/10 text-white font-bold'
+                      : 'border-white/[0.04] text-white/40 hover:border-white/10 bg-white/[0.01]'
+                  }`}
+                >
+                  <span className="text-sm">🛂</span>
+                  <span>H1B / OPT Sponsors Only</span>
+                </button>
+              </div>
+              {filters.sponsorsVisa === true && (
+                <p className="text-[9px] text-[#10b981]/70 mt-2 font-mono leading-relaxed bg-[#10b981]/5 border border-[#10b981]/15 p-2 rounded-lg">
+                  Showing companies with verified immigration sponsorship records.
+                </p>
+              )}
             </div>
           </aside>
         )}
@@ -800,9 +913,9 @@ function ResultsPageContent() {
           {isLoading ? (
             // Skeleton Loading States
             Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="bg-[#0f0f0f]/60 border border-white/[0.05] p-6 rounded-2xl space-y-4 animate-pulse">
+              <div key={i} className="bg-[#0c0c0e]/80 border border-white/[0.05] p-6 rounded-2xl space-y-4 animate-pulse">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/5 rounded-xl" />
+                  <div className="w-11 h-11 bg-white/5 rounded-xl border border-white/5" />
                   <div className="space-y-2 flex-1">
                     <div className="h-4 bg-white/5 rounded w-1/3" />
                     <div className="h-3 bg-white/5 rounded w-1/4" />
@@ -816,18 +929,18 @@ function ResultsPageContent() {
               </div>
             ))
           ) : processedJobs.length === 0 ? (
-            <div className="bg-[#0f0f0f]/30 border border-white/[0.05] p-20 rounded-2xl text-center backdrop-blur-sm">
-              <p className="font-display text-2xl font-bold text-white/50 mb-2">
-                No jobs found
+            <div className="bg-[#0c0c0e]/40 border border-white/[0.05] p-20 rounded-2xl text-center backdrop-blur-md">
+              <p className="font-display text-xl font-bold text-white/50 mb-2">
+                No matching jobs found
               </p>
-              <p className="text-sm text-white/25 mb-6 font-mono">
-                Try expanding your search query or loosening faceted filters.
+              <p className="text-xs text-white/25 mb-6 font-mono">
+                Try expanding your search query or adjusting your filters.
               </p>
               <button
                 onClick={clearAllFilters}
-                className="px-4 py-2 bg-[#5b73ff] text-white text-xs font-semibold rounded-xl hover:opacity-90 transition-opacity cursor-pointer font-sans"
+                className="px-4.5 py-2.5 bg-[#5b73ff] text-white text-xs font-semibold rounded-xl hover:opacity-90 active:scale-95 transition-all cursor-pointer font-sans"
               >
-                Reset Filters
+                Reset Board Filters
               </button>
             </div>
           ) : (
@@ -836,13 +949,14 @@ function ResultsPageContent() {
 
               {/* Job Cards */}
               <div className="space-y-4">
-                {processedJobs.map((item: any, idx) => (
+                {processedJobs.map((item: any, idx: number) => (
                   <JobCard
                     key={item._id}
                     job={item}
                     index={idx}
                     onSave={handleSave}
                     saved={savedJobIds.includes(item._id)}
+                    savedJobIds={savedJobIds}
                     match={item.match}
                   />
                 ))}

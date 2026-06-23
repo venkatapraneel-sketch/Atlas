@@ -1,6 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { Flip } from 'gsap/Flip'
@@ -12,11 +13,11 @@ import {
   SortableContext, useSortable, verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useQuery, useMutation } from 'convex/react'
+import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../../convex/_generated/api'
 import type { Application, AppStatus } from '@/lib/types'
-import { GripVertical, ExternalLink, Calendar } from 'lucide-react'
+import { GripVertical, ExternalLink, Calendar, Layers, Activity, Star } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 
 gsap.registerPlugin(Flip)
@@ -41,26 +42,29 @@ function AppCard({ app, isDragging }: { app: Application; isDragging?: boolean }
     <div
       ref={setNodeRef}
       style={style}
-      className="bg-[#161616] border border-white/[0.06] rounded-xl p-4
-                 hover:border-white/[0.1] transition-all cursor-default group"
+      className={`bg-white/[0.01] hover:bg-white/[0.03] border rounded-xl p-4 transition-all duration-200 cursor-default group shadow-sm select-none ${
+        isDragging 
+          ? 'border-[#5b73ff]/40 shadow-[0_0_15px_rgba(91,115,255,0.15)] bg-white/[0.04]'
+          : 'border-white/[0.05] hover:border-white/[0.12]'
+      }`}
     >
       <div className="flex items-start gap-2">
         <button
           {...attributes}
           {...listeners}
-          className="mt-0.5 text-white/20 hover:text-white/50 transition-colors cursor-grab"
+          className="mt-0.5 text-white/20 hover:text-white/50 transition-colors cursor-grab active:cursor-grabbing"
         >
           <GripVertical className="w-4 h-4" />
         </button>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-white/80 leading-tight mb-1 truncate">
+          <p className="text-xs font-bold text-white leading-tight mb-1 truncate group-hover:text-[#5b73ff] transition-colors">
             {(app as any).job?.title ?? 'Position'}
           </p>
-          <p className="text-xs text-white/35 mb-3">
+          <p className="text-[11px] text-white/45 mb-3 truncate">
             {(app as any).job?.company?.name ?? 'Company'}
           </p>
-          <div className="flex items-center gap-2 text-[10px] text-white/20 font-mono">
-            <Calendar className="w-3 h-3" />
+          <div className="flex items-center gap-1.5 text-[9px] text-white/30 font-mono">
+            <Calendar className="w-3 h-3 text-white/25" />
             {formatDistanceToNow(new Date(app.appliedAt), { addSuffix: true })}
           </div>
         </div>
@@ -68,8 +72,7 @@ function AppCard({ app, isDragging }: { app: Application; isDragging?: boolean }
           href={(app as any).job?.applyUrl ?? '#'}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-white/20 hover:text-white/60 transition-colors opacity-0
-                     group-hover:opacity-100"
+          className="text-white/20 hover:text-white/60 transition-colors opacity-0 group-hover:opacity-100 flex items-center justify-center p-1 hover:bg-white/5 rounded-lg shrink-0"
         >
           <ExternalLink className="w-3.5 h-3.5" />
         </a>
@@ -89,17 +92,21 @@ function Column({
   return (
     <div
       ref={setNodeRef}
-      className="flex-1 min-w-[200px] flex flex-col"
+      className="flex-1 min-w-[200px] flex flex-col bg-[#0c0c0e]/40 border border-white/[0.04] p-4.5 rounded-2xl backdrop-blur-xl hover:border-white/[0.08] transition-colors"
     >
       {/* Column header */}
       <div className="flex items-center justify-between mb-3 px-1">
         <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ background: col.color }} />
-          <span className="text-xs font-medium text-white/60">{col.label}</span>
+          <div className="w-2 h-2 rounded-full shadow-[0_0_8px_currentColor]" style={{ background: col.color, color: col.color }} />
+          <span className="text-xs font-bold text-white/70 tracking-tight">{col.label}</span>
         </div>
         <span
-          className="text-[10px] font-mono px-1.5 py-0.5 rounded-md"
-          style={{ color: col.color, background: `${col.color}18` }}
+          className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border"
+          style={{ 
+            color: col.color, 
+            background: `${col.color}10`,
+            borderColor: `${col.color}25`
+          }}
         >
           {apps.length}
         </span>
@@ -107,21 +114,20 @@ function Column({
 
       {/* Top accent */}
       <div
-        className="h-0.5 rounded-full mb-3"
+        className="h-[2px] rounded-full mb-4.5 shadow-[0_1px_4px_rgba(255,255,255,0.05)]"
         style={{ background: `linear-gradient(90deg, ${col.color}, transparent)` }}
       />
 
-      {/* Cards */}
-      <div className="flex-1 space-y-2 min-h-[120px] rounded-xl p-2
-                      border border-dashed border-white/[0.04]">
+      {/* Cards container */}
+      <div className="flex-1 space-y-2.5 min-h-[200px] rounded-xl p-1.5 border border-dashed border-white/[0.03] transition-colors bg-white/[0.005]">
         <SortableContext items={apps.map(a => a.id)} strategy={verticalListSortingStrategy}>
           {apps.map(app => (
             <AppCard key={app.id} app={app} />
           ))}
         </SortableContext>
         {apps.length === 0 && (
-          <div className="flex items-center justify-center h-20 text-[10px]
-                          text-white/15 font-mono">
+          <div className="flex flex-col items-center justify-center h-32 text-[10px] text-white/20 font-mono text-center">
+            <span className="text-xs mb-1 opacity-40">📥</span>
             Drop here
           </div>
         )}
@@ -134,6 +140,16 @@ export default function TrackerPage() {
   const containerRef = useRef<HTMLDivElement>(null)
   const auth = useAuth()
   const userId = auth.userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
+  const router = useRouter()
+
+  const profile = useQuery(api.profiles.getVerified, userId ? { clerkId: userId } : "skip")
+  const draftProfile = useQuery(api.profiles.getDraft, userId ? { clerkId: userId } : "skip")
+
+  useEffect(() => {
+    if (profile === null && draftProfile === null && userId) {
+      router.push('/onboarding')
+    }
+  }, [profile, draftProfile, userId, router])
 
   const rawApps       = useQuery(api.applications.getAll, { userId: userId ?? '' }) as any
   const updateStatus  = useMutation(api.applications.updateStatus)
@@ -143,8 +159,8 @@ export default function TrackerPage() {
   const [prevRawApps, setPrevRawApps] = useState<Application[] | undefined>(undefined)
 
   if (rawApps !== undefined && rawApps !== prevRawApps) {
-    setPrevRawApps(rawApps as Application[])
-    setApps(rawApps as Application[])
+    setPrevRawApps(rawApps)
+    setApps(Array.isArray(rawApps) ? rawApps : [])
   }
 
   const sensors = useSensors(
@@ -156,9 +172,13 @@ export default function TrackerPage() {
       { y: -20, opacity: 0 },
       { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }
     )
+    gsap.fromTo('.tracker-stat-widget',
+      { y: 15, opacity: 0, scale: 0.98 },
+      { y: 0, opacity: 1, scale: 1, duration: 0.5, stagger: 0.08, ease: 'back.out(1.2)', delay: 0.15 }
+    )
     gsap.fromTo('.tracker-col',
       { y: 30, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.5, stagger: 0.07, delay: 0.2, ease: 'power3.out' }
+      { y: 0, opacity: 1, duration: 0.5, stagger: 0.07, delay: 0.3, ease: 'power3.out' }
     )
   }, { scope: containerRef })
 
@@ -183,73 +203,100 @@ export default function TrackerPage() {
     )
 
     // Persist
-    const appToUpdate = apps.find(a => a.id === active.id)
+    const appToUpdate = apps?.find(a => a.id === active.id)
     if (appToUpdate) {
       await updateStatus({ id: appToUpdate.id as any, status: targetCol.key })
     }
   }
 
-  const activeApp = apps.find(a => a.id === activeId)
+  const activeApp = apps?.find(a => a.id === activeId)
 
   // Group by status
   const byStatus = (status: AppStatus) =>
-    apps.filter(a => a.status === status)
+    (apps || []).filter(a => a.status === status)
 
-  const total      = apps.length
-  const interviewN = apps.filter(a => a.status === 'interview').length
+  const total      = apps?.length || 0
+  const interviewN = (apps || []).filter(a => a.status === 'interview').length
   const rate       = total > 0 ? Math.round((interviewN / total) * 100) : 0
 
   return (
-    <div ref={containerRef}>
+    <div ref={containerRef} className="space-y-8 relative">
+      {/* Background ambient light effects */}
+      <div className="absolute top-0 right-10 w-96 h-96 bg-[#5b73ff]/5 rounded-full blur-3xl pointer-events-none -z-10 animate-pulse" />
+      <div className="absolute bottom-20 left-10 w-80 h-80 bg-[#a78bfa]/3 rounded-full blur-3xl pointer-events-none -z-10" />
+
       {/* Header */}
-      <div className="tracker-header flex items-end justify-between mb-8">
+      <div className="tracker-header flex flex-col md:flex-row md:items-end justify-between gap-6 pb-6 border-b border-white/[0.06]">
         <div>
-          <p className="text-xs text-white/30 font-mono uppercase tracking-[0.12em] mb-2">
+          <p className="text-xs text-white/30 font-mono uppercase tracking-[0.12em] mb-2 font-semibold">
             Application Pipeline
           </p>
-          <h1 className="font-display text-4xl font-bold">Tracker</h1>
+          <h1 className="font-display text-3xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
+            Tracker
+          </h1>
         </div>
-        <div className="flex items-center gap-6 text-sm">
-          <div className="text-right">
-            <p className="font-display font-bold text-2xl text-white">{total}</p>
-            <p className="text-xs text-white/30">Applications</p>
+
+        {/* Dynamic counters as premium glass cards */}
+        <div className="flex items-center gap-4 flex-wrap">
+          <div className="tracker-stat-widget bg-white/[0.01] border border-white/[0.05] hover:border-white/10 transition-colors p-4.5 rounded-2xl min-w-[130px] flex items-center gap-3 backdrop-blur-xl">
+            <div className="w-8 h-8 rounded-lg bg-[#5b73ff]/10 flex items-center justify-center border border-[#5b73ff]/20 text-[#5b73ff]">
+              <Layers className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-xl font-black text-white leading-none">{total}</p>
+              <p className="text-[10px] text-white/30 font-medium tracking-wide mt-1.5">Applications</p>
+            </div>
           </div>
-          <div className="text-right">
-            <p className="font-display font-bold text-2xl text-[#a78bfa]">{interviewN}</p>
-            <p className="text-xs text-white/30">Interviews</p>
+
+          <div className="tracker-stat-widget bg-white/[0.01] border border-white/[0.05] hover:border-white/10 transition-colors p-4.5 rounded-2xl min-w-[130px] flex items-center gap-3 backdrop-blur-xl">
+            <div className="w-8 h-8 rounded-lg bg-[#a78bfa]/10 flex items-center justify-center border border-[#a78bfa]/20 text-[#a78bfa]">
+              <Activity className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-xl font-black text-[#a78bfa] leading-none">{interviewN}</p>
+              <p className="text-[10px] text-white/30 font-medium tracking-wide mt-1.5">Interviews</p>
+            </div>
           </div>
-          <div className="text-right">
-            <p className="font-display font-bold text-2xl text-[#00c781]">{rate}%</p>
-            <p className="text-xs text-white/30">Interview Rate</p>
+
+          <div className="tracker-stat-widget bg-white/[0.01] border border-white/[0.05] hover:border-white/10 transition-colors p-4.5 rounded-2xl min-w-[130px] flex items-center gap-3 backdrop-blur-xl">
+            <div className="w-8 h-8 rounded-lg bg-[#00c781]/10 flex items-center justify-center border border-[#00c781]/20 text-[#00c781]">
+              <Star className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-xl font-black text-[#00c781] leading-none">{rate}%</p>
+              <p className="text-[10px] text-white/30 font-medium tracking-wide mt-1.5">Success Rate</p>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Kanban */}
+      {/* Kanban Board */}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
-        <div className="flex gap-4 overflow-x-auto pb-4">
+        <div className="flex gap-5 overflow-x-auto pb-6 pt-2 select-none">
           {COLUMNS.map(col => (
-            <div key={col.key} className="tracker-col flex-1 min-w-[200px]">
+            <div key={col.key} className="tracker-col flex-1 min-w-[220px]">
               <Column col={col} apps={byStatus(col.key)} />
             </div>
           ))}
         </div>
 
         <DragOverlay>
-          {activeApp && <AppCard app={activeApp} />}
+          {activeApp && <AppCard app={activeApp} isDragging={false} />}
         </DragOverlay>
       </DndContext>
 
       {/* Empty state */}
-      {apps.length === 0 && (
-        <div className="text-center py-20 text-white/20">
-          <p className="font-display text-2xl mb-2">No applications yet</p>
-          <p className="text-sm">Apply to jobs from the Matches page and they&apos;ll appear here</p>
+      {(apps || []).length === 0 && (
+        <div className="text-center py-24 border border-dashed border-white/[0.05] rounded-3xl bg-white/[0.005] backdrop-blur-md">
+          <p className="font-display text-xl font-bold text-white/40 mb-2">No applications tracked yet</p>
+          <p className="text-xs text-white/20 font-mono">
+            Apply to jobs from the board and ATLAS will help you structure your pipeline.
+          </p>
         </div>
       )}
     </div>

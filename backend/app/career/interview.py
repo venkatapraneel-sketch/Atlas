@@ -105,13 +105,14 @@ class InterviewService:
         questions = []
         try:
             response = completion(
-                model="groq/llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b",
                 messages=[
                     {"role": "system", "content": INTERVIEW_GEN_SYSTEM},
                     {"role": "user", "content": user_prompt}
                 ],
                 temperature=0.4,
-                max_tokens=1000
+                max_tokens=1000,
+                workload="interview_prep"
             )
             raw_content = response.choices[0].message.content.strip()
             # Parse json list
@@ -198,13 +199,14 @@ class InterviewService:
 
         try:
             response = completion(
-                model="groq/llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b",
                 messages=[
                     {"role": "system", "content": INTERVIEW_GRADER_SYSTEM},
                     {"role": "user", "content": json.dumps(grading_payload)}
                 ],
                 temperature=0.2,
-                max_tokens=1000
+                max_tokens=1000,
+                workload="interview_prep"
             )
             raw_content = response.choices[0].message.content.strip()
             if raw_content.startswith("```json"):

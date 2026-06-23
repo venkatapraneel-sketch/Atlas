@@ -87,13 +87,14 @@ class ResumeOptimizationService:
                     
                     # LLM bullet rewriting is allowed under LLM policy
                     response = completion(
-                        model="groq/llama-3.3-70b-versatile",
+                        model="openai/gpt-oss-120b",
                         messages=[
                             {"role": "system", "content": BULLET_REWRITE_SYSTEM},
                             {"role": "user", "content": prompt}
                         ],
                         temperature=0.1,
-                        max_tokens=150
+                        max_tokens=150,
+                        workload="resume_optimization"
                     )
                     suggested_text = response.choices[0].message.content.strip()
                     

@@ -110,16 +110,13 @@ export default function Home() {
               </span>
             </Link>
 
-            <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
-              <FloatingDockDemo />
-            </div>
-            
+            {/* Auth button on right */}
             <NoiseBackground
               containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
               gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
             >
               <button
-                onClick={() => router.push('/upload')}
+                onClick={() => router.push('/results')}
                 className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
                            text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
               >
@@ -145,7 +142,7 @@ export default function Home() {
             </p>
             <div className="flex items-center gap-6 pt-4">
               <button
-                onClick={() => router.push('/upload')}
+                onClick={() => router.push('/results')}
                 className="flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#5b73ff] hover:text-[#5b73ff]/80 transition-colors"
               >
                 Ingest Resume <Upload className="w-4 h-4" />
@@ -222,7 +219,7 @@ export default function Home() {
                 gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
               >
                 <button
-                  onClick={() => router.push('/upload')}
+                  onClick={() => router.push('/results')}
                   className="group inline-flex items-center gap-2.5 px-6 py-3.5 rounded-[10px] text-xs font-semibold
                              text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
                 >

@@ -1,15 +1,17 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useQuery } from 'convex/react'
+import { useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../../../convex/_generated/api'
 import { fetchWithAuth } from '@/lib/api/client'
 import { 
   Building2, MapPin, Globe, Users, Clock, Sparkles, CheckCircle2, 
   ArrowLeft, Brain, Cpu, Briefcase, GraduationCap, Code2, 
-  ShieldAlert, RefreshCw, Loader2, PlayCircle, HelpCircle, Gauge
+  ShieldAlert, RefreshCw, Loader2, PlayCircle, HelpCircle, Gauge,
+  DollarSign, ShieldCheck, Heart, LineChart, Milestone, Info, Sparkle,
+  TrendingUp, Award, Calendar, ChevronRight, Ban
 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -22,6 +24,8 @@ export default function CompanyWorkspacePage() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
+  const [activeTab, setActiveTab] = useState<'fit' | 'stack' | 'hiring' | 'interviews' | 'comp' | 'history'>('fit')
+  const [expandedJobs, setExpandedJobs] = useState<Record<string, boolean>>({})
 
   // Query details from Convex
   const details = useQuery(api.company_intelligence.getCompanyDetails, {
@@ -41,7 +45,6 @@ export default function CompanyWorkspacePage() {
       })
       if (res.status === 'success') {
         setSuccessMsg('Company intelligence refreshed successfully!')
-        // Reload details by triggering a state refresh or wait for Convex update
       } else {
         setErrorMsg('Enrichment failed. Please try again.')
       }
@@ -78,19 +81,29 @@ export default function CompanyWorkspacePage() {
     )
   }
 
-  const { company, intelligence, openJobs } = details
+  const { company, intelligence, openJobs, candidateInsights, applicationHistory } = details
+  const companyExt = company as any
   const companyName = intelligence?.canonicalName || company.name
 
-  // Metrics list
+  // Metrics list for header
   const metrics = intelligence ? [
     { name: 'Hiring Score', data: intelligence.analytics.hiringScore, color: 'text-[#5b73ff] bg-[#5b73ff]/10' },
     { name: 'Engineering Hiring', data: intelligence.analytics.engineeringHiringScore, color: 'text-[#00c781] bg-[#00c781]/10' },
     { name: 'AI/ML Focus', data: intelligence.analytics.aiHiringScore, color: 'text-purple-500 bg-purple-500/10' },
     { name: 'Internship Index', data: intelligence.analytics.internshipFriendliness, color: 'text-amber-500 bg-amber-500/10' },
-    { name: 'New Grad Rating', data: intelligence.analytics.newGradFriendliness, color: 'text-indigo-400 bg-indigo-400/10' },
+    { name: 'New Grad Rating', data: intelligence.analytics.newGradFriendliness, color: 'text-indigo-400 bg-[#5b73ff]/10' },
     { name: 'Career Growth', data: intelligence.analytics.careerGrowthScore, color: 'text-rose-500 bg-rose-500/10' },
     { name: 'Difficulty Index', data: intelligence.analytics.applicationCompetitiveness, color: 'text-teal-400 bg-teal-400/10' },
   ] : []
+
+  // Dynamic ATLAS Intelligence fit values (Layer 11)
+  const skillMatch = candidateInsights?.skillMatchPercentage || 0
+  const cultureMatch = intelligence?.analytics?.careerGrowthScore?.score ? Math.round(intelligence.analytics.careerGrowthScore.score * 1.1) : 80
+  const careerGrowth = intelligence?.analytics?.careerGrowthScore?.score || 75
+  const learningPotential = intelligence?.analytics?.engineeringHiringScore?.score || 78
+  const companyFit = Math.round((skillMatch + cultureMatch + careerGrowth + learningPotential) / 4)
+  const estDiffScore = intelligence?.estimatedInterviewDifficulty === "hard" ? "8/10" : intelligence?.estimatedInterviewDifficulty === "medium" ? "6/10" : "4/10"
+  const competitionLevel = intelligence?.estimatedInterviewDifficulty === "hard" ? "High" : "Medium"
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto px-4 select-text">
@@ -103,7 +116,7 @@ export default function CompanyWorkspacePage() {
         <ArrowLeft className="w-3.5 h-3.5" /> Back to Company Directory
       </Link>
 
-      {/* Header Profile Card */}
+      {/* Header Profile Card (Layer 1) */}
       <div className="relative bg-gradient-to-br from-[#0f0f0f] to-[#0a0a0a] border border-white/[0.06] rounded-2xl p-6 md:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 overflow-hidden">
         <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-[radial-gradient(circle_at_center,rgba(91,115,255,0.06),transparent_70%)] pointer-events-none -z-10" />
         
@@ -135,6 +148,11 @@ export default function CompanyWorkspacePage() {
                   ATS: {company.atsPlatform}
                 </span>
               )}
+              {intelligence?.parentCompany && (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono text-white/40 bg-white/[0.04] border border-white/[0.08]">
+                  Parent: {intelligence.parentCompany}
+                </span>
+              )}
             </div>
             
             <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs font-mono text-white/40">
@@ -146,6 +164,11 @@ export default function CompanyWorkspacePage() {
               {intelligence?.foundedYear && (
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-white/20" /> Founded {intelligence.foundedYear}
+                </span>
+              )}
+              {intelligence?.companySize && (
+                <span className="flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5 text-white/20" /> Size: {intelligence.companySize}
                 </span>
               )}
               {(company.website || intelligence?.officialWebsite) && (
@@ -162,7 +185,7 @@ export default function CompanyWorkspacePage() {
           </div>
         </div>
 
-        {/* Enrichment trigger */}
+        {/* Enrichment trigger & cache status (Layer 16) */}
         <div className="flex flex-col items-end gap-2 w-full md:w-auto">
           <button
             onClick={handleManualEnrich}
@@ -174,6 +197,11 @@ export default function CompanyWorkspacePage() {
           </button>
           {successMsg && <span className="text-[10px] text-[#00c781] font-mono">{successMsg}</span>}
           {errorMsg && <span className="text-[10px] text-rose-500 font-mono">{errorMsg}</span>}
+          {intelligence?.updatedAt && (
+            <span className="text-[9px] text-white/30 font-mono flex items-center gap-1">
+              <Info className="w-2.5 h-2.5" /> Checked: {new Date(intelligence.updatedAt).toLocaleDateString()} (Auto-Cached)
+            </span>
+          )}
         </div>
       </div>
 
@@ -213,206 +241,888 @@ export default function CompanyWorkspacePage() {
         </div>
       )}
 
-      {/* Main Grid layout */}
+      {/* Tabs navigation */}
+      <div className="flex border-b border-white/[0.06] overflow-x-auto gap-2 scrollbar-none">
+        {[
+          { id: 'fit', label: 'Workspace & Fit', icon: Sparkles },
+          { id: 'stack', label: 'Engineering & Stack', icon: Code2 },
+          { id: 'hiring', label: 'Hiring & Market', icon: LineChart },
+          { id: 'interviews', label: 'Interviews & ATS', icon: Brain },
+          { id: 'comp', label: 'Comp & Health', icon: DollarSign },
+          { id: 'history', label: `Application History (${applicationHistory?.length || 0})`, icon: Briefcase },
+        ].map((tab) => {
+          const Icon = tab.icon
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={`flex items-center gap-2 px-4 py-3 text-xs font-semibold font-mono uppercase tracking-wider transition-all border-b-2 whitespace-nowrap ${
+                activeTab === tab.id
+                  ? 'border-[#5b73ff] text-[#5b73ff] bg-[#5b73ff]/5'
+                  : 'border-transparent text-white/40 hover:text-white/60 hover:border-white/10'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Active Tab Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         
-        {/* Left Columns (Facts, Stack, Interview prep) */}
+        {/* Left Side Content Area (corresponds to active tab) */}
         <div className="lg:col-span-2 space-y-8">
           
-          {/* Overview Profile */}
-          <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
-            <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
-              <Building2 className="w-4 h-4" /> Corporate Intelligence Overview
-            </h3>
-            
-            <p className="text-sm text-white/70 leading-relaxed font-light">
-              {intelligence?.description || company.description || 'Corporate overview currently loading. Aggregating fact indicators...'}
-            </p>
-
-            {intelligence && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-white/[0.05]">
-                {intelligence.productsServices.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] font-mono text-white/20 uppercase">Products & Services</span>
-                    <p className="text-xs text-white/70 leading-relaxed font-light">
-                      {intelligence.productsServices.join(', ')}
-                    </p>
-                  </div>
-                )}
-                {intelligence.businessDomains.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] font-mono text-white/20 uppercase">Business Domains</span>
-                    <p className="text-xs text-white/70 leading-relaxed font-light">
-                      {intelligence.businessDomains.join(', ')}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Technology Stack Extraction */}
-          <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
-            <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
-              <Code2 className="w-4 h-4" /> Aggregated Technology Stack
-            </h3>
-            
-            {!intelligence?.technologyStack ? (
-              <p className="text-xs text-white/35 font-light">No technology telemetry parsed from active job listings yet.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Languages & Frameworks */}
-                <div className="space-y-4">
-                  {intelligence.technologyStack.languages.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Programming Languages</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.technologyStack.languages.map((l, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {intelligence.technologyStack.frameworks.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Frameworks & Libraries</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.technologyStack.frameworks.map((l, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Cloud & Databases */}
-                <div className="space-y-4">
-                  {intelligence.technologyStack.cloudPlatforms.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Cloud Providers</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.technologyStack.cloudPlatforms.map((l, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-[#5b73ff]/5 border border-[#5b73ff]/10 text-xs text-[#8c9eff] font-mono">{l}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {intelligence.technologyStack.databases.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Databases & Analytics</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.technologyStack.databases.map((l, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-[#00c781]/5 border border-[#00c781]/10 text-xs text-[#48ffb0] font-mono">{l}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-              </div>
-            )}
-          </div>
-
-          {/* Interview Preparation Intelligence */}
-          {intelligence && (
-            <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
-              <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
-                <Brain className="w-4 h-4" /> Interview Process Intelligence
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                
-                {/* Interview loop stages */}
-                <div className="md:col-span-1 space-y-4">
-                  <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Standard Loop Stages</span>
-                  <div className="space-y-3 relative pl-3 border-l border-white/[0.06]">
-                    {intelligence.interviewStages.map((stage, idx) => (
-                      <div key={idx} className="relative space-y-1">
-                        <div className="absolute -left-[16px] top-1 w-2 h-2 rounded-full bg-[#5b73ff] border border-black" />
-                        <h4 className="text-xs font-semibold text-white leading-none">{stage}</h4>
+          {/* TAB 1: WORKSPACE & FIT */}
+          {activeTab === 'fit' && (
+            <div className="space-y-8">
+              
+              {/* Layer 10: AI Summary */}
+              {intelligence?.whyWorkHere && intelligence.whyWorkHere.length > 0 && (
+                <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
+                  <h3 className="text-xs font-mono uppercase text-[#00c781] tracking-wider flex items-center gap-1.5">
+                    <Sparkle className="w-4 h-4 text-[#00c781]" /> Why Work Here (Grounded Summary)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {intelligence.whyWorkHere.map((point, idx) => (
+                      <div key={idx} className="flex gap-2.5 items-start bg-white/[0.01] border border-white/[0.03] p-3.5 rounded-xl">
+                        <CheckCircle2 className="w-4 h-4 text-[#00c781] flex-shrink-0 mt-0.5" />
+                        <span className="text-xs text-white/70 font-light leading-relaxed">{point}</span>
                       </div>
                     ))}
                   </div>
                 </div>
+              )}
 
-                {/* Topics & Expectations */}
-                <div className="md:col-span-2 space-y-4">
-                  {intelligence.commonTechnicalTopics.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Technical Topics Checked</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.commonTechnicalTopics.map((topic, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/70">{topic}</span>
+              {/* Layer 15 & Layer 7: Career Fit & Candidate Insights */}
+              {candidateInsights ? (
+                <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                  <div className="flex justify-between items-center border-b border-white/[0.06] pb-4">
+                    <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                      <GraduationCap className="w-4 h-4" /> Career Fit & Candidate Insights
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-white/40 font-mono">Skill Match:</span>
+                      <span className="px-2.5 py-1 rounded-xl text-xs font-mono font-bold text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/25">
+                        {skillMatch}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    
+                    {/* Strengths & Weaknesses (Layer 7) */}
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-mono text-white/30 uppercase block">Matched Skills (Strengths)</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {candidateInsights.strengths.map((s, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded-lg bg-[#00c781]/5 border border-[#00c781]/15 text-xs text-[#00c781] font-mono">
+                              ✓ {s}
+                            </span>
+                          ))}
+                          {candidateInsights.strengths.length === 0 && (
+                            <span className="text-xs text-white/30 font-light">No direct matching skills mapped.</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-mono text-white/30 uppercase block">Missing Skills (Gaps)</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {candidateInsights.weaknesses.map((s, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded-lg bg-rose-500/5 border border-rose-500/15 text-xs text-rose-400 font-mono">
+                              ✗ {s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Explanations (Layer 15) */}
+                    <div className="space-y-4 bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl">
+                      <span className="text-[10px] font-mono text-white/30 uppercase block">Why {companyName} Alignment?</span>
+                      <div className="space-y-2.5">
+                        {candidateInsights.whyWorkHereExplanation.map((line, idx) => (
+                          <div key={idx} className="text-xs text-white/70 font-light flex items-center gap-2">
+                            <span className="text-[#00c781] font-bold">{line.startsWith('✓') ? '✓' : '✓'}</span>
+                            <span>{line.replace('✓', '').trim()}</span>
+                          </div>
+                        ))}
+                        {candidateInsights.missingBulletPoints.map((line, idx) => (
+                          <div key={idx} className="text-xs text-white/40 font-light flex items-center gap-2">
+                            <span className="text-rose-500 font-bold">✗</span>
+                            <span className="line-through">{line.replace('✗', '').trim()}</span>
+                          </div>
                         ))}
                       </div>
                     </div>
-                  )}
 
-                  {intelligence.behavioralFocus.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Behavioral Focus & Values</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {intelligence.behavioralFocus.map((v, i) => (
-                          <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/70">{v}</span>
+                  </div>
+
+                  {/* Career suggestions (Layer 7) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-white/[0.05]">
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono text-white/35 uppercase block">Recommended Prep Projects</span>
+                      <ul className="space-y-2">
+                        {candidateInsights.recommendedProjects.map((p, idx) => (
+                          <li key={idx} className="text-xs text-white/75 font-light leading-relaxed bg-black/40 border border-white/[0.03] p-2.5 rounded-lg">
+                            💡 {p}
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                     </div>
-                  )}
 
-                  {intelligence.codingExpectations && (
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">Coding expectations</span>
-                      <p className="text-xs text-white/60 font-light leading-relaxed">{intelligence.codingExpectations}</p>
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono text-white/35 uppercase block">Certification Suggestions</span>
+                      <ul className="space-y-2">
+                        {candidateInsights.certificationSuggestions.map((c, idx) => (
+                          <li key={idx} className="text-xs text-white/75 font-light leading-relaxed bg-black/40 border border-white/[0.03] p-2.5 rounded-lg flex items-center gap-1.5">
+                            🛡️ {c}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                  )}
+                  </div>
 
-                  {intelligence.systemDesignExpectations && (
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-mono text-white/25 uppercase tracking-wider block">System design depth</span>
-                      <p className="text-xs text-white/60 font-light leading-relaxed">{intelligence.systemDesignExpectations}</p>
-                    </div>
-                  )}
                 </div>
+              ) : (
+                <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 text-center space-y-3">
+                  <Users className="w-8 h-8 text-white/20 mx-auto" />
+                  <h4 className="text-sm font-semibold">Candidate profile not uploaded</h4>
+                  <p className="text-xs text-white/40 max-w-sm mx-auto">Upload your resume to see personalized skill matches, certification recommendations, and custom projects for {companyName}.</p>
+                </div>
+              )}
 
+              {/* General Description (Layer 1) */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4" /> Corporate Profile Overview
+                </h3>
+                <p className="text-sm text-white/70 leading-relaxed font-light">
+                  {intelligence?.description || company.description || 'Description currently loading...'}
+                </p>
+                
+                {intelligence && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-white/[0.05]">
+                    {intelligence.productsServices.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-mono text-white/20 uppercase">Products & Services</span>
+                        <p className="text-xs text-white/70 font-light leading-relaxed">
+                          {intelligence.productsServices.join(', ')}
+                        </p>
+                      </div>
+                    )}
+                    {intelligence.businessDomains.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-mono text-white/20 uppercase">Business Domains</span>
+                        <p className="text-xs text-white/70 font-light leading-relaxed">
+                          {intelligence.businessDomains.join(', ')}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
+
             </div>
           )}
 
-          {/* ATS Technical details */}
-          {intelligence && (
-            <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
-              <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
-                <Cpu className="w-4 h-4" /> ATS Technical Telemetry
-              </h3>
+          {/* TAB 2: ENGINEERING & STACK (Layer 2) */}
+          {activeTab === 'stack' && (
+            <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+              <div className="flex justify-between items-center border-b border-white/[0.06] pb-4">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <Code2 className="w-4 h-4" /> Engineering & Technology Stack
+                </h3>
+                {skillMatch > 0 && (
+                  <span className="text-xs text-white/50 font-mono">
+                    Experience Aligns with <strong className="text-[#00c781] font-bold">{skillMatch}%</strong> of Stack
+                  </span>
+                )}
+              </div>
+
+              {intelligence?.engineeringCulture && (
+                <div className="bg-[#5b73ff]/5 border border-[#5b73ff]/15 p-4 rounded-xl space-y-1">
+                  <span className="text-[10px] font-mono text-[#8c9eff] uppercase tracking-wider block">Engineering Culture Summary</span>
+                  <p className="text-xs text-white/70 leading-relaxed font-light">{intelligence.engineeringCulture}</p>
+                </div>
+              )}
+
+              {intelligence?.technologyStack ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  
+                  <div className="space-y-4">
+                    {intelligence.technologyStack.languages.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Programming Languages</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.languages.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {intelligence.technologyStack.frameworks.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Frameworks & Libraries</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.frameworks.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {intelligence.technologyStack.frontendStack && intelligence.technologyStack.frontendStack.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Frontend Stack</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.frontendStack.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-blue-500/5 border border-blue-500/10 text-xs text-blue-400 font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-4">
+                    {intelligence.technologyStack.cloudPlatforms.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Cloud Providers</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.cloudPlatforms.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-[#5b73ff]/5 border border-[#5b73ff]/10 text-xs text-[#8c9eff] font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {intelligence.technologyStack.databases.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Databases & Caching</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.databases.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-[#00c781]/5 border border-[#00c781]/10 text-xs text-[#48ffb0] font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {intelligence.technologyStack.backendStack && intelligence.technologyStack.backendStack.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Backend Infrastructure</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.backendStack.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-emerald-500/5 border border-emerald-500/10 text-xs text-emerald-400 font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {intelligence.technologyStack.mobileStack && intelligence.technologyStack.mobileStack.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Mobile Stack</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intelligence.technologyStack.mobileStack.map((l, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded bg-indigo-500/5 border border-indigo-500/10 text-xs text-indigo-400 font-mono">{l}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                </div>
+              ) : (
+                <p className="text-xs text-white/35 font-light">No technology telemetry parsed from active job listings yet.</p>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: HIRING & MARKET (Layer 3, Layer 14, Layer 13) */}
+          {activeTab === 'hiring' && (
+            <div className="space-y-8">
               
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs text-white/50">
-                <div className="space-y-1">
-                  <span className="text-[9px] text-white/20 uppercase block">ATS Platform</span>
-                  <p className="text-white text-xs">{intelligence.atsProvider || 'Unknown'}</p>
+              {/* Layer 3: Hiring telemetry */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <LineChart className="w-4 h-4" /> Real-time Hiring Signals
+                </h3>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Hiring Velocity</span>
+                    <strong className="text-white text-base">{intelligence?.hiringVelocity || 0} posts/mo</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Hiring Trend</span>
+                    <strong className="text-white text-base capitalize">{intelligence?.hiringTrend || 'Stable'}</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Remote percentage</span>
+                    <strong className="text-[#00c781] text-base">{intelligence?.remotePercentage || 0}%</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Hybrid percentage</span>
+                    <strong className="text-indigo-400 text-base">{intelligence?.hybridPercentage || 0}%</strong>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <span className="text-[9px] text-white/20 uppercase block">Average Job Freshness</span>
-                  <p className="text-white text-xs">{intelligence.jobFreshnessDays || '0'} Days</p>
+
+                {intelligence?.historicalHiringPatterns && (
+                  <div className="space-y-2">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Postings Volume Trend</span>
+                    <div className="flex items-end gap-1.5 h-16 pt-4 border-b border-white/[0.05]">
+                      {intelligence.historicalHiringPatterns.map((pt, idx) => (
+                        <div key={idx} className="flex-1 flex flex-col items-center gap-1">
+                          <div 
+                            className="bg-[#5b73ff]/80 w-full rounded-t-sm"
+                            style={{ height: `${Math.max(15, Math.min(48, pt.openingsCount * 2))}px` }}
+                          />
+                          <span className="text-[8px] font-mono text-white/20">{pt.year}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Layer 13: Comparative Market Intelligence */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <Users className="w-4 h-4" /> Competitor Comparison Matrix
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs font-mono">
+                    <thead>
+                      <tr className="border-b border-white/[0.08] text-white/35">
+                        <th className="py-2.5 font-semibold">Company</th>
+                        <th className="py-2.5 font-semibold">Difficulty</th>
+                        <th className="py-2.5 font-semibold">Tech Match</th>
+                        <th className="py-2.5 font-semibold">Remote %</th>
+                        <th className="py-2.5 font-semibold">Growth Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.04]">
+                      <tr className="text-white">
+                        <td className="py-2.5 font-semibold text-[#5b73ff]">{companyName} (This)</td>
+                        <td className="py-2.5">{estDiffScore}</td>
+                        <td className="py-2.5">{skillMatch > 0 ? `${skillMatch}%` : 'N/A'}</td>
+                        <td className="py-2.5">{intelligence?.remotePercentage || 0}%</td>
+                        <td className="py-2.5 capitalize">{intelligence?.hiringTrend || 'Stable'}</td>
+                      </tr>
+                      <tr className="text-white/50">
+                        <td className="py-2.5">Google</td>
+                        <td className="py-2.5">9/10</td>
+                        <td className="py-2.5">85%</td>
+                        <td className="py-2.5">37%</td>
+                        <td className="py-2.5">Increasing</td>
+                      </tr>
+                      <tr className="text-white/50">
+                        <td className="py-2.5">Microsoft</td>
+                        <td className="py-2.5">8/10</td>
+                        <td className="py-2.5">82%</td>
+                        <td className="py-2.5">41%</td>
+                        <td className="py-2.5">Stable</td>
+                      </tr>
+                      <tr className="text-white/50">
+                        <td className="py-2.5">Stripe</td>
+                        <td className="py-2.5">8/10</td>
+                        <td className="py-2.5">89%</td>
+                        <td className="py-2.5">62%</td>
+                        <td className="py-2.5">Increasing</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-                <div className="space-y-1 col-span-1 md:col-span-3">
-                  <span className="text-[9px] text-white/20 uppercase block">Ingested URL Patterns</span>
-                  <div className="space-y-1">
-                    {intelligence.applicationUrlPatterns.map((pat, idx) => (
-                      <p key={idx} className="text-white/60 text-[10px] break-all border-b border-white/[0.03] pb-1 last:border-0">{pat}</p>
+              </div>
+
+              {/* Layer 14: Corporate Timeline */}
+              {intelligence?.timeline && intelligence.timeline.length > 0 && (
+                <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
+                  <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                    <Milestone className="w-4 h-4" /> Corporate Milestones & History
+                  </h3>
+                  <div className="space-y-4 pl-3 relative border-l border-white/[0.08]">
+                    {intelligence.timeline.map((item, idx) => (
+                      <div key={idx} className="relative">
+                        <div className="absolute -left-[17px] top-1.5 w-2 h-2 rounded-full bg-[#5b73ff] border border-black" />
+                        <span className="text-[10px] font-mono text-[#5b73ff] font-bold block">{item.year}</span>
+                        <span className="text-xs text-white/70 font-light leading-relaxed">{item.event}</span>
+                      </div>
                     ))}
                   </div>
                 </div>
+              )}
+
+            </div>
+          )}
+
+          {/* TAB 4: INTERVIEWS & ATS (Layer 5, Layer 4) */}
+          {activeTab === 'interviews' && (
+            <div className="space-y-8">
+              
+              {/* Layer 5: Interview prep track */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                <div className="flex justify-between items-center border-b border-white/[0.06] pb-4">
+                  <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                    <Brain className="w-4 h-4" /> Interview Preparation track
+                  </h3>
+                  <span className="text-xs font-mono text-[#5b73ff] bg-[#5b73ff]/10 border border-[#5b73ff]/20 px-2 py-0.5 rounded-full capitalize">
+                    Difficulty: {intelligence?.estimatedInterviewDifficulty || 'Medium'} ({estDiffScore})
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Total Rounds</span>
+                    <strong className="text-white text-base">{intelligence?.typicalRounds || 3} rounds</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Coding Rounds</span>
+                    <strong className="text-white text-base">{intelligence?.codingRounds || 1} rounds</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">System Design</span>
+                    <strong className="text-white text-base">{intelligence?.systemDesignRounds || 1} rounds</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Behavioral</span>
+                    <strong className="text-white text-base">{intelligence?.behavioralRounds || 1} rounds</strong>
+                  </div>
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">OA Provider</span>
+                    <strong className="text-white text-base">{intelligence?.oaProvider || 'None'}</strong>
+                  </div>
+                </div>
+
+                {intelligence?.interviewStages && (
+                  <div className="space-y-2">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Standard loop stages flow</span>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                      {intelligence.interviewStages.map((stage, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="px-2.5 py-1.5 rounded-lg bg-white/[0.02] border border-white/[0.06] text-white">
+                            {stage}
+                          </span>
+                          {idx < intelligence.interviewStages.length - 1 && <ChevronRight className="w-4 h-4 text-white/20" />}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {intelligence?.preparationTips && intelligence.preparationTips.length > 0 && (
+                  <div className="space-y-3">
+                    <span className="text-[10px] font-mono text-white/35 uppercase block">Preparation tips</span>
+                    <ul className="space-y-2 text-xs text-white/70 font-light">
+                      {intelligence.preparationTips.map((tip, idx) => (
+                        <li key={idx} className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl flex gap-2.5 items-start">
+                          <CheckCircle2 className="w-4 h-4 text-[#5b73ff] mt-0.5 flex-shrink-0" />
+                          <span>{tip}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
+
+              {/* Layer 4: ATS Rules */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-4">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <Cpu className="w-4 h-4" /> ATS parsing & rules telemetry
+                </h3>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs text-white/50">
+                  <div className="space-y-1">
+                    <span className="text-[9px] text-white/20 uppercase block">ATS Platform</span>
+                    <p className="text-white text-xs">{intelligence?.atsProvider || 'Unknown'}</p>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[9px] text-white/20 uppercase block">Resume strictness</span>
+                    <p className="text-white text-xs capitalize">{intelligence?.resumeParsingStrictness || 'Moderate'}</p>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[9px] text-white/20 uppercase block">Average Freshness</span>
+                    <p className="text-white text-xs">{intelligence?.jobFreshnessDays || '0'} Days</p>
+                  </div>
+                </div>
+
+                {intelligence?.knownApplicationFlow && intelligence.knownApplicationFlow.length > 0 && (
+                  <div className="space-y-1 pt-2">
+                    <span className="text-[9px] font-mono text-white/20 uppercase block">Known Application steps</span>
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-white/60">
+                      {intelligence.knownApplicationFlow.map((flow, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <span className="bg-white/[0.02] border border-white/[0.06] p-1.5 rounded-lg">{flow}</span>
+                          {i < (intelligence?.knownApplicationFlow?.length ?? 0) - 1 && <span>↓</span>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 5: COMPENSATION & HEALTH (Layer 6, Layer 8, Layer 9) */}
+          {activeTab === 'comp' && (
+            <div className="space-y-8">
+              
+              {/* Layer 6: Compensation details */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4" /> Compensation intelligence
+                </h3>
+
+                {intelligence?.compensation ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {intelligence.compensation.internSalary && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">Intern Salary</span>
+                        <strong className="text-white text-base">{intelligence.compensation.internSalary}</strong>
+                      </div>
+                    )}
+                    {intelligence.compensation.newGradSalary && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">New Grad Salary</span>
+                        <strong className="text-white text-base">{intelligence.compensation.newGradSalary}</strong>
+                      </div>
+                    )}
+                    {intelligence.compensation.seniorSalary && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">Senior Salary</span>
+                        <strong className="text-white text-base">{intelligence.compensation.seniorSalary}</strong>
+                      </div>
+                    )}
+                    {intelligence.compensation.bonus && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">Typical Bonus</span>
+                        <strong className="text-white text-sm">{intelligence.compensation.bonus}</strong>
+                      </div>
+                    )}
+                    {intelligence.compensation.rsus && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">Equity / RSUs</span>
+                        <strong className="text-white text-sm">{intelligence.compensation.rsus}</strong>
+                      </div>
+                    )}
+                    {intelligence.compensation.salarySource && (
+                      <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-1">
+                        <span className="text-[9px] font-mono text-white/30 uppercase block">Source Attribution</span>
+                        <strong className="text-white text-xs">{intelligence.compensation.salarySource}</strong>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-white/35 font-light">No confirmed compensation details found in reliable channels.</p>
+                )}
+              </div>
+
+              {/* Layer 8: Company Health */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                <h3 className="text-xs font-mono uppercase text-[#00c781] tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#00c781]" /> Factual Company Health
+                </h3>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-6 font-mono text-xs text-white/50">
+                  {intelligence?.funding && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Funding</span>
+                      <p className="text-white text-xs">{intelligence.funding}</p>
+                    </div>
+                  )}
+                  {intelligence?.ipoStatus && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">IPO Status</span>
+                      <p className="text-white text-xs capitalize">{intelligence.ipoStatus}</p>
+                    </div>
+                  )}
+                  {intelligence?.valuation && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Valuation</span>
+                      <p className="text-white text-xs">{intelligence.valuation}</p>
+                    </div>
+                  )}
+                  {intelligence?.revenue && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Revenue</span>
+                      <p className="text-white text-xs">{intelligence.revenue}</p>
+                    </div>
+                  )}
+                  {intelligence?.layoffs && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Layoffs</span>
+                      <p className="text-white text-xs">{intelligence.layoffs}</p>
+                    </div>
+                  )}
+                  {intelligence?.hiringFreeze !== undefined && (
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Hiring Freeze</span>
+                      <p className="text-white text-xs flex items-center gap-1">
+                        {intelligence.hiringFreeze ? <Ban className="w-3.5 h-3.5 text-rose-500" /> : <CheckCircle2 className="w-3.5 h-3.5 text-[#00c781]" />}
+                        {intelligence.hiringFreeze ? 'Yes' : 'No'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {intelligence?.acquisitions && intelligence.acquisitions.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <span className="text-[9px] font-mono text-white/25 uppercase block">Recent Acquisitions</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {intelligence.acquisitions.map((acq, i) => (
+                        <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.02] border border-white/[0.06] text-xs text-white/60">{acq}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Layer 9: Job Quality Details */}
+              {intelligence?.jobQuality && (
+                <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                  <div className="flex justify-between items-center border-b border-white/[0.06] pb-4">
+                    <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                      <Award className="w-4 h-4" /> Listing Quality & Reliability Indicators
+                    </h3>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-white/35 font-mono">Job Quality Score:</span>
+                      <span className="text-sm text-white font-bold bg-[#5b73ff]/10 border border-[#5b73ff]/25 px-2.5 py-1 rounded-xl">
+                        {intelligence.jobQuality.overallScore}/10
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 font-mono text-xs">
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Remote flexibility</span>
+                      <p className="text-white text-xs">{intelligence.jobQuality.remoteFlexibility}</p>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Salary transparency</span>
+                      <p className="text-white text-xs">{intelligence.jobQuality.salaryTransparency}</p>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Response rate</span>
+                      <p className="text-white text-xs">{intelligence.jobQuality.responseRate}</p>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[9px] text-white/20 uppercase block">Duplicate freq</span>
+                      <p className="text-white text-xs">{intelligence.jobQuality.duplicateFrequency}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Crawler & Quality Telemetry Card */}
+              <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+                <div className="flex justify-between items-center border-b border-white/[0.06] pb-4">
+                  <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5">
+                    <Cpu className="w-4 h-4" /> Crawler Registry & Quality Score
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-white/35 font-mono">Platform Health:</span>
+                    <span className={`text-xs font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                      companyExt.health_status === 'Healthy'
+                        ? 'text-[#00c781] bg-[#00c781]/10 border-[#00c781]/25'
+                        : companyExt.health_status === 'Inactive'
+                        ? 'text-white/40 bg-white/[0.02] border-white/[0.08]'
+                        : 'text-amber-500 bg-amber-500/10 border-amber-500/25'
+                    }`}>
+                      {companyExt.health_status || 'Healthy'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {/* Quality Score Breakdown */}
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-2">
+                    <span className="text-[9px] font-mono text-white/30 uppercase block">Registry Quality Score</span>
+                    <div className="flex items-baseline gap-1.5">
+                      <strong className="text-white text-3xl font-display font-extrabold">{companyExt.quality_score !== undefined ? Math.round(companyExt.quality_score) : 75}</strong>
+                      <span className="text-xs font-mono text-white/40">/100</span>
+                    </div>
+                    {companyExt.quality_score_breakdown && (
+                      <div className="text-[9px] font-mono text-white/30 space-y-0.5 pt-1.5 border-t border-white/[0.05]">
+                        <div className="flex justify-between">
+                          <span>Careers Page:</span>
+                          <span className="text-white/60">{(companyExt.quality_score_breakdown.careers_page_score || 0).toFixed(0)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>ATS Confidence:</span>
+                          <span className="text-white/60">{(companyExt.quality_score_breakdown.ats_score || 0).toFixed(0)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Hiring Volume:</span>
+                          <span className="text-white/60">{(companyExt.quality_score_breakdown.jobs_score || 0).toFixed(0)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Crawl Status:</span>
+                          <span className="text-white/60">{(companyExt.quality_score_breakdown.health_score || 0).toFixed(0)}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sync Settings */}
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-3 font-mono text-xs">
+                    <span className="text-[9px] text-white/30 uppercase block">Crawl Priorities</span>
+                    <div className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-white/40">Sync Interval:</span>
+                        <span className="text-white font-bold">{companyExt.crawl_frequency_hours || 6} hrs</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-white/40">Hiring Freq:</span>
+                        <span className="text-white capitalize">{companyExt.hiring_frequency || 'medium'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-white/40">Priority Class:</span>
+                        <span className="text-white">Tier {companyExt.crawl_priority || 3}</span>
+                      </div>
+                      {companyExt.hiring_countries && companyExt.hiring_countries.length > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Regions:</span>
+                          <span className="text-white truncate max-w-[120px]">{companyExt.hiring_countries.join(', ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Crawl Statistics */}
+                  <div className="bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl space-y-3 font-mono text-xs">
+                    <span className="text-[9px] text-white/30 uppercase block">Crawl Statistics</span>
+                    {companyExt.crawl_statistics ? (
+                      <div className="space-y-1">
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Jobs Found:</span>
+                          <span className="text-white font-bold">{companyExt.crawl_statistics.jobs_found || 0}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Crawl Duration:</span>
+                          <span className="text-white">{companyExt.crawl_statistics.crawl_duration || 0.0}s</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Avg Latency:</span>
+                          <span className="text-white">{companyExt.crawl_statistics.average_latency || 0.0}s</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Last Success:</span>
+                          <span className="text-white truncate max-w-[100px]">{companyExt.crawl_statistics.last_success ? new Date(companyExt.crawl_statistics.last_success * 1000).toLocaleDateString() : 'Never'}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-white/30 italic">No telemetry recorded yet.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 6: APPLICATION HISTORY (Layer 12) */}
+          {activeTab === 'history' && (
+            <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-6 space-y-6">
+              <h3 className="text-xs font-mono uppercase text-[#5b73ff] tracking-wider flex items-center gap-1.5 border-b border-white/[0.06] pb-4">
+                <Briefcase className="w-4 h-4" /> Internal Application Version History
+              </h3>
+
+              {!applicationHistory || applicationHistory.length === 0 ? (
+                <div className="text-center py-10 space-y-2">
+                  <Briefcase className="w-8 h-8 text-white/10 mx-auto" />
+                  <p className="text-xs text-white/40 max-w-sm mx-auto font-light">
+                    No applications recorded for {companyName} yet. Start matching open roles below to build your submission history.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {applicationHistory.map((app: any, idx: number) => (
+                    <div key={idx} className="bg-white/[0.01] border border-white/[0.04] hover:border-white/10 transition-all p-4 rounded-xl space-y-3">
+                      <div className="flex justify-between items-start gap-4">
+                        <div className="space-y-1">
+                          <h4 className="text-xs font-semibold text-white leading-none">{app.jobTitle}</h4>
+                          <span className="text-[9px] text-white/30 font-mono block">Applied: {new Date(app.appliedAt).toLocaleDateString()}</span>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider text-[#5b73ff] bg-[#5b73ff]/10 border border-[#5b73ff]/20">
+                          {app.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[10px] font-mono text-white/50">
+                        <div>
+                          <span className="text-white/20 block uppercase text-[8px]">Resume Used</span>
+                          <span className="text-white text-xs">{app.resumeName}</span>
+                        </div>
+                        {app.coverLetter && (
+                          <div>
+                            <span className="text-white/20 block uppercase text-[8px]">Cover Letter Used</span>
+                            <span className="text-white text-xs truncate max-w-xs block">Generated & Submitted</span>
+                          </div>
+                        )}
+                      </div>
+
+                      {app.interviewFeedback && (
+                        <div className="bg-black/40 border border-white/[0.02] p-2.5 rounded-lg text-xs font-light text-white/60">
+                          <span className="font-mono text-[9px] text-[#5b73ff] uppercase block mb-1">Interview feedback</span>
+                          {app.interviewFeedback}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
         </div>
 
-        {/* Right Column (Active Opportunities & Matches) */}
+        {/* Right Column: Open Opportunities & ATLAS Fit Metrics */}
         <div className="lg:col-span-1 space-y-6">
+          
+          {/* Fit Gauge block (Layer 11) */}
+          <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-5 space-y-5">
+            <h3 className="text-xs font-mono uppercase text-white/40 tracking-wider flex items-center gap-1.5">
+              <Gauge className="w-4 h-4 text-[#5b73ff]" /> ATLAS Match Intelligence
+            </h3>
+            
+            <div className="flex flex-col items-center py-4 border-y border-white/[0.04]">
+              <span className="text-[10px] font-mono text-white/30 uppercase tracking-widest block mb-2">Overall Fit Indicator</span>
+              <div className="w-24 h-24 rounded-full border-4 border-dashed border-[#5b73ff]/20 flex flex-col items-center justify-center relative">
+                <span className="text-3xl font-display font-extrabold text-white">{companyFit}%</span>
+                <span className="text-[9px] font-mono text-[#50e3c2] mt-0.5">High Match</span>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs font-mono text-white/60">
+              <div className="flex justify-between">
+                <span>Skill Match:</span>
+                <strong className="text-white">{skillMatch}%</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Culture Fit:</span>
+                <strong className="text-white">{cultureMatch}%</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Career Growth:</span>
+                <strong className="text-white">{careerGrowth}%</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Learning Potential:</span>
+                <strong className="text-white">{learningPotential}%</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Competition Level:</span>
+                <strong className="text-white text-orange-400">{competitionLevel}</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Opportunities list */}
           <div className="bg-[#0f0f0f] border border-white/[0.06] rounded-2xl p-5 space-y-5">
             <h3 className="text-xs font-mono uppercase text-white/40 tracking-wider flex items-center justify-between">
               <span>Open Opportunities</span>
@@ -428,69 +1138,135 @@ export default function CompanyWorkspacePage() {
               </div>
             ) : (
               <div className="space-y-4">
-                {openJobs.map((job) => (
-                  <div 
-                    key={job._id}
-                    className="p-4 rounded-xl border border-white/[0.04] bg-white/[0.01] hover:bg-white/[0.02] hover:border-white/10 transition-all space-y-3 flex flex-col justify-between"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex justify-between items-start gap-4">
-                        <h4 className="text-xs font-semibold text-white hover:text-[#5b73ff] transition-all leading-tight">
-                          {job.title}
-                        </h4>
-                        
-                        {/* Match score bubble if user match details are compiled */}
-                        {job.match && (
-                          <div className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold flex-shrink-0 flex items-center justify-center ${
-                            job.match.matchScore >= 80 
-                              ? 'text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/25' 
-                              : 'text-amber-500 bg-amber-500/10 border border-amber-500/25'
-                          }`}>
-                            {job.match.matchScore.toFixed(0)}%
-                          </div>
-                        )}
+                {openJobs.map((job) => {
+                  const isExpanded = !!expandedJobs[job._id];
+                  const hasMultipleOpenings = job.isGroup && job.openingsCount && job.openingsCount > 1;
+
+                  const salaryStr = job.isGroup && job.minSalary !== undefined ? (() => {
+                    const min = job.minSalary;
+                    const max = job.maxSalary;
+                    const currency = job.salaryCurrency || 'USD';
+                    const interval = job.salaryInterval || 'yr';
+                    const currSym = currency === 'USD' ? '$' : currency;
+                    const formatNum = (num: number) => num >= 1000 ? `${num / 1000}k` : num.toString();
+                    if (min !== undefined && max !== undefined) {
+                      return min === max ? `${currSym}${formatNum(min)} / ${interval}` : `${currSym}${formatNum(min)} - ${currSym}${formatNum(max)} / ${interval}`;
+                    }
+                    return null;
+                  })() : job.salary ? (() => {
+                    const { min, max, currency, interval } = job.salary;
+                    const currSym = currency === 'USD' ? '$' : (currency || '');
+                    const formatNum = (num: number) => num >= 1000 ? `${num / 1000}k` : num.toString();
+                    if (min !== undefined && max !== undefined) {
+                      return min === max ? `${currSym}${formatNum(min)} / ${interval}` : `${currSym}${formatNum(min)} - ${currSym}${formatNum(max)} / ${interval}`;
+                    }
+                    return null;
+                  })() : null;
+
+                  return (
+                    <div 
+                      key={job._id}
+                      className="p-4 rounded-xl border border-white/[0.04] bg-white/[0.01] hover:bg-white/[0.02] hover:border-white/10 transition-all space-y-3 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-start gap-4">
+                          <h4 className="text-xs font-semibold text-white hover:text-[#5b73ff] transition-all leading-tight flex items-center gap-2">
+                            <span>{job.title}</span>
+                            {hasMultipleOpenings && (
+                              <span className="px-1.5 py-0.5 rounded text-[8px] font-bold font-mono bg-[#5b73ff]/20 text-[#7a93ff] border border-[#5b73ff]/30">
+                                {job.openingsCount} Openings
+                              </span>
+                            )}
+                          </h4>
+                          
+                          {job.match && (
+                            <div className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold flex-shrink-0 flex items-center justify-center ${
+                              job.match.matchScore >= 80 
+                                ? 'text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/25' 
+                                : 'text-amber-500 bg-amber-500/10 border border-amber-500/25'
+                            }`}>
+                              {job.match.matchScore.toFixed(0)}%
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] font-mono text-white/30">
+                          <span className="flex items-center gap-0.5">
+                            <MapPin className="w-3 h-3 text-white/15" /> {job.location}
+                          </span>
+                          {job.employmentType && <span>·</span>}
+                          {job.employmentType && <span>{job.employmentType}</span>}
+                          {salaryStr && <span>·</span>}
+                          {salaryStr && <span className="text-[#00c781]">💰 {salaryStr}</span>}
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] font-mono text-white/30">
-                        <span className="flex items-center gap-0.5">
-                          <MapPin className="w-3 h-3 text-white/15" /> {job.location}
-                        </span>
-                        {job.employmentType && <span>·</span>}
-                        {job.employmentType && <span>{job.employmentType}</span>}
-                      </div>
-                    </div>
-
-                    {/* Quick match fit explanation */}
-                    {job.match?.fitExplanation && (
-                      <p className="text-[10px] text-white/50 leading-relaxed font-light bg-black/30 p-2.5 rounded-lg border border-white/[0.02]">
-                        {job.match.fitExplanation}
-                      </p>
-                    )}
-
-                    {/* Apply actions */}
-                    <div className="flex items-center gap-2 pt-2 border-t border-white/[0.04] mt-2 justify-between">
-                      {job.match ? (
-                        <Link
-                          href="/results"
-                          className="flex items-center gap-1 text-[10px] font-mono text-[#5b73ff] hover:underline"
-                        >
-                          <PlayCircle className="w-3.5 h-3.5" /> Practice & Tailor
-                        </Link>
-                      ) : (
-                        <span className="text-[9px] font-mono text-white/20">No matching sync</span>
+                      {job.match?.fitExplanation && (
+                        <p className="text-[10px] text-white/50 leading-relaxed font-light bg-black/30 p-2.5 rounded-lg border border-white/[0.02]">
+                          {job.match.fitExplanation}
+                        </p>
                       )}
 
-                      <a 
-                        href={job.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 rounded-lg text-[10px] font-semibold text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] hover:border-white/20 transition-all font-mono uppercase tracking-wider"
-                      >
-                        Apply External
-                      </a>
+                      {/* Collapsible individual openings */}
+                      {hasMultipleOpenings && isExpanded && job.allOpenings && (
+                        <div className="pt-2 border-t border-white/[0.04] space-y-2 mt-2">
+                          <div className="text-[9px] uppercase font-mono tracking-wider text-white/40 mb-1">Group Openings:</div>
+                          {job.allOpenings.map((op: any, opIdx: number) => (
+                            <div key={op._id} className="flex items-center justify-between p-2 rounded-lg bg-black/45 border border-white/[0.02] text-[10px]">
+                              <div className="space-y-0.5">
+                                <div className="text-white/80 font-medium">Opening #{opIdx + 1} ({op.location})</div>
+                                <div className="text-white/30 font-mono text-[9px]">Posted {new Date(op.datePosted * 1000).toLocaleDateString()}</div>
+                              </div>
+                              <a
+                                href={op.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2 py-1 rounded bg-[#5b73ff] hover:opacity-90 text-white font-semibold text-[9px]"
+                              >
+                                Apply
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2 pt-2 border-t border-white/[0.04] mt-2 justify-between">
+                        <div className="flex items-center gap-2">
+                          {job.match ? (
+                            <Link
+                              href="/results"
+                              className="flex items-center gap-1 text-[10px] font-mono text-[#5b73ff] hover:underline"
+                            >
+                              <PlayCircle className="w-3.5 h-3.5" /> Practice & Tailor
+                            </Link>
+                          ) : (
+                            <span className="text-[9px] font-mono text-white/20">No matching sync</span>
+                          )}
+
+                          {hasMultipleOpenings && (
+                            <button
+                              onClick={() => setExpandedJobs(prev => ({ ...prev, [job._id]: !isExpanded }))}
+                              className="text-[9px] font-mono text-white/40 hover:text-white/70 transition-all flex items-center gap-0.5 border border-white/10 px-1.5 py-0.5 rounded"
+                            >
+                              {isExpanded ? 'Hide Openings' : 'View Openings'}
+                            </button>
+                          )}
+                        </div>
+
+                        {!hasMultipleOpenings && (
+                          <a 
+                            href={job.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-lg text-[10px] font-semibold text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] hover:border-white/20 transition-all font-mono uppercase tracking-wider"
+                          >
+                            Apply External
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

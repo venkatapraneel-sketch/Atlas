@@ -158,8 +158,7 @@ class AIGateway:
             "gemini": [
                 os.getenv("GEMINI_MODEL", "gemini/gemini-2.5-flash"),
                 "gemini/gemini-2.5-pro",
-                "gemini/gemini-2.0-flash",
-                "gemini/gemini-1.5-flash-latest"
+                "gemini/gemini-2.0-flash"
             ],
             "cerebras": [
                 os.getenv("CEREBRAS_MODEL", "openai/gpt-oss-120b"),
@@ -184,11 +183,11 @@ class AIGateway:
         # Sensible routing list per workload type
         workload_routing = {
             "resume_parsing": ["cerebras", "gemini", "groq", "together", "openrouter"],
-            "cover_letter": ["gemini", "groq", "together", "openrouter", "cerebras"],
-            "interview_prep": ["gemini", "groq", "together", "openrouter", "cerebras"],
-            "matching": ["gemini", "groq", "cerebras", "together", "openrouter"],
-            "resume_optimization": ["gemini", "groq", "together", "openrouter", "cerebras"],
-            "default": ["groq", "gemini", "cerebras", "together", "openrouter"]
+            "cover_letter": ["cerebras", "gemini", "groq", "together", "openrouter"],
+            "interview_prep": ["cerebras", "gemini", "groq", "together", "openrouter"],
+            "matching": ["cerebras", "groq", "gemini", "together", "openrouter"],
+            "resume_optimization": ["cerebras", "gemini", "groq", "together", "openrouter"],
+            "default": ["cerebras", "groq", "gemini", "together", "openrouter"]
         }
 
         order = workload_routing.get(workload, workload_routing["default"])
@@ -212,6 +211,10 @@ class AIGateway:
         
         # Specific model-specific tool/function calling errors are fallback-eligible
         if "tool_use_failed" in err_msg or "failed to call a function" in err_msg or "response_format" in err_msg:
+            return True
+            
+        # If it's a 404/NotFound error, it's model-specific, so let's allow fallback!
+        if "not found" in err_msg or "not_found" in err_msg or "does not exist" in err_msg:
             return True
             
         # Non-transient error categories

@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
+import path from "path";
 
 const nextConfig: NextConfig = {
+  webpack(config) {
+    config.resolve.alias['convex/react'] = path.resolve(__dirname, 'src/lib/convex-supabase-mock.tsx');
+    config.resolve.alias['convex/react-clerk'] = path.resolve(__dirname, 'src/lib/convex-supabase-mock.tsx');
+    return config;
+  },
   async rewrites() {
     return [
       {

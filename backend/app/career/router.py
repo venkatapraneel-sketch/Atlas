@@ -334,10 +334,11 @@ async def ask_oracle(
 
     try:
         response = completion(
-            model="groq/llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             messages=messages,
             temperature=0.7,
-            max_tokens=1000
+            max_tokens=1000,
+            workload="default"
         )
         answer = response.choices[0].message.content.strip()
         return OracleAskResponse(answer=answer)

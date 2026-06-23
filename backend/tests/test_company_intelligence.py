@@ -132,8 +132,8 @@ def test_list_companies():
     mock_companies = [
         {"company": {"name": "Google"}, "intelligence": {"canonicalName": "Google Inc."}}
     ]
-    with patch("app.company.router.call_convex", new_callable=AsyncMock) as mock_cc:
-        mock_cc.return_value = mock_companies
+    with patch("app.company.router.query_supabase", new_callable=AsyncMock) as mock_qs:
+        mock_qs.return_value = mock_companies
         
         response = client.get("/api/companies", headers=headers)
         assert response.status_code == 200
@@ -142,13 +142,14 @@ def test_list_companies():
 
 def test_get_company_details():
     headers = {"Authorization": "Bearer dummy_token"}
-    mock_details = {
-        "company": {"name": "Google"},
-        "intelligence": {"canonicalName": "Google Inc."},
-        "openJobs": []
-    }
-    with patch("app.company.router.call_convex", new_callable=AsyncMock) as mock_cc:
-        mock_cc.return_value = mock_details
+    
+    async def mock_query(table, params=None):
+        if table == "company_registry":
+            return [{"company": {"name": "Google"}}]
+        return []
+
+    with patch("app.company.router.query_supabase", new_callable=AsyncMock) as mock_qs:
+        mock_qs.side_effect = mock_query
         
         response = client.get("/api/companies/company_123", headers=headers)
         assert response.status_code == 200

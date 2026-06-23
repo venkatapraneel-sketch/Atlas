@@ -1,0 +1,2605 @@
+ATLAS Job Data Acquisition Engine
+Engineering Specification — Part 1 of 4
+Architecture · Company Registry · Discovery Engine · Connector System
+
+PREAMBLE
+This document is the complete engineering contract for the ATLAS Job Data Acquisition Engine. It supersedes all previous ingestion specifications and establishes the canonical architecture for how ATLAS discovers, validates, indexes, and continuously acquires job data from every accessible source globally.
+The fundamental shift from previous specifications: ATLAS does not maintain a hardcoded list of companies. ATLAS operates a self-discovering, self-healing, priority-weighted Company Registry that grows autonomously and powers all downstream job acquisition.
+Every engineer reading this must understand the master principle:
+The Company Registry is the most valuable long-term asset ATLAS owns. Jobs change every day. The registry compounds every week. Invest in making it intelligent, self-updating, and fully observable.
+
+PART 1 SCOPE
+Part 1 covers:
+
+System architecture and data flow
+Company Registry schema and operations
+Company Discovery Engine design
+Connector Registry interface
+Crawl Priority Engine
+Source Health monitoring
+Language detection and translation layer
+Compliance layer
+Quality scoring system
+
+Part 2 will cover: Connector implementations per ATS platform, regional job board integrations, government API integrations, custom portal scrapers, and the browser extension data contribution pipeline.
+Part 3 will cover: FastAPI scheduler, Convex integration contracts, deduplication engine, normalization pipeline, LLM extraction layer, and the analytics dashboard backend.
+Part 4 will cover: Testing strategy, performance benchmarks, migration plan, rollout sequence, monitoring setup, and production checklist.
+
+SECTION 1: MASTER ARCHITECTURE
+1.1 The Complete Data Flow
+┌─────────────────────────────────────────────────────────────┐
+│                    DISCOVERY LAYER                          │
+│                                                             │
+│  VC Portfolio  →  Incubators  →  Product Hunt  →  YC/TS   │
+│  Startup India →  Crunchbase  →  LinkedIn Orgs →  News     │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Candidate companies
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  VALIDATION LAYER                           │
+│                                                             │
+│  ATS Detection  →  Slug Verification  →  robots.txt check  │
+│  Rate limit probe  →  ToS classification  →  Quality score │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Validated companies
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  COMPANY REGISTRY                           │
+│                                                             │
+│  Master record for every known company                      │
+│  ATS mapping, crawl schedule, health metrics               │
+│  Multi-region support, quality scores                       │
+│  Version history for ATS migrations                         │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Scheduled crawl jobs
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  CONNECTOR REGISTRY                         │
+│                                                             │
+│  Greenhouse  Lever  Ashby  Freshteam  Darwinbox             │
+│  Reed UK  Adzuna  MyCareersFuture  Bundesagentur            │
+│  Apple  Google  Amazon  Custom Portals  Extension           │
+│                                                             │
+│  Each connector: capabilities, rate limits, health,         │
+│  compliance rules, retry logic, quality score               │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Raw job payloads
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  NORMALIZATION PIPELINE                      │
+│                                                             │
+│  Language Detection  →  Translation  →  HTML Strip          │
+│  Location Parse  →  Date Normalize  →  Deduplication        │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Clean normalized jobs
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  INTELLIGENCE PIPELINE                       │
+│                                                             │
+│  Fast Ingest (basic fields only, immediate)                 │
+│  Background Enrichment (LLM extraction, async)              │
+│  Embedding Generation (sentence-transformers)               │
+│  ATS Platform Detection  →  Confidence Score                │
+└─────────────────────┬───────────────────────────────────────┘
+                      │ Enriched job records
+                      ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  CONVEX DATABASE                            │
+│                                                             │
+│  jobs table  →  job_intelligence table                      │
+│  company_registry table  →  ingestion_runs table            │
+│  source_health table  →  discovery_queue table              │
+└─────────────────────────────────────────────────────────────┘
+1.2 Design Principles
+Principle 1: Discovery over curation.
+
+No engineer should ever manually add a company slug to a Python file. Companies enter the system through the Discovery Engine, get validated automatically, and are promoted to the registry with zero manual intervention.
+Principle 2: Registry as truth.
+
+The company_registry table is the single source of truth for what ATLAS crawls, when, and how. The scheduler reads only from the registry. No hardcoded lists anywhere in the codebase.
+Principle 3: Connector isolation.
+
+Each connector is a self-contained module that knows its own rate limits, retry logic, and compliance rules. The scheduler does not know or care which connector handles which company — it passes work to connectors and receives normalized jobs back.
+Principle 4: Graceful degradation.
+
+When a source fails, ATLAS serves cached data and flags the degradation. It never surfaces stale data without disclosure. It never crashes due to a single connector failure.
+Principle 5: Full observability.
+
+Every crawl, every connector call, every discovery event, every translation, every deduplication decision is logged. Operations can diagnose any data quality issue by querying the analytics tables.
+
+SECTION 2: COMPANY REGISTRY
+2.1 What This Is
+The Company Registry is the master database of every company ATLAS knows about. It contains not just the company name and ATS platform but the full operational metadata required to crawl it efficiently, monitor its health, and improve over time. The registry grows through automated discovery, not manual addition.
+2.2 Acceptance Criteria
+
+Every company in the registry has a unique canonical ID that never changes even if the company name, ATS, or slug changes
+Registry supports multiple ATS entries per company (a company can have Greenhouse US + Lever India simultaneously)
+Registry supports multiple regions per company
+Crawl schedule is computed dynamically from hiring frequency and company size — never hardcoded
+Registry entry is never deleted — only marked inactive
+Every ATS migration is recorded in version history with timestamp
+Companies with 0 jobs for 90+ consecutive days are automatically flagged for review
+Registry is queryable by country, ATS platform, industry, company size, crawl priority, and health status
+Adding a new company requires only inserting a discovery_queue record — validation and registry promotion happen automatically
+Registry exposes aggregate statistics queryable without full table scan
+
+2.3 Data Contract — Company Registry Schema
+typescript// convex/schema.ts
+
+company_registry: defineTable({
+
+  // ── Identity ──────────────────────────────────────────
+  canonicalId: v.string(),
+  // Format: "comp_{12-char-hex}"
+  // Never changes. Used as stable foreign key.
+
+  canonicalName: v.string(),
+  // Normalized company name
+  // "Razorpay" not "razorpay" or "RAZORPAY"
+
+  displayName: v.string(),
+  // How it appears in ATLAS UI
+  // May differ from canonicalName for branding
+
+  legalName: v.optional(v.string()),
+  // Full legal entity name if known
+
+  website: v.string(),
+  // Primary company website
+  // Used for ATS detection and logo fetching
+
+  // ── Classification ────────────────────────────────────
+  industry: v.array(v.string()),
+  // ["fintech", "ai_ml", "cloud", "gaming"]
+  // Multiple industries allowed
+  // From controlled vocabulary (see Section 2.5)
+
+  companySize: v.string(),
+  // "micro"    : 1-20 employees
+  // "small"    : 21-100
+  // "mid"      : 101-500
+  // "large"    : 501-5000
+  // "enterprise": 5000+
+  // "unknown"  : not yet determined
+
+  fundingStage: v.optional(v.string()),
+  // "bootstrapped" | "pre_seed" | "seed" |
+  // "series_a" | "series_b" | "series_c" |
+  // "series_d_plus" | "public" | "acquired" |
+  // "government" | "ngo" | "unknown"
+
+  fundingTotal: v.optional(v.float()),
+  // USD. Used for priority scoring.
+
+  founded: v.optional(v.float()),
+  // Year founded. Used for startup discovery.
+
+  // ── Geographic Presence ───────────────────────────────
+  headquartersCountry: v.string(),
+  // ISO 3166-1 alpha-2: "IN", "US", "SG", "DE"
+
+  headquartersCity: v.optional(v.string()),
+
+  activeRegions: v.array(v.string()),
+  // Countries where this company actively hires
+  // ["US", "IN", "SG", "IE", "DE"]
+  // Populated from job location data over time
+
+  // ── ATS Configuration ─────────────────────────────────
+  // Array allows one company to have multiple ATS
+  // Example: Greenhouse for US + Darwinbox for India
+  atsConnections: v.array(v.object({
+
+    platform: v.string(),
+    // "greenhouse" | "lever" | "ashby" |
+    // "freshteam" | "darwinbox" | "workable" |
+    // "smartrecruiters" | "jobvite" | "icims" |
+    // "workday" | "taleo" | "successfactors" |
+    // "custom_api" | "json_ld" | "rss" |
+    // "browser_extension"
+
+    slug: v.optional(v.string()),
+    // ATS-specific identifier
+    // "razorpay" for Greenhouse
+    // null for custom_api types
+
+    baseUrl: v.optional(v.string()),
+    // For custom APIs and non-slug ATS
+
+    region: v.string(),
+    // Which region this ATS connection covers
+    // "global" | "US" | "IN" | "SG" | "DE"
+
+    isActive: v.boolean(),
+    confidence: v.float(),
+    // 0.0 to 1.0
+    // How confident we are this connection is correct
+    // 1.0 = verified working
+    // 0.7 = detected but not verified
+    // 0.3 = inferred from URL patterns
+
+    lastVerifiedAt: v.optional(v.float()),
+    lastJobFetchAt: v.optional(v.float()),
+    lastJobCount: v.optional(v.float()),
+    consecutiveFailures: v.float(),
+    // Reset to 0 on success
+    // ATS connection marked inactive at 5+
+
+    addedAt: v.float(),
+    addedBy: v.string(),
+    // "discovery_engine" | "manual_review" |
+    // "ats_migration_detector" | "user_submission"
+  })),
+
+  // ── Crawl Configuration ───────────────────────────────
+  crawlPriority: v.string(),
+  // "realtime"  : every 30 minutes (NVIDIA, Google)
+  // "high"      : every 1 hour (large tech companies)
+  // "standard"  : every 4 hours (most companies)
+  // "low"       : every 12 hours (slow hirers)
+  // "dormant"   : every 24 hours (rare hiring)
+  // "inactive"  : not crawled (0 jobs 90+ days)
+  // "paused"    : manually paused
+
+  crawlPriorityReason: v.optional(v.string()),
+  // Human-readable reason for current priority
+  // "High hiring frequency: 50+ jobs/month average"
+
+  nextCrawlAt: v.float(),
+  // Computed by priority engine
+  // Scheduler queries this field
+
+  lastCrawlAt: v.optional(v.float()),
+  lastSuccessfulCrawlAt: v.optional(v.float()),
+  lastCrawlDurationMs: v.optional(v.float()),
+  averageCrawlDurationMs: v.optional(v.float()),
+
+  // ── Job Statistics ────────────────────────────────────
+  totalJobsEverFound: v.float(),
+  currentActiveJobs: v.float(),
+  jobsFoundLastCrawl: v.float(),
+  averageJobsPerCrawl: v.optional(v.float()),
+
+  hiringFrequency: v.optional(v.string()),
+  // "very_high" : 50+ new jobs per month
+  // "high"      : 20-50 new jobs per month
+  // "medium"    : 5-20 new jobs per month
+  // "low"       : 1-5 new jobs per month
+  // "rare"      : < 1 per month
+  // Computed from historical job delta data
+
+  peakHiringMonths: v.optional(v.array(v.float())),
+  // [1, 2, 8, 9] = January, February, August, September
+  // Used to boost crawl priority during peak months
+
+  // ── Health Metrics ────────────────────────────────────
+  healthStatus: v.string(),
+  // "healthy"   : crawling successfully
+  // "degraded"  : some failures but recovering
+  // "failing"   : consecutive failures, needs attention
+  // "inactive"  : 0 jobs for 90+ days
+  // "pending"   : never crawled yet
+
+  successRateLast30Days: v.optional(v.float()),
+  // 0.0 to 1.0
+  // Crawl attempts that returned >= 1 job
+
+  uptimeLast30Days: v.optional(v.float()),
+  // 0.0 to 1.0
+  // Percentage of scheduled crawls that completed
+
+  lastHealthCheckAt: v.optional(v.float()),
+
+  // ── Quality Score ─────────────────────────────────────
+  qualityScore: v.optional(v.float()),
+  // 0.0 to 1.0. Composite of:
+  // - description completeness (0-0.3)
+  // - freshness of data (0-0.2)
+  // - broken link rate (0-0.2)
+  // - duplicate rate (0-0.1)
+  // - salary data availability (0-0.1)
+  // - location data completeness (0-0.1)
+
+  qualityScoreBreakdown: v.optional(v.object({
+    descriptionCompleteness: v.float(),
+    freshnessScore: v.float(),
+    brokenLinkRate: v.float(),
+    duplicateRate: v.float(),
+    salaryAvailability: v.float(),
+    locationCompleteness: v.float(),
+    computedAt: v.float(),
+  })),
+
+  // ── Compliance ────────────────────────────────────────
+  compliance: v.object({
+    robotsTxtAllows: v.boolean(),
+    robotsTxtCheckedAt: v.optional(v.float()),
+    tosClassification: v.string(),
+    // "unrestricted"   : public API, no ToS concerns
+    // "attribution"    : requires attribution
+    // "rate_limited"   : must respect rate limits
+    // "restricted"     : scraping not permitted
+    // "unknown"        : not yet classified
+    requiresAuth: v.boolean(),
+    apiKeyRequired: v.boolean(),
+    respectRateLimit: v.optional(v.float()),
+    // Requests per second allowed
+    // null = use connector default
+    dataLicense: v.optional(v.string()),
+    // License type if known
+    notes: v.optional(v.string()),
+  }),
+
+  // ── Discovery Metadata ────────────────────────────────
+  discoverySource: v.string(),
+  // How this company was found
+  // "yc_batch" | "vc_portfolio_peak_xv" |
+  // "product_hunt" | "techstars" | "antler" |
+  // "t_hub" | "startup_india" | "iit_incubator" |
+  // "crunchbase_funded" | "news_mention" |
+  // "user_submission" | "manual_addition" |
+  // "ats_referral" (found in another company's JD)
+
+  discoveredAt: v.float(),
+
+  vcBackers: v.optional(v.array(v.string())),
+  // ["sequoia", "peak_xv", "accel", "nexus"]
+  // Used for startup discovery and priority
+
+  acceleratorBatch: v.optional(v.string()),
+  // "yc_w24" | "techstars_2024" | "antler_sg_2024"
+
+  // ── ATS Migration History ─────────────────────────────
+  // Critical for preventing duplicates when companies
+  // switch ATS platforms
+  atsMigrationHistory: v.optional(v.array(v.object({
+    fromPlatform: v.string(),
+    fromSlug: v.optional(v.string()),
+    toPlatform: v.string(),
+    toSlug: v.optional(v.string()),
+    detectedAt: v.float(),
+    confirmedAt: v.optional(v.float()),
+    jobsMigrated: v.optional(v.float()),
+    // How many jobs were remapped to new ATS
+  }))),
+
+  // ── Status ────────────────────────────────────────────
+  isActive: v.boolean(),
+  // False = excluded from all crawls
+  // Set automatically when 0 jobs for 90+ days
+  // Never deleted
+
+  inactiveReason: v.optional(v.string()),
+  // Why isActive is false
+  // "zero_jobs_90_days" | "company_acquired" |
+  // "company_shutdown" | "ats_inaccessible" |
+  // "compliance_blocked" | "manual_pause"
+
+  inactiveSince: v.optional(v.float()),
+
+  // ── Timestamps ────────────────────────────────────────
+  createdAt: v.float(),
+  updatedAt: v.float(),
+
+})
+.index("by_canonicalId", ["canonicalId"])
+.index("by_website", ["website"])
+.index("by_nextCrawlAt", ["nextCrawlAt"])
+// Primary scheduler index — queries due crawls
+.index("by_healthStatus", ["healthStatus"])
+.index("by_crawlPriority", ["crawlPriority"])
+.index("by_isActive", ["isActive"])
+.index("by_headquartersCountry", ["headquartersCountry"])
+.index("by_discoverySource", ["discoverySource"])
+.index("by_qualityScore", ["qualityScore"])
+2.4 Registry Operations — Convex Functions
+typescript// convex/company_registry.ts
+
+// ── Queries ───────────────────────────────────────────────
+
+// Get companies due for crawl right now
+// Called by scheduler every 5 minutes
+export const getDueCrawls = query({
+  args: {
+    limit: v.number(),
+    priorityFilter: v.optional(v.string()),
+  },
+  handler: async (ctx, { limit, priorityFilter }) => {
+    const now = Date.now()
+    let query = ctx.db
+      .query("company_registry")
+      .withIndex("by_nextCrawlAt",
+        q => q.lte("nextCrawlAt", now)
+      )
+      .filter(q => q.eq(q.field("isActive"), true))
+
+    if (priorityFilter) {
+      query = query.filter(
+        q => q.eq(q.field("crawlPriority"), priorityFilter)
+      )
+    }
+    return await query.take(limit)
+  }
+})
+
+// Get registry statistics for dashboard
+export const getRegistryStats = query({
+  handler: async (ctx) => {
+    const allCompanies = await ctx.db
+      .query("company_registry")
+      .collect()
+
+    return {
+      total: allCompanies.length,
+      active: allCompanies.filter(c => c.isActive).length,
+      inactive: allCompanies.filter(c => !c.isActive).length,
+      byHealthStatus: groupBy(allCompanies, "healthStatus"),
+      byPriority: groupBy(allCompanies, "crawlPriority"),
+      byCountry: groupBy(allCompanies, "headquartersCountry"),
+      byATS: countAtsPlatforms(allCompanies),
+      averageQualityScore: avg(
+        allCompanies
+          .filter(c => c.qualityScore !== undefined)
+          .map(c => c.qualityScore!)
+      ),
+      totalActiveJobs: sum(
+        allCompanies.map(c => c.currentActiveJobs)
+      ),
+    }
+  }
+})
+
+// ── Mutations ─────────────────────────────────────────────
+
+// Update crawl result after each ingestion run
+export const recordCrawlResult = mutation({
+  args: {
+    canonicalId: v.string(),
+    success: v.boolean(),
+    jobsFound: v.number(),
+    durationMs: v.number(),
+    errorMessage: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const company = await ctx.db
+      .query("company_registry")
+      .withIndex("by_canonicalId",
+        q => q.eq("canonicalId", args.canonicalId)
+      )
+      .first()
+
+    if (!company) throw new Error(
+      `Company not found: ${args.canonicalId}`
+    )
+
+    const now = Date.now()
+
+    // Compute next crawl time based on priority
+    const nextCrawl = computeNextCrawlTime(
+      company.crawlPriority,
+      args.success,
+      company.consecutiveFailures ?? 0
+    )
+
+    // Update health status
+    const newHealthStatus = computeHealthStatus(
+      args.success,
+      company.consecutiveFailures ?? 0,
+      company.currentActiveJobs
+    )
+
+    await ctx.db.patch(company._id, {
+      lastCrawlAt: now,
+      lastCrawlDurationMs: args.durationMs,
+      jobsFoundLastCrawl: args.jobsFound,
+      currentActiveJobs: args.jobsFound,
+      nextCrawlAt: nextCrawl,
+      healthStatus: newHealthStatus,
+      updatedAt: now,
+
+      // Update ATS connection failure count
+      atsConnections: company.atsConnections.map(conn => ({
+        ...conn,
+        consecutiveFailures: args.success
+          ? 0
+          : conn.consecutiveFailures + 1,
+        lastJobFetchAt: args.success ? now : conn.lastJobFetchAt,
+        lastJobCount: args.success
+          ? args.jobsFound
+          : conn.lastJobCount,
+      })),
+
+      ...(args.success ? {
+        lastSuccessfulCrawlAt: now,
+        totalJobsEverFound: company.totalJobsEverFound
+          + args.jobsFound,
+      } : {}),
+    })
+  }
+})
+
+// Promote a discovery queue entry to the registry
+export const promoteFromDiscovery = mutation({
+  args: {
+    discoveryId: v.id("discovery_queue"),
+    validatedData: v.object({
+      canonicalName: v.string(),
+      website: v.string(),
+      atsConnections: v.array(v.any()),
+      industry: v.array(v.string()),
+      companySize: v.string(),
+      headquartersCountry: v.string(),
+      discoverySource: v.string(),
+    })
+  },
+  handler: async (ctx, { discoveryId, validatedData }) => {
+    const now = Date.now()
+
+    // Check if company already exists by website
+    const existing = await ctx.db
+      .query("company_registry")
+      .withIndex("by_website",
+        q => q.eq("website", validatedData.website)
+      )
+      .first()
+
+    if (existing) {
+      // Merge new ATS connections instead of creating duplicate
+      await ctx.db.patch(existing._id, {
+        atsConnections: mergeAtsConnections(
+          existing.atsConnections,
+          validatedData.atsConnections
+        ),
+        updatedAt: now,
+      })
+    } else {
+      // Create new registry entry
+      const canonicalId = `comp_${generateHex(12)}`
+      await ctx.db.insert("company_registry", {
+        canonicalId,
+        displayName: validatedData.canonicalName,
+        ...validatedData,
+        crawlPriority: "standard",
+        // Will be upgraded by priority engine after first crawl
+        nextCrawlAt: now,
+        // Crawl immediately after discovery
+        healthStatus: "pending",
+        isActive: true,
+        currentActiveJobs: 0,
+        jobsFoundLastCrawl: 0,
+        totalJobsEverFound: 0,
+        compliance: {
+          robotsTxtAllows: true,
+          // Default optimistic — will be checked
+          tosClassification: "unknown",
+          requiresAuth: false,
+          apiKeyRequired: false,
+        },
+        createdAt: now,
+        updatedAt: now,
+      })
+    }
+
+    // Mark discovery queue entry as processed
+    await ctx.db.patch(discoveryId, {
+      status: "promoted",
+      processedAt: now,
+    })
+  }
+})
+
+// Recompute crawl priority based on historical data
+export const recomputePriority = mutation({
+  args: { canonicalId: v.string() },
+  handler: async (ctx, { canonicalId }) => {
+    const company = await ctx.db
+      .query("company_registry")
+      .withIndex("by_canonicalId",
+        q => q.eq("canonicalId", canonicalId)
+      )
+      .first()
+
+    if (!company) return
+
+    const priority = computeCrawlPriority(
+      company.companySize,
+      company.hiringFrequency,
+      company.currentActiveJobs,
+      company.fundingStage,
+      company.peakHiringMonths,
+    )
+
+    await ctx.db.patch(company._id, {
+      crawlPriority: priority.level,
+      crawlPriorityReason: priority.reason,
+      nextCrawlAt: computeNextCrawlTime(priority.level, true, 0),
+      updatedAt: Date.now(),
+    })
+  }
+})
+2.5 Industry Controlled Vocabulary
+typescript// convex/constants/industries.ts
+// Controlled vocabulary — all industry tags must use these values
+
+export const INDUSTRIES = [
+  // Core Tech
+  "software_infrastructure",
+  "developer_tools",
+  "ai_ml",
+  "cloud_computing",
+  "cybersecurity",
+  "data_analytics",
+  "open_source",
+
+  // Vertical Tech
+  "fintech",
+  "healthtech",
+  "edtech",
+  "proptech",
+  "legaltech",
+  "hrtech",
+  "martech",
+  "adtech",
+  "insurtech",
+  "agritech",
+  "climatetech",
+  "spacetech",
+  "govtech",
+
+  // Consumer
+  "ecommerce",
+  "food_delivery",
+  "ride_sharing",
+  "gaming",
+  "social_media",
+  "media_entertainment",
+  "travel",
+  "fashion",
+
+  // Industrial
+  "manufacturing_tech",
+  "logistics_supply_chain",
+  "automotive_tech",
+  "energy_tech",
+  "semiconductor",
+  "robotics",
+  "iot",
+
+  // Finance
+  "investment_banking_tech",
+  "crypto_web3",
+  "payments",
+  "neobank",
+  "wealth_management",
+
+  // Services
+  "consulting_tech",
+  "staffing_hrtech",
+  "research_lab",
+  "government",
+  "ngo",
+] as const
+
+export type Industry = typeof INDUSTRIES[number]
+
+SECTION 3: DISCOVERY QUEUE
+3.1 What This Is
+The Discovery Queue is the intake pipeline for new companies before they enter the registry. Every automated discovery source, user submission, and manual addition goes through the queue first. Validation and ATS detection happen in the queue. Only validated companies are promoted to the registry.
+3.2 Acceptance Criteria
+
+Every new company enters through the discovery queue — no direct registry insertion
+Queue entries include the discovery source so you always know how a company was found
+Validation runs automatically within 60 seconds of queue insertion
+ATS detection runs automatically after successful validation
+Companies with confirmed ATS access are auto-promoted to registry
+Companies with uncertain ATS access are flagged for manual review
+Duplicate detection prevents the same website from being queued twice
+Queue entry retains full history even after promotion or rejection
+Discovery sources are rate-limited individually to prevent flooding
+
+3.3 Data Contract — Discovery Queue Schema
+typescript// convex/schema.ts
+
+discovery_queue: defineTable({
+
+  // ── Source ────────────────────────────────────────────
+  source: v.string(),
+  // "yc_batch_scraper"
+  // "vc_portfolio_peak_xv"
+  // "vc_portfolio_sequoia_india"
+  // "vc_portfolio_accel_india"
+  // "vc_portfolio_nexus"
+  // "vc_portfolio_elevation"
+  // "vc_portfolio_antler"
+  // "product_hunt_daily"
+  // "techstars_batch"
+  // "t_hub_cohort"
+  // "startup_india_registry"
+  // "kerala_startup_mission"
+  // "iit_bombay_incubator"
+  // "iit_delhi_incubator"
+  // "iit_madras_incubator"
+  // "iim_bangalore_nsrcel"
+  // "crunchbase_recently_funded"
+  // "news_mention_detector"
+  // "ats_referral"
+  // "user_submission"
+  // "manual_addition"
+  // "job_jd_mention"
+  // Detected company name in a job description
+
+  sourceMetadata: v.optional(v.object({
+    batchName: v.optional(v.string()),
+    // "YC W24", "Antler SG 2024"
+    fundingRound: v.optional(v.string()),
+    fundingAmount: v.optional(v.float()),
+    fundingDate: v.optional(v.float()),
+    vcFirm: v.optional(v.string()),
+    newsUrl: v.optional(v.string()),
+    submittedByUserId: v.optional(v.string()),
+  })),
+
+  // ── Candidate Data ────────────────────────────────────
+  candidateWebsite: v.string(),
+  candidateName: v.string(),
+  candidateCountry: v.optional(v.string()),
+  candidateIndustry: v.optional(v.array(v.string())),
+
+  // ── Validation Results ────────────────────────────────
+  status: v.string(),
+  // "pending"          : just added, awaiting validation
+  // "validating"       : validation in progress
+  // "validated"        : website accessible, ATS detected
+  // "ats_detected"     : specific ATS identified
+  // "pending_review"   : ATS uncertain, needs human check
+  // "promoted"         : added to registry
+  // "rejected"         : not a valid company / no ATS
+  // "duplicate"        : already in registry
+  // "failed"           : validation failed (network error)
+
+  validationResult: v.optional(v.object({
+    websiteAccessible: v.boolean(),
+    careersPageFound: v.boolean(),
+    careersPageUrl: v.optional(v.string()),
+    robotsTxtAllows: v.boolean(),
+    detectedAts: v.optional(v.string()),
+    atsSlug: v.optional(v.string()),
+    atsConfidence: v.optional(v.float()),
+    jobCount: v.optional(v.float()),
+    // Jobs found during ATS probe
+    validatedAt: v.float(),
+    errorMessage: v.optional(v.string()),
+  })),
+
+  // ── Processing ────────────────────────────────────────
+  attemptCount: v.float(),
+  // How many validation attempts
+  maxAttempts: v.float(),
+  // Default 3 — reject after 3 failures
+
+  queuedAt: v.float(),
+  processedAt: v.optional(v.float()),
+  promotedAt: v.optional(v.float()),
+
+  // ── Rejection Reason ──────────────────────────────────
+  rejectionReason: v.optional(v.string()),
+  // "no_careers_page"
+  // "robots_txt_blocked"
+  // "ats_not_supported"
+  // "no_jobs_found"
+  // "duplicate_website"
+  // "company_not_tech"
+  // "validation_failed_3x"
+
+  canonicalIdAfterPromotion: v.optional(v.string()),
+  // Set after successful promotion
+  // Links back to registry entry
+
+})
+.index("by_status", ["status"])
+.index("by_queuedAt", ["queuedAt"])
+.index("by_candidateWebsite", ["candidateWebsite"])
+.index("by_source", ["source"])
+
+SECTION 4: COMPANY DISCOVERY ENGINE
+4.1 What This Is
+The Company Discovery Engine continuously finds new companies to add to ATLAS. It runs as a background process, pulling from startup ecosystems, VC portfolios, incubators, and other signals. Every company it finds goes into the discovery queue for validation.
+4.2 Acceptance Criteria
+
+Discovery engine runs on a scheduled interval, not on-demand only
+Each discovery source has its own independent crawler with its own rate limit
+Discovery engine never directly modifies the registry — only writes to discovery_queue
+Duplicate detection runs before queue insertion (checks both registry and existing queue)
+Every discovered company record includes the full source metadata
+Discovery sources are individually togglable without redeployment
+Discovery engine tracks how many companies each source has contributed historically
+YC, Techstars, Antler, T-Hub, Startup India sources are highest priority
+Indian startup discovery sources get dedicated crawling cycle separate from global sources
+Discovery rate can be throttled in config without code changes
+
+4.3 Implementation Contract
+python# backend/app/discovery/engine.py
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Optional
+import asyncio
+import httpx
+
+@dataclass
+class DiscoveryCandidate:
+    """
+    Standardized output from every discovery source.
+    All sources return this — not their raw format.
+    """
+    name: str
+    website: str
+    country: Optional[str]
+    source: str
+    source_metadata: dict
+    industry_hints: list[str]
+    # Rough hints — not controlled vocabulary yet
+    # Normalization happens in validation layer
+    funding_stage: Optional[str]
+    funding_amount_usd: Optional[float]
+    vc_backers: list[str]
+    accelerator_batch: Optional[str]
+    confidence: float
+    # 0.0 to 1.0
+    # How confident we are this is a real tech company
+    # that hires software engineers
+
+class DiscoverySource(ABC):
+    """Base class every discovery source must implement"""
+
+    source_name: str
+    priority: int
+    # 1 = highest, 10 = lowest
+    rate_limit_per_hour: int
+    enabled: bool = True
+
+    @abstractmethod
+    async def discover(self) -> list[DiscoveryCandidate]:
+        """
+        Returns list of candidate companies discovered
+        in this run. Must be idempotent.
+        """
+        pass
+
+    @abstractmethod
+    async def health_check(self) -> bool:
+        """Returns True if source is accessible"""
+        pass
+
+    def should_run(self) -> bool:
+        return self.enabled
+
+class DiscoveryEngine:
+    """
+    Orchestrates all discovery sources.
+    Deduplicates candidates before queuing.
+    Routes to Convex discovery_queue.
+    """
+
+    def __init__(self, sources: list[DiscoverySource]):
+        self.sources = sorted(
+            sources,
+            key=lambda s: s.priority
+        )
+
+    async def run_cycle(self):
+        """
+        Single discovery cycle.
+        Runs all enabled sources concurrently.
+        """
+        enabled = [s for s in self.sources if s.should_run()]
+
+        results = await asyncio.gather(
+            *[self._run_source(source) for source in enabled],
+            return_exceptions=True
+        )
+
+        all_candidates = []
+        for result in results:
+            if isinstance(result, list):
+                all_candidates.extend(result)
+            # Exceptions logged by _run_source
+
+        # Deduplicate across sources
+        unique = self._deduplicate(all_candidates)
+
+        # Check against existing registry and queue
+        new_candidates = await self._filter_existing(unique)
+
+        # Batch insert to discovery_queue
+        if new_candidates:
+            await self._queue_candidates(new_candidates)
+
+        return {
+            "sourcesRun": len(enabled),
+            "totalDiscovered": len(all_candidates),
+            "uniqueDiscovered": len(unique),
+            "newQueued": len(new_candidates),
+        }
+
+    async def _run_source(
+        self,
+        source: DiscoverySource
+    ) -> list[DiscoveryCandidate]:
+        try:
+            health = await source.health_check()
+            if not health:
+                logger.warning(
+                    f"Discovery source {source.source_name} "
+                    f"failed health check — skipping"
+                )
+                return []
+            return await source.discover()
+        except Exception as e:
+            logger.error(
+                f"Discovery source {source.source_name} "
+                f"failed: {e}"
+            )
+            await self._record_source_failure(
+                source.source_name, str(e)
+            )
+            return []
+
+    def _deduplicate(
+        self,
+        candidates: list[DiscoveryCandidate]
+    ) -> list[DiscoveryCandidate]:
+        """
+        Deduplicates by normalized website URL.
+        Merges metadata from multiple sources
+        for the same company.
+        """
+        seen = {}
+        for candidate in candidates:
+            key = normalize_url(candidate.website)
+            if key not in seen:
+                seen[key] = candidate
+            else:
+                # Merge vc_backers from multiple sources
+                existing = seen[key]
+                existing.vc_backers = list(set(
+                    existing.vc_backers +
+                    candidate.vc_backers
+                ))
+                # Keep higher confidence
+                existing.confidence = max(
+                    existing.confidence,
+                    candidate.confidence
+                )
+        return list(seen.values())
+
+    async def _filter_existing(
+        self,
+        candidates: list[DiscoveryCandidate]
+    ) -> list[DiscoveryCandidate]:
+        """
+        Filters out companies already in registry
+        or already in queue.
+        """
+        websites = [c.website for c in candidates]
+
+        # Check registry
+        existing_in_registry = await convex.query(
+            "company_registry:checkWebsitesBatch",
+            {"websites": websites}
+        )
+
+        # Check queue
+        existing_in_queue = await convex.query(
+            "discovery_queue:checkWebsitesBatch",
+            {"websites": websites}
+        )
+
+        existing = set(
+            existing_in_registry + existing_in_queue
+        )
+
+        return [
+            c for c in candidates
+            if normalize_url(c.website) not in existing
+        ]
+4.4 Discovery Sources — Implementation Contracts
+YC Company Discovery
+python# backend/app/discovery/sources/yc.py
+
+class YCCompanyDiscovery(DiscoverySource):
+    """
+    Discovers companies from Y Combinator batches.
+    Uses YC's public company directory API.
+    Prioritizes recent batches (last 4 seasons).
+    """
+    source_name = "yc_batch_scraper"
+    priority = 1
+    rate_limit_per_hour = 10
+
+    YC_API = "https://api.ycombinator.com/v0.1/companies"
+    # Public API, no auth required
+
+    RECENT_BATCHES = [
+        "W24", "S23", "W23", "S22", "W22", "S21"
+    ]
+
+    async def discover(self) -> list[DiscoveryCandidate]:
+        candidates = []
+        async with httpx.AsyncClient() as client:
+            for batch in self.RECENT_BATCHES:
+                resp = await client.get(
+                    self.YC_API,
+                    params={
+                        "batch": batch,
+                        "industry": "B2B Software",
+                    }
+                )
+                if resp.status_code == 200:
+                    for company in resp.json().get(
+                        "companies", []
+                    ):
+                        # Filter for tech companies only
+                        if self._is_tech_company(company):
+                            candidates.append(
+                                DiscoveryCandidate(
+                                    name=company["name"],
+                                    website=company.get(
+                                        "website", ""
+                                    ),
+                                    country=company.get(
+                                        "country"
+                                    ),
+                                    source=self.source_name,
+                                    source_metadata={
+                                        "batch": batch,
+                                        "ycId": company["id"],
+                                    },
+                                    industry_hints=company.get(
+                                        "industries", []
+                                    ),
+                                    funding_stage="seed",
+                                    # YC is seed stage
+                                    funding_amount_usd=500000,
+                                    # Standard YC deal
+                                    vc_backers=["yc"],
+                                    accelerator_batch=f"yc_{batch.lower()}",
+                                    confidence=0.95,
+                                    # YC companies almost always tech
+                                )
+                            )
+        return candidates
+Indian VC Portfolio Discovery
+python# backend/app/discovery/sources/india_vc.py
+
+class IndianVCPortfolioDiscovery(DiscoverySource):
+    """
+    Discovers companies from major Indian VC portfolios.
+    Peak XV (Sequoia India), Accel India, Nexus,
+    Elevation Capital, Blume, Kalaari.
+    These are the companies Indian CS students
+    most want to work at.
+    """
+    source_name = "vc_portfolio_india"
+    priority = 1
+    # Same priority as YC — Indian market is primary
+    rate_limit_per_hour = 20
+
+    VC_PORTFOLIO_PAGES = {
+        "peak_xv": {
+            "url": "https://www.peakxv.com/portfolio/",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "accel_india": {
+            "url": "https://www.accel.com/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+            "filter": "India",
+        },
+        "nexus": {
+            "url": "https://www.nexusvp.com/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "elevation_capital": {
+            "url": "https://elevationcapital.com/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "blume_ventures": {
+            "url": "https://blume.vc/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "kalaari": {
+            "url": "https://www.kalaari.com/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "stellaris": {
+            "url": "https://stellarisvp.com/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+        "matrix_india": {
+            "url": "https://www.matrixpartners.in/portfolio",
+            "type": "html_scrape",
+            "country_hint": "IN",
+        },
+    }
+Indian Incubator Discovery
+python# backend/app/discovery/sources/india_incubators.py
+
+class IndianIncubatorDiscovery(DiscoverySource):
+    """
+    Discovers companies from Indian startup incubators.
+    T-Hub, NASSCOM, IIT incubators, Startup India.
+    These represent early-stage Indian startups that
+    hire aggressively but are invisible to global
+    job platforms.
+    This is ATLAS's unique inventory advantage in India.
+    """
+    source_name = "india_incubators"
+    priority = 2
+    rate_limit_per_hour = 15
+
+    INCUBATOR_SOURCES = {
+        "t_hub": {
+            "url": "https://t-hub.co/startups/",
+            "type": "html_scrape",
+            "city": "Hyderabad",
+            "country": "IN",
+        },
+        "startup_india_registry": {
+            "url": "https://api.startupindia.gov.in/sih/api/search/profiles",
+            "type": "json_api",
+            "params": {
+                "domain": "Technology",
+                "size": 100,
+                "page": 0,
+            },
+            "auth": "none",
+            "country": "IN",
+        },
+        "iit_bombay_sine": {
+            "url": "https://www.sineiitb.org/startups",
+            "type": "html_scrape",
+            "city": "Mumbai",
+            "country": "IN",
+        },
+        "iit_delhi_foundation": {
+            "url": "https://iitdf.in/portfolio",
+            "type": "html_scrape",
+            "city": "Delhi",
+            "country": "IN",
+        },
+        "iit_madras_pravartak": {
+            "url": "https://pravartak.org.in/companies/",
+            "type": "html_scrape",
+            "city": "Chennai",
+            "country": "IN",
+        },
+        "iim_bangalore_nsrcel": {
+            "url": "https://nsrcel.org/portfolio/",
+            "type": "html_scrape",
+            "city": "Bengaluru",
+            "country": "IN",
+        },
+        "kerala_startup_mission": {
+            "url": "https://startupmission.kerala.gov.in/startups",
+            "type": "html_scrape",
+            "city": "Thiruvananthapuram",
+            "country": "IN",
+        },
+        "nasscom_10000_startups": {
+            "url": "https://10000startups.com/startups",
+            "type": "html_scrape",
+            "country": "IN",
+        },
+    }
+Crunchbase Recently Funded Discovery
+python# backend/app/discovery/sources/crunchbase.py
+
+class CrunchbaseFundedDiscovery(DiscoverySource):
+    """
+    Discovers recently funded tech companies.
+    Uses Crunchbase Basic API (free tier).
+    Filters for tech companies funded in last 6 months.
+    Companies that just raised are actively hiring.
+    """
+    source_name = "crunchbase_recently_funded"
+    priority = 3
+    rate_limit_per_hour = 5
+    # Crunchbase free tier is rate limited
+
+    CRUNCHBASE_API = "https://api.crunchbase.com/api/v4/searches/organizations"
+
+    TECH_CATEGORIES = [
+        "artificial_intelligence",
+        "software",
+        "saas",
+        "developer_tools",
+        "machine_learning",
+        "cloud_computing",
+        "cybersecurity",
+        "fintech",
+        "edtech",
+        "healthtech",
+    ]
+
+    async def discover(self) -> list[DiscoveryCandidate]:
+        """
+        Queries Crunchbase for tech companies
+        that raised in the last 6 months.
+        Focuses on Seed through Series B
+        as these are peak hiring stages.
+        """
+        six_months_ago = (
+            datetime.now() -
+            timedelta(days=180)
+        ).isoformat()
+
+        query = {
+            "field_ids": [
+                "identifier", "short_description",
+                "website_url", "location_identifiers",
+                "categories", "funding_stage",
+                "last_funding_total",
+                "last_funding_type",
+                "investor_identifiers",
+            ],
+            "predicate": {
+                "field_id": "facet_ids",
+                "operator_id": "includes",
+                "values": ["company"]
+            },
+            "query": [
+                {
+                    "field_id": "last_funding_at",
+                    "operator_id": "gte",
+                    "values": [six_months_ago]
+                },
+                {
+                    "field_id": "last_funding_type",
+                    "operator_id": "includes",
+                    "values": [
+                        "seed", "series_a", "series_b"
+                    ]
+                },
+                {
+                    "field_id": "categories",
+                    "operator_id": "includes",
+                    "values": self.TECH_CATEGORIES
+                },
+            ],
+            "limit": 100,
+        }
+Product Hunt Discovery
+python# backend/app/discovery/sources/product_hunt.py
+
+class ProductHuntDiscovery(DiscoverySource):
+    """
+    Discovers companies launching on Product Hunt.
+    Companies that launch on PH are almost always
+    actively hiring — they just raised or are growing.
+    Product Hunt GraphQL API is public.
+    """
+    source_name = "product_hunt_daily"
+    priority = 4
+    rate_limit_per_hour = 30
+
+    PH_API = "https://api.producthunt.com/v2/api/graphql"
+
+    QUERY = """
+    {
+      posts(order: VOTES, postedAfter: "%s") {
+        edges {
+          node {
+            name
+            website
+            tagline
+            votesCount
+            makers {
+              name
+              headline
+            }
+          }
+        }
+      }
+    }
+    """
+    # Filter posts from last 30 days
+    # High-voted products = validated by community
+    # Makers often list job postings in comments
+
+SECTION 5: CONNECTOR REGISTRY
+5.1 What This Is
+The Connector Registry is a unified interface for every job data source ATLAS integrates with. Each connector is a self-contained module that defines its own capabilities, rate limits, authentication, retry logic, compliance rules, and health monitoring. The scheduler never knows which connector handles which company — it calls a unified interface and receives normalized jobs.
+5.2 Acceptance Criteria
+
+Every connector implements the same BaseConnector interface
+Connector capabilities are machine-readable (can be queried programmatically)
+Each connector exposes a health_check method that returns structured status
+Rate limiting is enforced inside each connector — scheduler never manages rate limits
+Retry logic with exponential backoff is implemented inside each connector
+Each connector exposes real-time statistics: success rate, average latency, jobs found per call
+Adding a new connector requires creating one file and registering in the connector index
+Connector failure never propagates to other connectors — isolation is complete
+Every connector logs its compliance classification
+
+5.3 Base Connector Interface
+python# backend/app/connectors/base.py
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Optional
+from enum import Enum
+
+class ConnectorCapability(Enum):
+    SINGLE_COMPANY = "single_company"
+    # Can fetch jobs for one company at a time
+    BATCH_COMPANIES = "batch_companies"
+    # Can fetch jobs for multiple companies in one call
+    KEYWORD_SEARCH = "keyword_search"
+    # Supports keyword-based job search
+    LOCATION_FILTER = "location_filter"
+    # Supports filtering by location
+    DATE_FILTER = "date_filter"
+    # Can filter by posting date
+    FULL_DESCRIPTION = "full_description"
+    # Returns full job description (not summary)
+    SALARY_DATA = "salary_data"
+    # Sometimes includes salary information
+    REMOTE_FLAG = "remote_flag"
+    # Explicitly flags remote roles
+    PAGINATION = "pagination"
+    # Supports paginated retrieval
+
+class ComplianceClassification(Enum):
+    UNRESTRICTED = "unrestricted"
+    # Public API designed for consumption
+    # Examples: Greenhouse, Lever, Ashby public boards
+    ATTRIBUTION_REQUIRED = "attribution_required"
+    # Free to use but must credit source
+    RATE_LIMITED = "rate_limited"
+    # Public but must respect rate limits
+    REGISTERED_ACCESS = "registered_access"
+    # Free API but requires registration/API key
+    # Examples: Adzuna, Reed.co.uk
+    TERMS_RESTRICTED = "terms_restricted"
+    # ToS restricts automated access
+    # DO NOT use without legal review
+    GOVERNMENT_OPEN_DATA = "government_open_data"
+    # Government-published open data
+    # Examples: MyCareersFuture, USAJobs, Bundesagentur
+    UNKNOWN = "unknown"
+    # Not yet classified — treat as restricted
+
+@dataclass
+class ConnectorHealth:
+    status: str
+    # "healthy" | "degraded" | "down"
+    response_time_ms: Optional[float]
+    last_successful_call: Optional[float]
+    success_rate_last_100: Optional[float]
+    error_message: Optional[str] = None
+
+@dataclass
+class NormalizedJob:
+    """
+    Canonical job representation from any connector.
+    All connectors return this — never their raw format.
+    """
+    # Required fields — connector must provide these
+    external_id: str
+    # Unique within this connector
+    # Format: "{connector_name}_{raw_id}"
+    title: str
+    company_canonical_id: str
+    # Foreign key to company_registry
+    url: str
+    # Direct application URL
+    source: str
+    # Connector name
+
+    # Location
+    location_raw: str
+    location_city: Optional[str]
+    location_country: Optional[str]
+    # ISO 3166-1 alpha-2
+    is_remote: bool
+
+    # Content
+    description_raw: str
+    # Raw description, may be HTML or markdown
+    description_language: Optional[str]
+    # ISO 639-1: "en", "de", "ja", "fr"
+    # None if not yet detected
+
+    # Metadata
+    employment_type: Optional[str]
+    # "full_time" | "part_time" | "internship" |
+    # "contract" | "unknown"
+    date_posted: Optional[float]
+    # Unix timestamp
+    date_closes: Optional[float]
+    # Unix timestamp, if known
+
+    # Optional enrichment
+    salary_min: Optional[float]
+    salary_max: Optional[float]
+    salary_currency: Optional[str]
+    # ISO 4217: "INR", "USD", "GBP", "EUR"
+
+    # Quality indicators
+    has_full_description: bool
+    description_word_count: int
+
+    # Processing flags
+    requires_translation: bool
+    # True if description_language != "en"
+    requires_lm_extraction: bool
+    # True for FAST_INGEST bypass detection
+    is_duplicate_candidate: bool
+    # True if external_id pattern matches known duplicate
+
+class BaseConnector(ABC):
+    """
+    Every job data connector must extend this class.
+    No exceptions.
+    """
+
+    # ── Class-level configuration ──────────────────────
+    connector_name: str
+    # Unique identifier. Snake case. E.g. "greenhouse"
+
+    connector_version: str
+    # Semver. "1.0.0"
+
+    capabilities: list[ConnectorCapability]
+    # What this connector can do
+
+    compliance: ComplianceClassification
+    # How we're allowed to use this source
+
+    rate_limit_per_second: float
+    # Maximum requests per second
+    # Enforced by internal semaphore
+
+    rate_limit_per_day: Optional[int]
+    # Daily cap if applicable (API quotas)
+
+    supports_regions: list[str]
+    # ISO country codes this connector covers
+    # ["US", "UK", "CA"] or ["global"]
+
+    requires_api_key: bool
+    supports_pagination: bool
+    max_results_per_call: int
+
+    # ── Required implementation ────────────────────────
+
+    @abstractmethod
+    async def fetch_for_company(
+        self,
+        company: dict,
+        # Company registry record
+        ats_connection: dict,
+        # Specific ATS connection entry from registry
+    ) -> list[NormalizedJob]:
+        """
+        Fetches all jobs for one company.
+        Must handle pagination internally.
+        Must respect rate_limit_per_second.
+        Must return empty list on failure — never raise.
+        """
+        pass
+
+    @abstractmethod
+    async def health_check(self) -> ConnectorHealth:
+        """
+        Probes the connector source.
+        Must return within 10 seconds.
+        Must not count toward rate limits.
+        """
+        pass
+
+    @abstractmethod
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        """
+        Checks if a company slug is valid for this connector.
+        Returns (is_valid, job_count).
+        Used during discovery validation.
+        """
+        pass
+
+    # ── Provided implementation ────────────────────────
+    # These are implemented in BaseConnector.
+    # Connectors inherit these for free.
+
+    async def fetch_with_retry(
+        self,
+        fetch_fn,
+        max_retries: int = 3,
+    ):
+        """
+        Exponential backoff retry wrapper.
+        Automatically handles 429 rate limit responses.
+        """
+        for attempt in range(max_retries):
+            try:
+                return await fetch_fn()
+            except RateLimitError:
+                wait = (2 ** attempt) * 1.5
+                await asyncio.sleep(wait)
+            except NetworkError as e:
+                if attempt == max_retries - 1:
+                    logger.error(
+                        f"{self.connector_name} failed "
+                        f"after {max_retries} retries: {e}"
+                    )
+                    return []
+                await asyncio.sleep(1.0 * (attempt + 1))
+        return []
+
+    def get_statistics(self) -> dict:
+        """
+        Returns real-time connector statistics.
+        Exposed in source health dashboard.
+        """
+        return {
+            "connector": self.connector_name,
+            "version": self.connector_version,
+            "capabilities": [
+                c.value for c in self.capabilities
+            ],
+            "compliance": self.compliance.value,
+            "rateLimitPerSecond": self.rate_limit_per_second,
+            "callsLast24h": self._call_counter.last_24h(),
+            "successRateLast100": self._success_tracker.rate(),
+            "avgLatencyMs": self._latency_tracker.average(),
+            "totalJobsDelivered": self._job_counter.total(),
+            "lastCallAt": self._last_call_timestamp,
+            "healthStatus": self._last_health_status,
+        }
+5.4 Connector Index
+python# backend/app/connectors/__init__.py
+# Single file that registers all connectors.
+# Adding a new connector = adding one import here.
+
+from .greenhouse import GreenhouseConnector
+from .lever import LeverConnector
+from .ashby import AshbyConnector
+from .freshteam import FreshteamConnector
+from .darwinbox import DarwinboxConnector
+from .smartrecruiters import SmartRecruitersConnector
+from .workable import WorkableConnector
+from .adzuna import AdzunaConnector
+from .reed_uk import ReedUKConnector
+from .my_careers_future import MyCareersFutureConnector
+from .bundesagentur import BundesagenturConnector
+from .job_bank_canada import JobBankCanadaConnector
+from .pole_emploi import PoleEmploiConnector
+from .usajobs import USAJobsConnector
+from .apple_careers import AppleCareersConnector
+from .google_careers import GoogleCareersConnector
+from .amazon_jobs import AmazonJobsConnector
+from .json_ld_scraper import JsonLdScraperConnector
+from .rss_aggregator import RSSAggregatorConnector
+from .browser_extension import BrowserExtensionConnector
+
+CONNECTOR_REGISTRY: dict[str, BaseConnector] = {
+    "greenhouse": GreenhouseConnector(),
+    "lever": LeverConnector(),
+    "ashby": AshbyConnector(),
+    "freshteam": FreshteamConnector(),
+    "darwinbox": DarwinboxConnector(),
+    "smartrecruiters": SmartRecruitersConnector(),
+    "workable": WorkableConnector(),
+    "adzuna": AdzunaConnector(),
+    "reed_uk": ReedUKConnector(),
+    "my_careers_future": MyCareersFutureConnector(),
+    "bundesagentur": BundesagenturConnector(),
+    "job_bank_canada": JobBankCanadaConnector(),
+    "pole_emploi": PoleEmploiConnector(),
+    "usajobs": USAJobsConnector(),
+    "apple_careers": AppleCareersConnector(),
+    "google_careers": GoogleCareersConnector(),
+    "amazon_jobs": AmazonJobsConnector(),
+    "json_ld": JsonLdScraperConnector(),
+    "rss": RSSAggregatorConnector(),
+    "browser_extension": BrowserExtensionConnector(),
+}
+
+def get_connector(platform: str) -> BaseConnector:
+    connector = CONNECTOR_REGISTRY.get(platform)
+    if not connector:
+        raise ValueError(
+            f"No connector registered for: {platform}. "
+            f"Available: {list(CONNECTOR_REGISTRY.keys())}"
+        )
+    return connector
+
+SECTION 6: CRAWL PRIORITY ENGINE
+6.1 What This Is
+The Crawl Priority Engine computes how frequently each company should be crawled. It replaces hardcoded schedule values with dynamic, evidence-based priority assignment. Priority is recomputed after each crawl based on fresh data.
+6.2 Acceptance Criteria
+
+Priority is computed from observable signals — never set manually except for override cases
+Priority recomputes automatically after every crawl
+Companies with zero jobs for 30+ consecutive days have priority downgraded
+Companies with sudden job count increases have priority upgraded automatically
+Peak hiring season detection boosts priority for affected companies
+Manual priority overrides are tracked with reason and expiry date
+Priority changes are logged for audit
+
+6.3 Priority Computation Contract
+python# backend/app/crawler/priority_engine.py
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+
+PRIORITY_INTERVALS = {
+    "realtime":  30 * 60,       # 30 minutes
+    "high":       1 * 60 * 60,  # 1 hour
+    "standard":   4 * 60 * 60,  # 4 hours
+    "low":       12 * 60 * 60,  # 12 hours
+    "dormant":   24 * 60 * 60,  # 24 hours
+    "inactive":  None,           # Never crawled
+}
+
+@dataclass
+class PriorityResult:
+    level: str
+    # "realtime" | "high" | "standard" | "low" |
+    # "dormant" | "inactive"
+    reason: str
+    # Human-readable explanation
+    next_crawl_seconds: Optional[int]
+    confidence: float
+    # 0.0 to 1.0 — how confident in this assignment
+
+def compute_crawl_priority(
+    company_size: str,
+    hiring_frequency: Optional[str],
+    current_active_jobs: int,
+    funding_stage: Optional[str],
+    peak_hiring_months: Optional[list[int]],
+    consecutive_zero_job_crawls: int,
+    last_job_delta: Optional[int],
+    # Change in job count since last crawl
+    manual_override: Optional[str] = None,
+    manual_override_expiry: Optional[float] = None,
+) -> PriorityResult:
+    """
+    Computes crawl priority from observable signals.
+    All inputs come from company_registry record.
+    """
+
+    # Manual override wins if not expired
+    if (manual_override and manual_override_expiry
+            and time.time() < manual_override_expiry):
+        return PriorityResult(
+            level=manual_override,
+            reason="Manual override active",
+            next_crawl_seconds=PRIORITY_INTERVALS[manual_override],
+            confidence=1.0,
+        )
+
+    # Inactive check — 0 jobs for 90+ days
+    if consecutive_zero_job_crawls >= 22:
+        # 22 × 4-hour crawls ≈ 90 days at standard priority
+        return PriorityResult(
+            level="inactive",
+            reason=(
+                f"Zero jobs found for "
+                f"{consecutive_zero_job_crawls} consecutive crawls"
+            ),
+            next_crawl_seconds=None,
+            confidence=0.95,
+        )
+
+    # Dormant — 0 jobs but less than 90 days
+    if consecutive_zero_job_crawls >= 6:
+        return PriorityResult(
+            level="dormant",
+            reason="Low recent job activity",
+            next_crawl_seconds=PRIORITY_INTERVALS["dormant"],
+            confidence=0.8,
+        )
+
+    # Peak hiring season boost
+    current_month = datetime.now().month
+    is_peak_month = (
+        peak_hiring_months and
+        current_month in peak_hiring_months
+    )
+
+    # Sudden spike detection
+    is_spiking = (
+        last_job_delta is not None and
+        last_job_delta > 10
+        # 10+ new jobs appeared since last crawl
+    )
+
+    if is_spiking:
+        return PriorityResult(
+            level="high",
+            reason=(
+                f"Job count spike detected: "
+                f"+{last_job_delta} new jobs"
+            ),
+            next_crawl_seconds=PRIORITY_INTERVALS["high"],
+            confidence=0.9,
+        )
+
+    # Enterprise + peak month = realtime
+    if (company_size == "enterprise" and
+            hiring_frequency == "very_high" and
+            is_peak_month):
+        return PriorityResult(
+            level="realtime",
+            reason=(
+                "Enterprise company in peak hiring month "
+                "with very high hiring frequency"
+            ),
+            next_crawl_seconds=PRIORITY_INTERVALS["realtime"],
+            confidence=0.85,
+        )
+
+    # Size and frequency matrix
+    priority_matrix = {
+        # (company_size, hiring_frequency) : priority
+        ("enterprise", "very_high"): "high",
+        ("enterprise", "high"):      "high",
+        ("enterprise", "medium"):    "standard",
+        ("large",      "very_high"): "high",
+        ("large",      "high"):      "standard",
+        ("large",      "medium"):    "standard",
+        ("mid",        "very_high"): "standard",
+        ("mid",        "high"):      "standard",
+        ("mid",        "medium"):    "low",
+        ("small",      "very_high"): "standard",
+        ("small",      "high"):      "low",
+        ("small",      "medium"):    "low",
+        ("micro",      "high"):      "low",
+        ("micro",      "medium"):    "dormant",
+        ("micro",      "low"):       "dormant",
+    }
+
+    key = (company_size, hiring_frequency or "medium")
+    base_priority = priority_matrix.get(key, "standard")
+
+    # Peak month upgrade
+    if is_peak_month and base_priority == "standard":
+        base_priority = "high"
+    elif is_peak_month and base_priority == "low":
+        base_priority = "standard"
+
+    # Recently funded = more likely actively hiring
+    if funding_stage in ["series_a", "series_b", "series_c"]:
+        if base_priority == "low":
+            base_priority = "standard"
+        elif base_priority == "dormant":
+            base_priority = "low"
+
+    return PriorityResult(
+        level=base_priority,
+        reason=_build_reason_string(
+            company_size, hiring_frequency,
+            is_peak_month, funding_stage
+        ),
+        next_crawl_seconds=PRIORITY_INTERVALS[base_priority],
+        confidence=0.75,
+    )
+
+SECTION 7: LANGUAGE DETECTION AND TRANSLATION LAYER
+7.1 What This Is
+Every job description passes through language detection before LLM extraction. Non-English content is translated before any intelligence pipeline processing. This prevents garbage extraction from German, Japanese, French, and Spanish listings.
+7.2 Acceptance Criteria
+
+Language detection runs on every job description before LLM extraction
+English content skips translation entirely — zero cost, zero latency
+Non-English content is translated using the cheapest available method first
+Translation failures fall back gracefully — original content is retained, job is flagged
+Translation is cached per content hash — identical descriptions never translated twice
+Translation quota is monitored and alerted when approaching limits
+Translation pipeline is bypassed for browser extension contributions (user-side already in local language)
+
+7.3 Implementation Contract
+python# backend/app/normalization/language.py
+
+from langdetect import detect, LangDetectException
+from deep_translator import GoogleTranslator
+import hashlib
+
+SUPPORTED_TRANSLATION_LANGUAGES = {
+    "de": "German",
+    "ja": "Japanese",
+    "fr": "French",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "ko": "Korean",
+    "nl": "Dutch",
+    "sv": "Swedish",
+    "da": "Danish",
+    "fi": "Finnish",
+    "pl": "Polish",
+    "it": "Italian",
+    "zh-cn": "Chinese (Simplified)",
+    "zh-tw": "Chinese (Traditional)",
+    "ar": "Arabic",
+    "he": "Hebrew",
+    "hi": "Hindi",
+}
+
+class LanguageProcessor:
+    """
+    Detects language of job description content
+    and translates non-English content to English
+    before LLM extraction pipeline.
+    """
+
+    def __init__(self, translation_cache: dict):
+        self.cache = translation_cache
+        self.quota_tracker = TranslationQuotaTracker()
+
+    def detect_language(self, text: str) -> str:
+        """
+        Returns ISO 639-1 language code.
+        Returns "en" if detection fails (safe default).
+        """
+        if not text or len(text) < 20:
+            return "en"
+        try:
+            lang = detect(text)
+            return lang
+        except LangDetectException:
+            return "en"
+
+    def needs_translation(self, lang_code: str) -> bool:
+        """
+        Returns True if content needs translation.
+        English content never needs translation.
+        Unsupported languages return False —
+        they'll be processed as-is rather than
+        failing the pipeline.
+        """
+        if lang_code == "en":
+            return False
+        if lang_code in SUPPORTED_TRANSLATION_LANGUAGES:
+            return True
+        # Unsupported language — skip translation
+        logger.warning(
+            f"Unsupported language for translation: "
+            f"{lang_code}. Processing as-is."
+        )
+        return False
+
+    async def translate(
+        self,
+        text: str,
+        source_lang: str
+    ) -> tuple[str, bool]:
+        """
+        Translates text to English.
+        Returns (translated_text, success).
+        Uses cache to avoid re-translating identical content.
+        """
+
+        # Check cache first
+        cache_key = hashlib.md5(
+            f"{source_lang}:{text[:200]}".encode()
+        ).hexdigest()
+
+        if cache_key in self.cache:
+            return self.cache[cache_key], True
+
+        # Check quota
+        if not self.quota_tracker.has_quota():
+            logger.warning(
+                "Translation quota exhausted. "
+                "Processing non-English content as-is."
+            )
+            return text, False
+
+        try:
+            # Translate in chunks if text is long
+            # GoogleTranslator limit: 5000 chars per call
+            chunks = self._split_text(text, 4500)
+            translated_chunks = []
+
+            for chunk in chunks:
+                translated = GoogleTranslator(
+                    source=source_lang,
+                    target="en"
+                ).translate(chunk)
+                translated_chunks.append(translated)
+                self.quota_tracker.record_chars(len(chunk))
+
+            result = " ".join(translated_chunks)
+
+            # Cache successful translation
+            self.cache[cache_key] = result
+
+            return result, True
+
+        except Exception as e:
+            logger.error(
+                f"Translation failed for "
+                f"{source_lang} content: {e}"
+            )
+            return text, False
+        # Return original on failure — don't drop the job
+
+    async def process_job_description(
+        self,
+        description: str,
+        title: str,
+    ) -> tuple[str, str, bool]:
+        """
+        Full language processing for a job.
+        Returns:
+          (processed_description, detected_language, was_translated)
+        """
+        # Combine title and description for better detection
+        sample = f"{title} {description[:500]}"
+        lang = self.detect_language(sample)
+
+        if not self.needs_translation(lang):
+            return description, lang, False
+
+        translated, success = await self.translate(
+            description, lang
+        )
+        return translated, lang, success
+
+SECTION 8: COMPLIANCE LAYER
+8.1 What This Is
+Every connector defines its compliance classification. The compliance layer enforces these rules before any crawl is executed. It also maintains per-source robots.txt status and rate limit configurations.
+8.2 Compliance Rules Per Source Type
+python# backend/app/connectors/compliance.py
+
+COMPLIANCE_RULES = {
+
+    # ── Fully unrestricted — public job board APIs ───────
+    "greenhouse": {
+        "classification": "unrestricted",
+        "robots_txt_check": False,
+        # Greenhouse board API is designed for consumption
+        "rate_limit_rps": 5.0,
+        "requires_user_agent": False,
+        "notes": (
+            "Public job board API. Companies publish here "
+            "explicitly for external consumption. "
+            "No ToS concerns."
+        )
+    },
+    "lever": {
+        "classification": "unrestricted",
+        "robots_txt_check": False,
+        "rate_limit_rps": 5.0,
+        "notes": "Same as Greenhouse — public posting API."
+    },
+    "ashby": {
+        "classification": "unrestricted",
+        "robots_txt_check": False,
+        "rate_limit_rps": 3.0,
+        "notes": "Public job posting API."
+    },
+
+    # ── Government open data ─────────────────────────────
+    "my_careers_future": {
+        "classification": "government_open_data",
+        "robots_txt_check": False,
+        "rate_limit_rps": 2.0,
+        "notes": (
+            "Singapore government job portal. "
+            "Designed for public consumption. "
+            "All companies posting here have consented "
+            "to public disclosure as employment pass "
+            "requirement."
+        )
+    },
+    "bundesagentur": {
+        "classification": "government_open_data",
+        "robots_txt_check": False,
+        "rate_limit_rps": 1.0,
+        "notes": (
+            "German Federal Employment Agency. "
+            "Public OAuth credentials published "
+            "by the agency for integration use."
+        )
+    },
+    "usajobs": {
+        "classification": "government_open_data",
+        "robots_txt_check": False,
+        "rate_limit_rps": 2.0,
+        "notes": "US Federal Government jobs API."
+    },
+    "job_bank_canada": {
+        "classification": "government_open_data",
+        "robots_txt_check": False,
+        "rate_limit_rps": 1.0,
+        "notes": "Employment and Social Development Canada."
+    },
+
+    # ── Registered access — API key required ─────────────
+    "adzuna": {
+        "classification": "registered_access",
+        "robots_txt_check": False,
+        "rate_limit_rps": 1.0,
+        "daily_limit": 250,
+        # Free tier
+        "notes": (
+            "Free API with registration. "
+            "ToS permits job aggregation use cases."
+        )
+    },
+    "reed_uk": {
+        "classification": "registered_access",
+        "robots_txt_check": False,
+        "rate_limit_rps": 1.0,
+        "notes": "Free API key. ToS permits aggregation."
+    },
+
+    # ── Public JSON endpoints — check robots.txt ─────────
+    "apple_careers": {
+        "classification": "rate_limited",
+        "robots_txt_check": True,
+        "rate_limit_rps": 0.5,
+        # 1 request every 2 seconds
+        "user_agent": "ATLASBot/1.0 (+https://atlasjobs.com/bot)",
+        "notes": (
+            "Public JSON endpoint. No auth required. "
+            "Respectful crawling only. "
+            "robots.txt check mandatory before each run."
+        )
+    },
+    "google_careers": {
+        "classification": "rate_limited",
+        "robots_txt_check": True,
+        "rate_limit_rps": 0.3,
+        "user_agent": "ATLASBot/1.0 (+https://atlasjobs.com/bot)",
+        "notes": "Public API. Moderate rate limiting applied."
+    },
+    "amazon_jobs": {
+        "classification": "rate_limited",
+        "robots_txt_check": True,
+        "rate_limit_rps": 0.3,
+        "user_agent": "ATLASBot/1.0 (+https://atlasjobs.com/bot)",
+        "notes": (
+            "Undocumented public JSON endpoint. "
+            "Test before production use. "
+            "May change without notice."
+        )
+    },
+
+    # ── JSON-LD structured data ───────────────────────────
+    "json_ld": {
+        "classification": "unrestricted",
+        "robots_txt_check": True,
+        "rate_limit_rps": 0.5,
+        "notes": (
+            "JSON-LD JobPosting schema is explicitly "
+            "designed for machine consumption. "
+            "Companies embed this specifically for "
+            "Google indexing — it is intended to be read "
+            "by crawlers. "
+            "robots.txt check still required per site."
+        )
+    },
+
+    # ── Sources that require legal review ─────────────────
+    "linkedin": {
+        "classification": "terms_restricted",
+        "allowed": False,
+        "notes": (
+            "LinkedIn ToS prohibits automated data access. "
+            "DO NOT crawl LinkedIn. "
+            "Use browser extension only — user-contributed "
+            "data from their own session is permissible."
+        )
+    },
+    "indeed": {
+        "classification": "terms_restricted",
+        "allowed": False,
+        "notes": (
+            "Indeed ToS prohibits scraping. "
+            "Use Adzuna API which aggregates Indeed "
+            "under their partnership agreement."
+        )
+    },
+    "glassdoor": {
+        "classification": "terms_restricted",
+        "allowed": False,
+        "notes": "Same as Indeed — same parent company."
+    },
+
+}
+
+def get_compliance_rules(connector_name: str) -> dict:
+    rules = COMPLIANCE_RULES.get(connector_name)
+    if not rules:
+        # Default to maximum restriction for unknown connectors
+        return {
+            "classification": "unknown",
+            "robots_txt_check": True,
+            "rate_limit_rps": 0.2,
+            "notes": "Unknown connector — applying maximum caution."
+        }
+    return rules
+
+def is_crawl_permitted(connector_name: str) -> bool:
+    rules = get_compliance_rules(connector_name)
+    if rules.get("allowed") is False:
+        return False
+    if rules["classification"] == "terms_restricted":
+        return False
+    return True
+
+SECTION 9: SOURCE HEALTH MONITORING
+9.1 What This Is
+Every connector and every company in the registry exposes health data. The source health system aggregates this into a real-time dashboard showing what is working, what is failing, and what needs attention.
+9.2 Source Health Schema
+typescript// convex/schema.ts
+
+source_health: defineTable({
+
+  sourceId: v.string(),
+  // Either connector_name or company canonicalId
+
+  sourceType: v.string(),
+  // "connector" | "company"
+
+  sourceName: v.string(),
+  // Human-readable
+
+  // ── Current Status ────────────────────────────────────
+  status: v.string(),
+  // "healthy" | "degraded" | "down" | "unknown"
+
+  uptimePercent: v.float(),
+  // Last 30 days. 0.0 to 100.0
+
+  successRateLast100Calls: v.optional(v.float()),
+  // 0.0 to 1.0
+
+  averageLatencyMs: v.optional(v.float()),
+
+  // ── Last Check ────────────────────────────────────────
+  lastCheckedAt: v.float(),
+  lastSuccessAt: v.optional(v.float()),
+  lastFailureAt: v.optional(v.float()),
+  lastFailureMessage: v.optional(v.string()),
+
+  consecutiveFailures: v.float(),
+  // Resets to 0 on success
+
+  // ── Volume Metrics ────────────────────────────────────
+  jobsDeliveredToday: v.float(),
+  jobsDeliveredLast7Days: v.float(),
+  jobsDeliveredLast30Days: v.float(),
+
+  // ── Quota Tracking ────────────────────────────────────
+  // For rate-limited APIs
+  dailyQuotaUsed: v.optional(v.float()),
+  dailyQuotaLimit: v.optional(v.float()),
+  quotaResetAt: v.optional(v.float()),
+
+  updatedAt: v.float(),
+
+})
+.index("by_sourceType", ["sourceType"])
+.index("by_status", ["status"])
+.index("by_sourceId", ["sourceId"])
+9.3 Dashboard Display Contract
+The /system page renders this for every connector:
+SOURCE HEALTH — CONNECTORS
+══════════════════════════════════════════════════════════
+CONNECTOR          STATUS    UPTIME    LATENCY    JOBS/DAY
+──────────────────────────────────────────────────────────
+Greenhouse         ✅ Healthy  99.8%    142ms      +1,847
+Lever              ✅ Healthy  99.2%    167ms      +412
+Ashby              ✅ Healthy  100%      98ms      +234
+Freshteam          ✅ Healthy  97.1%    203ms      +89
+Darwinbox          ⚠️ Degraded  78.3%    891ms      +23
+  └─ 3 consecutive failures on zepto.darwinbox.in
+MyCareersFuture    ✅ Healthy  100%     312ms      +156
+Bundesagentur      ✅ Healthy  99.1%    445ms      +67
+Adzuna             ⚠️ Quota    100%      88ms      +0
+  └─ Daily quota reached (250/250). Resets in 4h 23m
+Reed UK            ✅ Healthy  98.4%    234ms      +134
+Apple Careers      ✅ Healthy  100%     567ms      +12
+Google Careers     ✅ Healthy  100%     423ms      +34
+Amazon Jobs        ✅ Healthy   96%     734ms      +89
+JSON-LD Scraper    ✅ Healthy  100%     891ms      +45
+Browser Extension  ✅ Healthy  100%       —        +312
+LinkedIn           ⛔ Blocked    —         —        +0
+  └─ ToS restricted. Extension only.
+──────────────────────────────────────────────────────────
+TOTAL JOBS TODAY                                  +3,454
+
+SECTION 10: QUALITY SCORING SYSTEM
+10.1 What This Is
+Every company in the registry has a quality score that reflects how reliable and complete its job data is. The quality score affects how prominently ATLAS surfaces that company's jobs and how much trust the matching engine gives to their structured data.
+10.2 Quality Score Computation
+python# backend/app/registry/quality.py
+
+def compute_quality_score(
+    company_metrics: dict
+) -> tuple[float, dict]:
+    """
+    Computes 0.0-1.0 quality score for a company's
+    job data. Returns (score, breakdown).
+    """
+
+    breakdown = {}
+
+    # ── Description Completeness (0.0 to 0.30) ──────────
+    avg_word_count = company_metrics.get(
+        "avg_description_word_count", 0
+    )
+
+    if avg_word_count >= 200:
+        description_score = 0.30
+    elif avg_word_count >= 100:
+        description_score = 0.20
+    elif avg_word_count >= 50:
+        description_score = 0.10
+    else:
+        description_score = 0.0
+
+    breakdown["descriptionCompleteness"] = description_score
+
+    # ── Freshness Score (0.0 to 0.20) ───────────────────
+    avg_age_days = company_metrics.get(
+        "avg_job_age_days", 999
+    )
+
+    if avg_age_days <= 7:
+        freshness_score = 0.20
+    elif avg_age_days <= 14:
+        freshness_score = 0.15
+    elif avg_age_days <= 30:
+        freshness_score = 0.10
+    else:
+        freshness_score = 0.05
+
+    breakdown["freshnessScore"] = freshness_score
+
+    # ── Broken Link Rate (0.0 to 0.20) ──────────────────
+    broken_rate = company_metrics.get(
+        "broken_link_rate", 0.0
+    )
+
+    if broken_rate <= 0.01:
+        link_score = 0.20
+    elif broken_rate <= 0.05:
+        link_score = 0.15
+    elif broken_rate <= 0.15:
+        link_score = 0.10
+    else:
+        link_score = 0.0
+
+    breakdown["brokenLinkRate"] = link_score
+
+    # ── Duplicate Rate (0.0 to 0.10) ────────────────────
+    duplicate_rate = company_metrics.get(
+        "duplicate_rate", 0.0
+    )
+
+    if duplicate_rate <= 0.02:
+        duplicate_score = 0.10
+    elif duplicate_rate <= 0.10:
+        duplicate_score = 0.05
+    else:
+        duplicate_score = 0.0
+
+    breakdown["duplicateRate"] = duplicate_score
+
+    # ── Salary Data (0.0 to 0.10) ────────────────────────
+    salary_available_rate = company_metrics.get(
+        "salary_available_rate", 0.0
+    )
+    salary_score = salary_available_rate * 0.10
+
+    breakdown["salaryAvailability"] = salary_score
+
+    # ── Location Completeness (0.0 to 0.10) ──────────────
+    location_complete_rate = company_metrics.get(
+        "location_complete_rate", 0.0
+    )
+    location_score = location_complete_rate * 0.10
+
+    breakdown["locationCompleteness"] = location_score
+
+    # ── Final Score ───────────────────────────────────────
+    total = (
+        description_score +
+        freshness_score +
+        link_score +
+        duplicate_score +
+        salary_score +
+        location_score
+    )
+
+    breakdown["computedAt"] = time.time()
+
+    return round(total, 3), breakdown
+
+SECTION 11: EDGE CASES AND FAILURE MODES
+11.1 Company Changes ATS Platform
+Detection and handling when a company moves from Greenhouse to Ashby:
+python# Detection: During crawl, old ATS returns 0 jobs
+# while a new ATS URL is found in company website scan
+
+async def detect_ats_migration(
+    company: dict,
+    current_ats_connection: dict,
+    zero_jobs_consecutive: int,
+) -> Optional[dict]:
+    """
+    Returns new ATS connection if migration detected.
+    Returns None if no migration found.
+    """
+    if zero_jobs_consecutive < 3:
+        return None
+    # Only check for migration after 3+ zero-job crawls
+    # Single zero-job crawl might just be a slow day
+
+    # Re-probe company website for ATS signals
+    website = company["website"]
+    careers_urls = await discover_careers_page(website)
+
+    for careers_url in careers_urls:
+        detected = await detect_ats_from_url(careers_url)
+        if (detected and
+                detected["platform"] != current_ats_connection["platform"]):
+            return {
+                "platform": detected["platform"],
+                "slug": detected["slug"],
+                "confidence": detected["confidence"],
+                "detectedAt": time.time(),
+            }
+    return None
+
+# On migration detection:
+# 1. Add new ATS connection to company registry
+# 2. Mark old ATS connection as inactive
+# 3. Record in atsMigrationHistory
+# 4. Trigger immediate crawl on new ATS connection
+# 5. Remap existing jobs from old externalId
+#    pattern to new pattern where possible
+# 6. Log migration event in source_health
+11.2 Company Registry De-duplication
+python# Two discovery sources find the same company:
+# Source A: {"name": "Razorpay", "website": "razorpay.com"}
+# Source B: {"name": "Razorpay Inc", "website": "razorpay.com"}
+
+# Deduplication key: normalized_url(website)
+# normalize_url("https://razorpay.com") == 
+# normalize_url("https://www.razorpay.com") ==
+# normalize_url("razorpay.com")
+# All resolve to "razorpay.com"
+
+def normalize_url(url: str) -> str:
+    url = url.lower().strip()
+    url = url.replace("https://", "").replace("http://", "")
+    url = url.replace("www.", "")
+    url = url.rstrip("/")
+    # Remove utm parameters and anchors
+    url = url.split("?")[0].split("#")[0]
+    return url
+11.3 Translation Quota Exhaustion
+python# When daily translation quota is reached:
+# 1. Log quota exhaustion event
+# 2. Alert operations dashboard
+# 3. Continue ingestion — non-English jobs stored
+#    with description_language set correctly
+#    but description_raw untranslated
+# 4. Flag jobs with requires_translation: True
+#    AND translated: False
+# 5. Background job re-processes these jobs
+#    when quota resets
+# 6. LLM extraction is SKIPPED for untranslated content
+#    (would produce garbage structured data)
+# 7. Jobs appear in database but without intelligence
+#    until re-processed
+
+class TranslationQuotaTracker:
+    FREE_TIER_CHARS_PER_MONTH = 500_000
+
+    def has_quota(self) -> bool:
+        used = self._get_monthly_usage()
+        return used < self.FREE_TIER_CHARS_PER_MONTH * 0.95
+        # Stop at 95% to leave buffer
+
+    def record_chars(self, char_count: int):
+        self._increment_usage(char_count)
+        if not self.has_quota():
+            alert_operations(
+                "Translation quota at 95%. "
+                "Non-English jobs will queue for next month."
+            )
+11.4 Discovery Source Returns Junk
+python# Some discovery sources return non-tech companies.
+# Quality filter runs on every candidate before queuing.
+
+def is_valid_tech_company_candidate(
+    candidate: DiscoveryCandidate
+) -> bool:
+    """
+    Filters out non-tech companies from discovery.
+    We only want companies that hire software engineers.
+    """
+
+    # Reject if confidence too low
+    if candidate.confidence < 0.4:
+        return False
+
+    # Check industry hints
+    tech_indicators = [
+        "software", "saas", "technology", "tech",
+        "fintech", "edtech", "healthtech", "ai",
+        "machine learning", "cloud", "devops",
+        "cybersecurity", "developer", "engineering",
+        "data", "platform", "api", "infrastructure"
+    ]
+
+    industry_text = " ".join(
+        candidate.industry_hints
+    ).lower()
+
+    has_tech_indicator = any(
+        indicator in industry_text
+        for indicator in tech_indicators
+    )
+
+    # Non-tech industries to exclude
+    non_tech_exclusions = [
+        "restaurant", "retail", "fashion",
+        "beauty", "food", "hospitality",
+        "real estate", "construction",
+        "agriculture", "mining",
+    ]
+
+    is_non_tech = any(
+        exclusion in industry_text
+        for exclusion in non_tech_exclusions
+    )
+
+    if is_non_tech:
+        return False
+
+    # If no industry hints, accept with lower confidence
+    # Validation layer will determine tech status
+    return True
+
+SECTION 12: TESTING REQUIREMENTS
+12.1 Company Registry Tests
+python# tests/test_company_registry.py
+
+class TestCompanyRegistry:
+
+    # Test 1: New company insertion
+    # Input: valid company data with Greenhouse slug
+    # Expected: registry entry created with
+    #   status "pending", nextCrawlAt = now,
+    #   canonicalId generated, isActive = True
+
+    # Test 2: Duplicate website rejection
+    # Input: company with website already in registry
+    # Expected: ATS connections merged,
+    #   not new registry entry created
+
+    # Test 3: Priority computation
+    # Input: enterprise company, very_high hiring frequency
+    # Expected: priority = "high"
+
+    # Test 4: Priority computation — inactive
+    # Input: company with consecutiveZeroJobCrawls = 25
+    # Expected: priority = "inactive",
+    #   nextCrawlAt = None
+
+    # Test 5: ATS migration detection
+    # Input: company with 5 consecutive zero-job crawls
+    #   New Ashby URL detected on careers page
+    # Expected: new ATS connection added,
+    #   old connection marked inactive,
+    #   atsMigrationHistory updated
+
+    # Test 6: Quality score computation
+    # Input: company with avg_word_count=250,
+    #   broken_link_rate=0.01, salary_available=0.6
+    # Expected: qualityScore ≈ 0.72
+
+    # Test 7: Dead company detection
+    # Input: company with 90 days of zero jobs
+    # Expected: isActive = False,
+    #   inactiveReason = "zero_jobs_90_days"
+12.2 Discovery Engine Tests
+python# tests/test_discovery_engine.py
+
+class TestDiscoveryEngine:
+
+    # Test 1: Deduplication across sources
+    # Input: Source A and Source B both return
+    #   company with same website
+    # Expected: only one queue entry created,
+    #   vc_backers merged from both sources
+
+    # Test 2: Existing registry filtering
+    # Input: discovery returns 10 companies,
+    #   3 already in registry, 2 already in queue
+    # Expected: only 5 new queue entries created
+
+    # Test 3: Non-tech company filtering
+    # Input: discovery returns restaurant chain
+    # Expected: filtered out before queuing
+
+    # Test 4: Source failure isolation
+    # Input: YC source throws exception
+    # Expected: other sources continue,
+    #   YC failure logged, health status updated
+
+    # Test 5: Queue promotion
+    # Input: discovery_queue entry with valid ATS detected
+    # Expected: promoted to registry with correct
+    #   crawlPriority = "standard",
+    #   nextCrawlAt = now (immediate first crawl)
+12.3 Connector Tests
+python# tests/test_connectors.py
+
+class TestBaseConnector:
+
+    # Test 1: Rate limit enforcement
+    # Input: 10 rapid calls to Greenhouse connector
+    # Expected: calls spaced at least 200ms apart
+    #   (rate_limit_rps = 5.0)
+
+    # Test 2: Retry on 429
+    # Input: mock Greenhouse returning 429 twice,
+    #   then 200 on third attempt
+    # Expected: connector retries with backoff,
+    #   eventually returns jobs
+
+    # Test 3: Failure isolation
+    # Input: connector throws unhandled exception
+    # Expected: returns empty list, logs error,
+    #   does not propagate exception to scheduler
+
+    # Test 4: Compliance block
+    # Input: attempt to use LinkedIn connector
+    # Expected: raises ComplianceBlockedError,
+    #   never makes network request
+
+    # Test 5: NormalizedJob output
+    # Input: raw Greenhouse job payload
+    # Expected: NormalizedJob with all required fields,
+    #   external_id format "greenhouse_{raw_id}",
+    #   requires_translation = False for English content
+
+WHAT PART 2 COVERS
+Part 2 will specify every connector implementation in full detail:
+
+Greenhouse connector: full implementation with pagination, multi-region slug handling, description fetch strategy
+Lever connector: implementation with all known quirks and edge cases
+Ashby connector: implementation
+Freshteam connector: India-specific implementation
+Darwinbox connector: partial access approach, JSON endpoint probing
+Adzuna multi-country: single connector, configurable country codes
+Reed UK: implementation with auth handling
+MyCareersFuture: Singapore government API
+Bundesagentur: German government API with OAuth
+Apple, Google, Amazon custom endpoints
+JSON-LD scraper: generic implementation
+Browser extension data contribution endpoint
+ATS detection algorithm: how ATLAS probes a new company's website and identifies which ATS they use
+
+Every connector will follow the AI-builder format established in the previous meta-specification: exact input/output contracts, acceptance criteria, edge cases, test cases.

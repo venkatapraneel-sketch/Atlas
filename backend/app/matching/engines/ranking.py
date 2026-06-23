@@ -13,7 +13,7 @@ class RankingEngine(BaseEngine):
 
         total_weight = 0.0
         weighted_sum = 0.0
-        breakdown = {}
+        raw_breakdown = {}
 
         # 1. Calculate weighted scores
         for name, score in scores.items():
@@ -21,9 +21,9 @@ class RankingEngine(BaseEngine):
             if weight > 0.0:
                 weighted_sum += (score / 100.0) * weight
                 total_weight += weight
-                breakdown[name] = round((score / 100.0) * weight, 2)
+                raw_breakdown[name] = round((score / 100.0) * weight, 2)
             else:
-                breakdown[name] = 0.0
+                raw_breakdown[name] = 0.0
 
         base_score = (weighted_sum / total_weight * 100.0) if total_weight > 0.0 else 0.0
 
@@ -33,8 +33,6 @@ class RankingEngine(BaseEngine):
             p_val = penalties.get(p_name, 0.0)
             if p_val > 0.0 and count > 0:
                 total_penalties += count * p_val
-                
-        breakdown["Dealbreakers"] = -round(total_penalties, 2)
 
         # 3. Final Overall Score
         final_score = base_score - total_penalties
@@ -57,5 +55,24 @@ class RankingEngine(BaseEngine):
             tier = "Stretch Role"
         else:
             tier = "Weak Match"
+
+        # 5. Map raw_breakdown keys → Convex schema keys:
+        #    { Skills, Experience, Projects, Education, Domain, Title, Location, Leadership, Dealbreakers }
+        breakdown: Dict[str, float] = {
+            "Skills": round(
+                raw_breakdown.get("requiredSkills", 0.0)
+                + raw_breakdown.get("preferredSkills", 0.0)
+                + raw_breakdown.get("certifications", 0.0),
+                2,
+            ),
+            "Experience": raw_breakdown.get("experience", 0.0),
+            "Projects": raw_breakdown.get("projects", 0.0),
+            "Education": raw_breakdown.get("education", 0.0),
+            "Domain": raw_breakdown.get("domainSimilarity", 0.0),
+            "Title": raw_breakdown.get("titleSimilarity", 0.0),
+            "Location": raw_breakdown.get("locationPreference", 0.0),
+            "Leadership": raw_breakdown.get("leadership", 0.0),
+            "Dealbreakers": -round(total_penalties, 2),
+        }
 
         return final_score, tier, breakdown

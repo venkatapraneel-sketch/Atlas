@@ -1,4 +1,5 @@
 import re
+import os
 import time
 import logging
 from typing import Dict, Any, List, Optional
@@ -332,13 +333,38 @@ def fallback_extract_job_intelligence(job_id: str, title: str, company: str, des
     elif "bachelor" in desc_lower or "bs" in desc_lower or "degree in computer science" in desc_lower:
         degree = "bachelors"
 
+    # Deterministic skill extraction from description using the taxonomy mapping
+    config = AlgorithmConfig()
+    req_skills = []
+    
+    for category, skills in config.taxonomy.items():
+        for skill in skills:
+            escaped = re.escape(skill)
+            # Use strict boundaries for short alnum keywords to prevent false positives (e.g. 'go', 'c')
+            if len(skill) <= 2 or skill in ("go", "r", "c", "as", "git", "npm", "yarn", "pip"):
+                pattern = r'\b' + escaped + r'\b'
+            else:
+                pattern = r'\b' + escaped + r'\b' if skill.replace(".", "").replace(" ", "").isalnum() else escaped
+                
+            match = re.search(pattern, desc_lower)
+            if match:
+                start = max(0, match.start() - 30)
+                end = min(len(description), match.end() + 30)
+                span = description[start:end].replace("\n", " ").strip()
+                req_skills.append(JobSkill(
+                    name=skill,
+                    category=category,
+                    isCritical=True,
+                    surroundingTextSpan=f"... {span} ..."
+                ))
+
     # Default matching location (e.g., from job database if available, otherwise general)
     return JobIntelligence(
         jobId=job_id,
         title=title,
         company=company,
         location="Unknown",
-        requiredSkills=[],
+        requiredSkills=req_skills,
         preferredSkills=[],
         educationRequirements=EducationRequirements(
             degreeRequired=degree,
@@ -362,20 +388,22 @@ def fallback_extract_job_intelligence(job_id: str, title: str, company: str, des
     )
 
 
+
 async def extract_job_intelligence(job_id: str, title: str, company: str, location: str, description: str) -> JobIntelligence:
     """Extract structured JobIntelligence using litellm."""
-    if not description or len(description.strip()) < 50:
+    if os.getenv("FAST_INGEST") == "true" or not description or len(description.strip()) < 50:
         return fallback_extract_job_intelligence(job_id, title, company, description)
         
     try:
         response = completion(
-            model="groq/llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             messages=[
                 {"role": "system", "content": "You are a precise job data extractor."},
                 {"role": "user", "content": EXTRACT_JOB_INTEL_PROMPT.format(title=title, company=company, description=description)}
             ],
             response_format=JobIntelligenceExtractionSchema,
-            temperature=0.0
+            temperature=0.0,
+            workload="matching"
         )
         extracted_json = response.choices[0].message.content
         extracted = JobIntelligenceExtractionSchema.model_validate_json(extracted_json)

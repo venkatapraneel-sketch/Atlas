@@ -180,9 +180,54 @@ def _format_job_intel(job_intel: Any) -> dict:
         "responsibilities": job_intel.responsibilities
     }
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Endpoints
-# ──────────────────────────────────────────────────────────────────────────────
+def get_group_key(company: str, title: str, location: Optional[str], employment_type: Optional[str], remote_status: Optional[str]) -> str:
+    import re
+    # Company normalization
+    norm_company = company.lower()
+    norm_company = re.sub(r'\b(inc|corp|corporation|technologies|technology|llc|co|ltd|limited|group|systems|solutions)\b', '', norm_company)
+    norm_company = re.sub(r'[^\w\s]', '', norm_company)
+    norm_company = " ".join(norm_company.split())
+
+    # Title normalization
+    norm_title = title.lower()
+    norm_title = re.sub(r'\s*[\(\-\[].*?(remote|hybrid|onsite|contract|full\s*time|intern|grad|united\s*states|us|usa|canada|uk|germany|india)[\)\-\]].*', '', norm_title)
+    norm_title = re.sub(r'[^\w\s]', '', norm_title)
+    norm_title = " ".join(norm_title.split())
+
+    # Location, employment type, remote status normalization
+    norm_location = (location or "").lower().strip()
+    norm_location = " ".join(norm_location.split())
+    norm_employment = (employment_type or "").lower().strip()
+    norm_remote = (remote_status or "").lower().strip()
+
+    return f"{norm_company}|{norm_title}|{norm_location}|{norm_employment}|{norm_remote}"
+
+def get_job_sort_key(job: dict, existing_matches: dict) -> tuple:
+    # 1. Match score (descending, negated)
+    job_id = job.get("_id")
+    match_score = -1.0
+    if job_id in existing_matches:
+        match_score = existing_matches[job_id].get("matchScore", -1.0)
+    
+    # 2. Date posted (descending, negated)
+    date_posted = job.get("datePosted", 0)
+    
+    # 3. Salary max or min (descending, negated)
+    salary_val = 0
+    salary_dict = job.get("salary")
+    if salary_dict:
+        salary_val = salary_dict.get("max") or salary_dict.get("min") or 0
+        
+    # 4. Description length (descending, negated)
+    desc_len = len(job.get("description") or "")
+    
+    # 5. Verified link (https starts is preferred, so map to -1 for True, 0 for False)
+    is_https = -1 if (job.get("url") or "").startswith("https://") else 0
+    
+    # 6. Updated date (descending, negated)
+    updated_at = job.get("updatedAt") or job.get("createdAt") or 0
+    
+    return (-match_score, -date_posted, -salary_val, -desc_len, is_https, -updated_at)
 
 @router.post("/run", response_model=RunMatchResponse)
 async def run_matching(
@@ -266,39 +311,52 @@ async def run_matching(
     existing_matches_list = await call_convex("query", "matching:listMatches", {"userId": user_id, "limit": 999999})
     matches_by_job = {m["jobId"]: m for m in existing_matches_list} if existing_matches_list else {}
 
-    # 6. Run matching for each job
+    # 6. Group jobs by company, title, location, employment type, and remote status
+    groups = {}
     for job in job_records:
-        job_id = job["_id"]
+        key = get_group_key(
+            job.get("company", ""),
+            job.get("title", ""),
+            job.get("location"),
+            job.get("employmentType"),
+            job.get("remoteStatus")
+        )
+        if key not in groups:
+            groups[key] = []
+        groups[key].append(job)
+
+    # 7. Run matching for each group representative and replicate scores
+    for key, group_jobs in groups.items():
+        # Sort jobs in the group to find the representative
+        group_jobs.sort(key=lambda j: get_job_sort_key(j, matches_by_job))
+        rep_job = group_jobs[0]
+        rep_job_id = rep_job["_id"]
+
         try:
             # Get or generate JobIntelligence (immutable, generated on ingestion - fallback if missing)
-            job_intel_dict = job.get("jobIntel")
+            job_intel_dict = rep_job.get("jobIntel")
             if job_intel_dict:
                 from app.schemas.matching import JobIntelligence
-                job_intel_dict["title"] = job.get("title", "")
-                job_intel_dict["company"] = job.get("company", "")
-                job_intel_dict["location"] = job.get("location", "") or "Unknown"
-                job_intel_dict["employmentType"] = job.get("employmentType") or "full-time"
+                job_intel_dict["title"] = rep_job.get("title", "")
+                job_intel_dict["company"] = rep_job.get("company", "")
+                job_intel_dict["location"] = rep_job.get("location", "") or "Unknown"
+                job_intel_dict["employmentType"] = rep_job.get("employmentType") or "full-time"
                 job_intel = JobIntelligence.model_validate(job_intel_dict)
             else:
                 # Legacy fallback to generate JobIntelligence if missing (pure algorithm/no LLM)
                 job_intel = fallback_extract_job_intelligence(
-                    job_id=job_id,
-                    title=job.get("title", ""),
-                    company=job.get("company", ""),
-                    description=job.get("description", "")
+                    job_id=rep_job_id,
+                    title=rep_job.get("title", ""),
+                    company=rep_job.get("company", ""),
+                    description=rep_job.get("description", "")
                 )
-                job_intel.location = job.get("location", "") or "Unknown"
+                job_intel.location = rep_job.get("location", "") or "Unknown"
                 await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
 
             # Check cache in Convex using signatures
             profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
-            cached_match = matches_by_job.get(job_id)
-            
-            # Match is a cache hit if:
-            # - Existing match exists
-            # - existing.profileVersion == profile_ver
-            # - existing.jobVersion == job_ver
-            # - existing.algorithmVersion == coordinator.config.version
+            cached_match = matches_by_job.get(rep_job_id)
+
             is_cache_hit = (
                 cached_match is not None and
                 cached_match.get("profileVersion") == profile_ver and
@@ -309,70 +367,38 @@ async def run_matching(
             if is_cache_hit:
                 cache_hits += 1
                 score = cached_match["matchScore"]
-                # Let's retrieve matching tier mapping
-                tier = coordinator.config.thresholds
+                tier_thresholds = coordinator.config.thresholds
                 score_tier = "Weak Match"
-                if score >= tier["dreamMatch"]: score_tier = "Dream Match"
-                elif score >= tier["excellentMatch"]: score_tier = "Excellent Match"
-                elif score >= tier["strongMatch"]: score_tier = "Strong Match"
-                elif score >= tier["goodMatch"]: score_tier = "Good Match"
-                elif score >= tier["growthOpportunity"]: score_tier = "Growth Opportunity"
-                elif score >= tier["stretchRole"]: score_tier = "Stretch Role"
-                
-                results.append(RunMatchResponseEntry(
-                    jobId=job_id,
-                    score=score,
-                    tier=score_tier,
-                    confidence=cached_match.get("confidence", 80.0),
-                    cacheStatus="hit"
-                ))
+                if score >= tier_thresholds["dreamMatch"]: score_tier = "Dream Match"
+                elif score >= tier_thresholds["excellentMatch"]: score_tier = "Excellent Match"
+                elif score >= tier_thresholds["strongMatch"]: score_tier = "Strong Match"
+                elif score >= tier_thresholds["goodMatch"]: score_tier = "Good Match"
+                elif score >= tier_thresholds["growthOpportunity"]: score_tier = "Growth Opportunity"
+                elif score >= tier_thresholds["stretchRole"]: score_tier = "Stretch Role"
+
+                match_result_dict = {
+                    "score": score,
+                    "tier": score_tier,
+                    "confidence": cached_match.get("confidence", 80.0),
+                    "cacheStatus": "hit",
+                    "fitReasons": cached_match.get("fitReasons", []),
+                    "missingSkills": cached_match.get("missingSkills", []),
+                    "difficulty": cached_match.get("difficulty", "medium"),
+                    "fitExplanation": cached_match.get("fitExplanation"),
+                    "breakdown": cached_match.get("breakdown"),
+                    "skillsComparison": cached_match.get("skillsComparison"),
+                    "alignments": cached_match.get("alignments"),
+                    "gapAnalysis": cached_match.get("gapAnalysis"),
+                    "careerAlignment": cached_match.get("careerAlignment"),
+                    "profileVersion": profile_ver,
+                    "jobVersion": job_ver,
+                    "processingTimeMs": cached_match.get("processingTimeMs", 0),
+                }
             else:
-                # Cache miss: compute match deterministically using coordination pipeline (no LLM, no Vector)
                 cache_misses += 1
                 match_intel = coordinator.match(candidate_intel, job_intel, cache_status="miss")
-                
-                # Save match record to Convex
                 match_payload = match_intel.model_dump()
-                # Populate base Convex table keys
-                db_payload = {
-                    "userId": user_id,
-                    "jobId": job_id,
-                    "matchScore": match_intel.score,
-                    "matchingVersion": coordinator.config.version,
-                    "fitReasons": match_intel.gapAnalysis.topStrengths,
-                    "missingSkills": match_intel.gapAnalysis.topMissingSkills,
-                    "difficulty": match_intel.difficulty,
-                    "tailoredResumeId": req.resumeId,
-                    
-                    "confidence": match_intel.confidence,
-                    "fitExplanation": match_intel.explanation,
-                    "breakdown": match_payload.get("breakdown"),
-                    "skillsComparison": match_payload.get("skillsComparison"),
-                    "alignments": match_payload.get("alignments"),
-                    "gapAnalysis": match_payload.get("gapAnalysis"),
-                    "careerAlignment": match_payload.get("careerAlignment"),
-                    
-                    "algorithmVersion": match_intel.metadata.algorithmVersion,
-                    "weightsVersion": match_intel.metadata.weightsVersion,
-                    "profileVersion": match_intel.metadata.profileVersion,
-                    "jobVersion": match_intel.metadata.jobVersion,
-                    "processingTimeMs": match_intel.metadata.processingTimeMs,
-                    "cacheStatus": match_intel.metadata.cacheStatus,
-                }
-                
-                matches_to_upsert.append(_strip_nulls(db_payload))
-                
-                # Add to match history
-                history_to_add.append({
-                    "userId": user_id,
-                    "jobId": job_id,
-                    "matchScore": match_intel.score,
-                    "algorithmVersion": coordinator.config.version,
-                    "weightsVersion": "w1.0-default",
-                    "profileVersion": profile_ver
-                })
-                
-                # Map score to tier name
+
                 tier_thresholds = coordinator.config.thresholds
                 score_tier = "Weak Match"
                 if match_intel.score >= tier_thresholds["dreamMatch"]: score_tier = "Dream Match"
@@ -382,15 +408,73 @@ async def run_matching(
                 elif match_intel.score >= tier_thresholds["growthOpportunity"]: score_tier = "Growth Opportunity"
                 elif match_intel.score >= tier_thresholds["stretchRole"]: score_tier = "Stretch Role"
 
+                match_result_dict = {
+                    "score": match_intel.score,
+                    "tier": score_tier,
+                    "confidence": match_intel.confidence,
+                    "cacheStatus": "miss",
+                    "fitReasons": match_intel.gapAnalysis.topStrengths,
+                    "missingSkills": match_intel.gapAnalysis.topMissingSkills,
+                    "difficulty": match_intel.difficulty,
+                    "fitExplanation": match_intel.explanation,
+                    "breakdown": match_payload.get("breakdown"),
+                    "skillsComparison": match_payload.get("skillsComparison"),
+                    "alignments": match_payload.get("alignments"),
+                    "gapAnalysis": match_payload.get("gapAnalysis"),
+                    "careerAlignment": match_payload.get("careerAlignment"),
+                    "profileVersion": profile_ver,
+                    "jobVersion": job_ver,
+                    "processingTimeMs": match_intel.metadata.processingTimeMs,
+                }
+
+            # Replicate match score & details to ALL jobs in the group
+            for member_job in group_jobs:
+                member_id = member_job["_id"]
+                db_payload = {
+                    "userId": user_id,
+                    "jobId": member_id,
+                    "matchScore": match_result_dict["score"],
+                    "matchingVersion": coordinator.config.version,
+                    "fitReasons": match_result_dict["fitReasons"],
+                    "missingSkills": match_result_dict["missingSkills"],
+                    "difficulty": match_result_dict["difficulty"],
+                    "tailoredResumeId": req.resumeId,
+
+                    "confidence": match_result_dict["confidence"],
+                    "fitExplanation": match_result_dict["fitExplanation"],
+                    "breakdown": match_result_dict["breakdown"],
+                    "skillsComparison": match_result_dict["skillsComparison"],
+                    "alignments": match_result_dict["alignments"],
+                    "gapAnalysis": match_result_dict["gapAnalysis"],
+                    "careerAlignment": match_result_dict["careerAlignment"],
+
+                    "algorithmVersion": coordinator.config.version,
+                    "weightsVersion": "w1.0-default",
+                    "profileVersion": match_result_dict["profileVersion"],
+                    "jobVersion": match_result_dict["jobVersion"],
+                    "processingTimeMs": match_result_dict["processingTimeMs"],
+                    "cacheStatus": match_result_dict["cacheStatus"],
+                }
+                matches_to_upsert.append(_strip_nulls(db_payload))
+
+                history_to_add.append({
+                    "userId": user_id,
+                    "jobId": member_id,
+                    "matchScore": match_result_dict["score"],
+                    "algorithmVersion": coordinator.config.version,
+                    "weightsVersion": "w1.0-default",
+                    "profileVersion": match_result_dict["profileVersion"]
+                })
+
                 results.append(RunMatchResponseEntry(
-                    jobId=job_id,
-                    score=match_intel.score,
-                    tier=score_tier,
-                    confidence=match_intel.confidence,
-                    cacheStatus="miss"
+                    jobId=member_id,
+                    score=match_result_dict["score"],
+                    tier=match_result_dict["tier"],
+                    confidence=match_result_dict["confidence"],
+                    cacheStatus=match_result_dict["cacheStatus"]
                 ))
-        except Exception as job_err:
-            logger.error(f"Error matching job {job_id}: {job_err}")
+        except Exception as group_err:
+            logger.error(f"Error matching group {key} (rep_job: {rep_job_id}): {group_err}")
             continue
 
     # Bulk upsert matches in batches
@@ -506,45 +590,97 @@ async def refresh_match(
     # 4. Perform match bypassing cache
     coordinator = MatchingCoordinator()
     match_intel = coordinator.match(candidate_intel, job_intel, cache_status="miss")
-    
-    # 5. Save/Update match record
     match_payload = match_intel.model_dump()
-    db_payload = {
-        "userId": user_id,
-        "jobId": req.jobId,
-        "matchScore": match_intel.score,
-        "matchingVersion": coordinator.config.version,
-        "fitReasons": match_intel.gapAnalysis.topStrengths,
-        "missingSkills": match_intel.gapAnalysis.topMissingSkills,
-        "difficulty": match_intel.difficulty,
-        "tailoredResumeId": resume_id,
-        
-        "confidence": match_intel.confidence,
-        "fitExplanation": match_intel.explanation,
-        "breakdown": match_payload.get("breakdown"),
-        "skillsComparison": match_payload.get("skillsComparison"),
-        "alignments": match_payload.get("alignments"),
-        "gapAnalysis": match_payload.get("gapAnalysis"),
-        "careerAlignment": match_payload.get("careerAlignment"),
-        
-        "algorithmVersion": match_intel.metadata.algorithmVersion,
-        "weightsVersion": match_intel.metadata.weightsVersion,
-        "profileVersion": match_intel.metadata.profileVersion,
-        "jobVersion": match_intel.metadata.jobVersion,
-        "processingTimeMs": match_intel.metadata.processingTimeMs,
-        "cacheStatus": match_intel.metadata.cacheStatus,
-    }
-    await call_convex("mutation", "matching:upsertMatch", _strip_nulls(db_payload))
-    
-    # 6. Add to match history
-    profile_ver, _ = coordinator.get_version_signatures(candidate_intel, job_intel)
-    await call_convex("mutation", "matching:addMatchHistory", {
-        "userId": user_id,
-        "jobId": req.jobId,
-        "matchScore": match_intel.score,
-        "algorithmVersion": coordinator.config.version,
-        "weightsVersion": "w1.0-default",
-        "profileVersion": profile_ver
-    })
+    profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
+
+    # 5. Group replication: find all active jobs with the same group key
+    current_group_key = get_group_key(
+        job.get("company", ""),
+        job.get("title", ""),
+        job.get("location"),
+        job.get("employmentType"),
+        job.get("remoteStatus")
+    )
+
+    # Fetch all active jobs to find members of this group
+    member_jobs = []
+    cursor = None
+    while True:
+        res = await call_convex("query", "matching:listActiveJobsWithIntelligence", {
+            "paginationOpts": {
+                "numItems": 1000,
+                "cursor": cursor
+            }
+        })
+        if not res or not res.get("page"):
+            break
+        for j in res.get("page", []):
+            j_key = get_group_key(
+                j.get("company", ""),
+                j.get("title", ""),
+                j.get("location"),
+                j.get("employmentType"),
+                j.get("remoteStatus")
+            )
+            if j_key == current_group_key:
+                member_jobs.append(j)
+        cursor = res.get("continueCursor")
+        if res.get("isDone") or not cursor:
+            break
+
+    # If no member jobs were found (should at least contain 'job'), fall back to just req.jobId
+    if not any(j["_id"] == req.jobId for j in member_jobs):
+        member_jobs.append(job)
+
+    # Replicate match score & details to ALL jobs in the group
+    matches_to_upsert = []
+    history_to_add = []
+    for member_job in member_jobs:
+        member_id = member_job["_id"]
+        db_payload = {
+            "userId": user_id,
+            "jobId": member_id,
+            "matchScore": match_intel.score,
+            "matchingVersion": coordinator.config.version,
+            "fitReasons": match_intel.gapAnalysis.topStrengths,
+            "missingSkills": match_intel.gapAnalysis.topMissingSkills,
+            "difficulty": match_intel.difficulty,
+            "tailoredResumeId": resume_id,
+
+            "confidence": match_intel.confidence,
+            "fitExplanation": match_intel.explanation,
+            "breakdown": match_payload.get("breakdown"),
+            "skillsComparison": match_payload.get("skillsComparison"),
+            "alignments": match_payload.get("alignments"),
+            "gapAnalysis": match_payload.get("gapAnalysis"),
+            "careerAlignment": match_payload.get("careerAlignment"),
+
+            "algorithmVersion": coordinator.config.version,
+            "weightsVersion": "w1.0-default",
+            "profileVersion": profile_ver,
+            "jobVersion": job_ver,
+            "processingTimeMs": match_intel.metadata.processingTimeMs,
+            "cacheStatus": match_intel.metadata.cacheStatus,
+        }
+        matches_to_upsert.append(_strip_nulls(db_payload))
+
+        history_to_add.append({
+            "userId": user_id,
+            "jobId": member_id,
+            "matchScore": match_intel.score,
+            "algorithmVersion": coordinator.config.version,
+            "weightsVersion": "w1.0-default",
+            "profileVersion": profile_ver
+        })
+
+    # Bulk upsert match records and history
+    batch_size = 200
+    for i in range(0, len(matches_to_upsert), batch_size):
+        batch = matches_to_upsert[i:i + batch_size]
+        await call_convex("mutation", "matching:upsertMatchesBulk", {"matches": batch})
+
+    for i in range(0, len(history_to_add), batch_size):
+        batch = history_to_add[i:i + batch_size]
+        await call_convex("mutation", "matching:addMatchHistoryBulk", {"historyItems": batch})
 
     return match_intel

@@ -15,6 +15,7 @@ import type * as company_intelligence from "../company_intelligence.js";
 import type * as ingestionRuns from "../ingestionRuns.js";
 import type * as jobs from "../jobs.js";
 import type * as matching from "../matching.js";
+import type * as migration from "../migration.js";
 import type * as processingJobs from "../processingJobs.js";
 import type * as profiles from "../profiles.js";
 import type * as resumes from "../resumes.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   ingestionRuns: typeof ingestionRuns;
   jobs: typeof jobs;
   matching: typeof matching;
+  migration: typeof migration;
   processingJobs: typeof processingJobs;
   profiles: typeof profiles;
   resumes: typeof resumes;

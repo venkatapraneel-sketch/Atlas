@@ -118,7 +118,7 @@ export const listRecent = query({
   },
 });
 
-// Query active/running ingestion run
+// Query active/running ingestion run (self-heals stale stuck runs after 10 minutes)
 export const getActive = query({
   args: {},
   handler: async (ctx) => {

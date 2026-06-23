@@ -8,7 +8,7 @@ import { LocationBadge, ATSBadge } from '@/components/ui/Badges'
 import { MatchScoreRing } from './FitAnalysisModal'
 import FitAnalysisModal from './FitAnalysisModal'
 import { JobMatch } from '@/types/match'
-import { useQuery, useMutation } from 'convex/react'
+import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../convex/_generated/api'
 import { fetchWithAuth } from '@/lib/api/client'
@@ -27,22 +27,35 @@ interface JobCardProps {
     experienceLevel?: string
     employmentType?: string
     atsPlatform?: string
+    sponsorsVisa?: boolean
     salary?: {
       min?: number
       max?: number
       currency?: string
       interval?: string
     }
+    isGroup?: boolean
+    groupKey?: string
+    openingsCount?: number
+    minSalary?: number
+    maxSalary?: number
+    salaryCurrency?: string
+    salaryInterval?: string
+    newestPostingDate?: number
+    oldestPostingDate?: number
+    maxMatchScore?: number
+    allOpenings?: Array<any>
   }
   index: number
   onSave: (jobId: string) => void
   saved: boolean
+  savedJobIds?: string[]
   match?: JobMatch
   onMatchUpdate?: (updatedMatch: JobMatch) => void
   theme?: 'light' | 'dark'
 }
 
-export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatchUpdate, theme = 'dark' }: JobCardProps) {
+export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: initialMatch, onMatchUpdate, theme = 'dark' }: JobCardProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -198,6 +211,40 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
     gsap.to(ref.current, { rotateX: 0, rotateY: 0, duration: 0.5, ease: 'power3.out' })
   }
 
+  const formatRelativeTime = (sec: number) => {
+    const diff = (Date.now() - sec * 1000) / 1000;
+    if (diff < 60) return 'just now';
+    const mins = Math.floor(diff / 60);
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days === 1) return 'yesterday';
+    return `${days}d ago`;
+  };
+
+  const formatSalaryRange = () => {
+    const min = job.minSalary;
+    const max = job.maxSalary;
+    const currency = job.salaryCurrency || 'USD';
+    const interval = job.salaryInterval || 'yr';
+    if (min === undefined && max === undefined) return null;
+    const currSym = currency === 'USD' ? '$' : currency;
+    const formatNum = (num: number) => num >= 1000 ? `${num / 1000}k` : num.toString();
+
+    if (min !== undefined && max !== undefined) {
+      if (min === max) {
+        return `${currSym}${formatNum(min)} / ${interval}`;
+      }
+      return `${currSym}${formatNum(min)} - ${currSym}${formatNum(max)} / ${interval}`;
+    } else if (min !== undefined) {
+      return `>= ${currSym}${formatNum(min)} / ${interval}`;
+    } else if (max !== undefined) {
+      return `<= ${currSym}${formatNum(max)} / ${interval}`;
+    }
+    return null;
+  };
+
   // Format Salary string
   const formatSalary = () => {
     if (!job.salary) return null
@@ -274,7 +321,14 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                 }`}>
                   {job.title}
                 </h3>
-                <p className={`text-sm font-medium capitalize mt-0.5 ${theme === 'light' ? 'text-slate-500' : 'text-white/55'}`}>{job.company}</p>
+                <p className={`text-sm font-medium capitalize mt-0.5 flex items-center gap-2 ${theme === 'light' ? 'text-slate-500' : 'text-white/55'}`}>
+                  <span>{job.company}</span>
+                  {job.openingsCount && job.openingsCount > 1 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-[#5b73ff]/15 text-[#7a93ff] border border-[#5b73ff]/25">
+                      {job.openingsCount} Openings
+                    </span>
+                  )}
+                </p>
               </div>
 
               {/* Match Score Indicator Ring */}
@@ -317,11 +371,34 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                 </span>
               )}
 
-              {job.salary && (
+              {job.isGroup && formatSalaryRange() ? (
+                <div className="flex items-center gap-1 text-[10px] text-[#00c781] font-mono bg-[#00c781]/10 px-2 py-0.5 rounded-md border border-[#00c781]/20">
+                  <DollarSign className="w-3 h-3" />
+                  <span>{formatSalaryRange()}</span>
+                </div>
+              ) : job.salary && formatSalary() ? (
                 <div className="flex items-center gap-1 text-[10px] text-[#00c781] font-mono bg-[#00c781]/10 px-2 py-0.5 rounded-md border border-[#00c781]/20">
                   <DollarSign className="w-3 h-3" />
                   <span>{formatSalary()}</span>
                 </div>
+              ) : null}
+
+              {/* Visa Sponsorship Badge — critical for international students */}
+              {job.sponsorsVisa === true && (
+                <span
+                  title="This company sponsors H1B/OPT visas"
+                  className="px-2 py-0.5 rounded-md text-[9px] font-mono border border-[#10b981]/30 bg-[#10b981]/10 text-[#10b981] flex items-center gap-1"
+                >
+                  <span>🛂</span> Sponsors Visa
+                </span>
+              )}
+              {job.sponsorsVisa === false && (
+                <span
+                  title="This company does not sponsor visas"
+                  className="px-2 py-0.5 rounded-md text-[9px] font-mono border border-red-500/20 bg-red-500/5 text-red-400/70"
+                >
+                  No Sponsorship
+                </span>
               )}
 
               {localMatch && (
@@ -330,6 +407,15 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                 </span>
               )}
             </div>
+
+            {/* Description Preview */}
+            {job.description && (
+              <p className={`text-xs mt-3.5 line-clamp-2 leading-relaxed ${
+                theme === 'light' ? 'text-slate-500' : 'text-white/45'
+              }`}>
+                {job.description}
+              </p>
+            )}
 
             {/* Main Action Links */}
             <div className={`flex items-center gap-3 pt-1 border-t mt-4 ${theme === 'light' ? 'border-slate-100' : 'border-white/[0.04]'}`}>
@@ -399,8 +485,101 @@ export function JobCard({ job, index, onSave, saved, match: initialMatch, onMatc
                 
                 <div className={`flex items-center gap-2 text-[10px] font-mono mt-3 ${theme === 'light' ? 'text-slate-400' : 'text-white/25'}`}>
                   <Calendar className="w-3.5 h-3.5" />
-                  <span>Posted on: {formattedDate}</span>
+                  {job.isGroup && job.newestPostingDate && job.oldestPostingDate ? (
+                    <span>
+                      Newest: {formatRelativeTime(job.newestPostingDate)} • Oldest: {formatRelativeTime(job.oldestPostingDate)}
+                    </span>
+                  ) : (
+                    <span>Posted on: {formattedDate} ({formatRelativeTime(job.datePosted)})</span>
+                  )}
                 </div>
+
+                {/* Individual Openings list inside expanded details */}
+                {job.isGroup && job.allOpenings && job.allOpenings.length > 1 && (
+                  <div className={`mt-5 pt-4 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/[0.04]'}`}>
+                    <div className="flex items-center gap-2 mb-3">
+                      <ChevronDown className="w-4 h-4 text-[#5b73ff]" />
+                      <h5 className={`text-xs font-semibold uppercase tracking-wider ${theme === 'light' ? 'text-slate-600' : 'text-white/60'}`}>
+                        All Openings ({job.allOpenings.length})
+                      </h5>
+                    </div>
+                    <div className="space-y-3">
+                      {job.allOpenings.map((op: any, opIdx: number) => {
+                        const opSalary = op.salary ? (() => {
+                          const { min, max, currency, interval } = op.salary;
+                          const currSym = currency === 'USD' ? '$' : (currency || '');
+                          const formatNum = (num: number) => num >= 1000 ? `${num / 1000}k` : num.toString();
+                          if (min !== undefined && max !== undefined) {
+                            return min === max ? `${currSym}${formatNum(min)} / ${interval}` : `${currSym}${formatNum(min)} - ${currSym}${formatNum(max)} / ${interval}`;
+                          }
+                          return null;
+                        })() : null;
+
+                        const opDate = new Date(op.datePosted * 1000).toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                        });
+
+                        const opSaved = savedJobIds.includes(op._id);
+
+                        return (
+                          <div
+                            key={op._id}
+                            className={`flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl border ${
+                              theme === 'light' 
+                                ? 'bg-slate-50 border-slate-200' 
+                                : 'bg-white/[0.01] border-white/[0.04] hover:bg-white/[0.02]'
+                            }`}
+                          >
+                            <div className="space-y-1.5 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className={`text-xs font-semibold ${theme === 'light' ? 'text-slate-700' : 'text-white/80'}`}>
+                                  Opening #{opIdx + 1}
+                                </span>
+                                {op.remoteStatus && <span className={`px-2 py-0.5 rounded text-[9px] font-mono border capitalize ${
+                                  theme === 'light'
+                                    ? 'border-slate-200 bg-slate-50 text-slate-500'
+                                    : 'border-white/[0.06] bg-white/[0.02] text-white/40'
+                                }`}>{op.remoteStatus}</span>}
+                                <span className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                                  Posted {formatRelativeTime(op.datePosted)} ({opDate})
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-4 text-[10px] font-mono text-white/40 flex-wrap">
+                                <span>📍 {op.location}</span>
+                                {opSalary && <span className="text-[#00c781]">💰 {opSalary}</span>}
+                                {op.atsPlatform && <span>🔌 ATS: {op.atsPlatform}</span>}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <a
+                                href={op.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center gap-1.5 px-3.5 py-2 bg-[#5b73ff] hover:opacity-90 active:scale-[0.97] rounded-xl text-xs font-semibold text-white transition-all"
+                              >
+                                Apply
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                              <button
+                                onClick={() => onSave(op._id)}
+                                className={`flex items-center gap-1.5 px-3 py-2 border rounded-xl text-xs font-medium transition-all ${
+                                  opSaved
+                                    ? 'border-[#f59e0b]/30 text-[#f59e0b] bg-[#f59e0b]/10 hover:border-[#f59e0b]/40'
+                                    : 'border-white/10 hover:border-white/20 text-white/50'
+                                }`}
+                              >
+                                <Bookmark className="w-3.5 h-3.5" fill={opSaved ? 'currentColor' : 'none'} />
+                                {opSaved ? 'Saved' : 'Save'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* ATS Scoring and Improvement Section */}
                 <div className={`mt-5 pt-4 border-t ${theme === 'light' ? 'border-slate-200' : 'border-white/[0.04]'}`}>

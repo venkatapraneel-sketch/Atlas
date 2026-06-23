@@ -160,13 +160,14 @@ async def extract_candidate_profile(markdown: str) -> dict[str, Any]:
     """Structure resume text via Groq using litellm and restore dates, return dict profile."""
     # Call completion with Pydantic structured output
     response = completion(
-        model="groq/llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         messages=[
             {"role": "system", "content": "You are a precise data extractor helper."},
             {"role": "user", "content": PARSE_RESUME_PROMPT.format(markdown=markdown)}
         ],
         response_format=CandidateProfile,
-        temperature=0.0
+        temperature=0.0,
+        workload="resume_parsing"
     )
     
     # Extract candidate profile object

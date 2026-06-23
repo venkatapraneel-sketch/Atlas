@@ -6,11 +6,14 @@ logger = logging.getLogger(__name__)
 
 SUMMER_2026_URL = "https://raw.githubusercontent.com/SimplifyJobs/Summer2026-Internships/dev/.github/scripts/listings.json"
 NEW_GRAD_URL = "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json"
+# PittCSC maintains a separate feed with the same JSON schema as SimplifyJobs
+# It has ~1,400 active listings with ~15% overlap with SimplifyJobs (handled by deduplication)
+PITTCSC_SUMMER_URL = "https://raw.githubusercontent.com/pittcsc/Summer2026-Internships/dev/.github/scripts/listings.json"
 
 async def fetch_simplify_jobs(source_type: str, active_only: bool = True) -> List[Dict[str, Any]]:
     """
     Fetch raw JSON listings from the specified SimplifyJobs source.
-    source_type can be: "Summer2026-Internships" or "New-Grad-Positions".
+    source_type can be: "Summer2026-Internships", "New-Grad-Positions", or "PittCSC-Internships".
     
     CRITICAL: The Simplify feeds contain 16,000+ listings, but the vast majority
     are CLOSED/EXPIRED (active=False). We MUST filter to active=True only,
@@ -20,6 +23,8 @@ async def fetch_simplify_jobs(source_type: str, active_only: bool = True) -> Lis
         url = SUMMER_2026_URL
     elif source_type == "New-Grad-Positions":
         url = NEW_GRAD_URL
+    elif source_type == "PittCSC-Internships":
+        url = PITTCSC_SUMMER_URL
     else:
         raise ValueError(f"Invalid Simplify source type: {source_type}")
 

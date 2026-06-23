@@ -1,9 +1,10 @@
 import logging
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header
 from pydantic import BaseModel, Field
 
 from app.utils.security import verify_token
+from app.utils.supabase import query_supabase
 from app.company.service import company_intel_service, call_convex, _strip_nulls
 
 logger = logging.getLogger(__name__)
@@ -34,22 +35,20 @@ async def list_companies(
     payload: dict = Depends(verify_token)
 ):
     """List or search companies with multi-dimensional facets."""
-    args = {}
-    if queryText: args["queryText"] = queryText
-    if industry: args["industry"] = industry
-    if technology: args["technology"] = technology
-    if location: args["location"] = location
-    if companySize: args["companySize"] = companySize
-    if publicPrivateStatus: args["publicPrivateStatus"] = publicPrivateStatus
-    if remoteHiring is not None: args["remoteHiring"] = remoteHiring
-    if internshipHiring is not None: args["internshipHiring"] = internshipHiring
-    if newGradHiring is not None: args["newGradHiring"] = newGradHiring
-    if engineeringHiring is not None: args["engineeringHiring"] = engineeringHiring
-
-    if args:
-        return await call_convex("query", "company_intelligence:search", args)
-    else:
-        return await call_convex("query", "company_intelligence:listAll", {})
+    params = {}
+    if queryText:
+        params["canonical_name"] = f"ilike.*{queryText}*"
+    if industry:
+        params["industry"] = f"eq.{industry}"
+    if location:
+        params["city"] = f"ilike.*{location}*"
+    if companySize:
+        params["estimated_size"] = f"eq.{companySize}"
+        
+    params["limit"] = "50"
+    
+    results = await query_supabase("company_registry", params)
+    return results
 
 @router.get("/{company_id}", response_model=Dict[str, Any])
 async def get_company_details(
@@ -57,14 +56,17 @@ async def get_company_details(
     payload: dict = Depends(verify_token)
 ):
     """Retrieve detailed Company Intelligence and its active jobs (with match status)."""
-    clerk_id = payload.get("sub")
-    details = await call_convex("query", "company_intelligence:getCompanyDetails", {
-        "companyId": company_id,
-        "clerkId": clerk_id
-    })
-    if not details:
+    results = await query_supabase("company_registry", {"id": f"eq.{company_id}", "limit": "1"})
+    if not results:
         raise HTTPException(status_code=404, detail="Company not found")
-    return details
+    
+    company = results[0]
+    
+    # Fetch active jobs for this company
+    jobs = await query_supabase("jobs", {"company_id": f"eq.{company_id}", "active": "eq.true"})
+    company["activeJobs"] = jobs
+    
+    return company
 
 @router.post("/{company_id}/enrich", response_model=Dict[str, Any])
 async def trigger_enrichment(
@@ -108,3 +110,56 @@ async def ingest_company(
     background_tasks.add_task(company_intel_service.enrich_company, company_id)
     
     return {"status": "success", "companyId": company_id}
+
+@router.get("/extensions", response_model=Dict[str, Any])
+async def get_all_company_extensions(
+    apikey: Optional[str] = Header(None)
+):
+    """Retrieve all local SQLite extensions, authenticated by apikey."""
+    import os
+    sup_key = os.getenv("SUPABASE_KEY")
+    if apikey != sup_key:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+        
+    import sqlite3
+    from app.registry.local_db import DB_PATH
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM company_extensions")
+        rows = cursor.fetchall()
+        conn.close()
+        
+        import json
+        res = {}
+        for row in rows:
+            data = dict(row)
+            cid = data.get("company_id")
+            if not cid:
+                continue
+            # Decode json
+            for k in ["quality_score_breakdown", "peak_hiring_months", "crawl_statistics"]:
+                if data.get(k):
+                    try:
+                        data[k] = json.loads(data[k])
+                    except Exception:
+                        data[k] = {} if k != "peak_hiring_months" else []
+            res[cid] = data
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/{company_id}/extensions", response_model=Dict[str, Any])
+async def get_company_extensions(
+    company_id: str,
+    apikey: Optional[str] = Header(None)
+):
+    """Retrieve local SQLite extensions for a company, authenticated by apikey."""
+    import os
+    sup_key = os.getenv("SUPABASE_KEY")
+    if apikey != sup_key:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+        
+    from app.registry.local_db import get_local_extension
+    return get_local_extension(company_id)

@@ -135,4 +135,4 @@ def test_gold_dataset_rankings_and_performance():
         assert 0.0 <= m.score <= 100.0
         assert 0.0 <= m.confidence <= 100.0
         assert len(m.explanation) > 0
-        assert "requiredSkills" in m.breakdown
+        assert "Skills" in m.breakdown

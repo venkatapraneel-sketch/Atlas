@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react'
 import Link from 'next/link'
-import { useQuery } from 'convex/react'
+import { useQuery } from '@/lib/convex-supabase-mock'
 import { api } from '../../../../convex/_generated/api'
 import { 
   Search, SlidersHorizontal, Briefcase, Globe, Users, 
@@ -294,7 +294,7 @@ export default function CompaniesPage() {
               <Loader2 className="w-8 h-8 text-[#5b73ff] animate-spin" />
               <span className="mt-3 text-sm text-white/50 font-mono">Synthesizing matched company nodes...</span>
             </div>
-          ) : searchResults.length === 0 ? (
+          ) : !searchResults || searchResults.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 bg-[#0f0f0f] border border-white/[0.06] rounded-2xl text-center px-6">
               <Building className="w-12 h-12 text-white/20 mb-4" />
               <h3 className="text-lg font-bold text-white mb-2">No Companies Found</h3>

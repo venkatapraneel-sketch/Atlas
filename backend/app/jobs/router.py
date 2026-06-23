@@ -13,8 +13,17 @@ from app.jobs.normalize import normalize_job, make_location_slug, normalize_loca
 from app.jobs.company import canonicalize_company_name
 from app.jobs.dedupe import generate_signature, evaluate_duplicate
 from app.matching.intelligence import extract_job_intelligence
+from app.jobs.change_detector import compute_job_hash
 import asyncio
 from app.company.service import company_intel_service
+from app.utils.supabase import (
+    get_active_ingestion_run,
+    create_ingestion_run,
+    update_ingestion_run_progress,
+    complete_ingestion_run,
+    fail_ingestion_run,
+    get_recent_ingestion_runs
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +40,17 @@ class IngestRequest(BaseModel):
 # Convex HTTP helper
 # ──────────────────────────────────────────────────────────────────────────────
 
+_convex_client = None
+
+def get_convex_client():
+    global _convex_client
+    if _convex_client is None:
+        _convex_client = httpx.AsyncClient(timeout=60.0)
+    return _convex_client
+
+
 async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    """Helper to query/mutate Convex via HTTP API."""
+    """Helper to query/mutate Convex via HTTP API with connection pooling."""
     url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
     headers = {
         "Content-Type": "application/json",
@@ -43,22 +61,22 @@ async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
         "args": args,
         "format": "json"
     }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(url, json=payload, headers=headers, timeout=60.0)
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex {endpoint_type} failed: {response.text}"
-            )
-        res = response.json()
-        if res.get("status") == "error":
-            error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-            logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex error: {error_msg}"
-            )
-        return res.get("value")
+    client = get_convex_client()
+    response = await client.post(url, json=payload, headers=headers)
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Convex {endpoint_type} failed: {response.text}"
+        )
+    res = response.json()
+    if res.get("status") == "error":
+        error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
+        logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Convex error: {error_msg}"
+        )
+    return res.get("value")
 
 
 def _strip_nulls(obj: Any) -> Any:
@@ -269,6 +287,392 @@ async def _process_single_job(
     return "upserted" if any_upserted else "skipped"
 
 
+async def process_jobs_batch(
+    raw_listings: List[Dict[str, Any]],
+    source_type: str,
+    active_external_ids: set,
+    company_cache: Dict[str, str],
+    description_from_payload: bool = False,
+    desc_cache: Optional[Dict[str, str]] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """
+    Process a batch of raw jobs in a performance-optimized, bulk-oriented manner.
+    Writes entirely to Supabase database.
+    """
+    from app.utils.supabase import query_supabase, insert_supabase, update_supabase
+    import uuid
+    import time
+    
+    if not raw_listings:
+        return {"inserted": 0, "updated": 0, "skipped": 0, "new_or_modified_job_ids": set()}
+
+    inserted_count = 0
+    updated_count = 0
+    skipped_count = 0
+    new_or_modified_job_ids = set()
+
+    # 1. Pre-normalization and Location Extraction
+    normalized_items = []
+    expired_jobs_to_deactivate = []
+
+    for raw_job in raw_listings:
+        if not raw_job.get("title") or not raw_job.get("company_name") or not raw_job.get("url"):
+            logger.warning(f"Skipping invalid raw job (missing title/company/url)")
+            skipped_count += 1
+            continue
+
+        raw_locations = raw_job.get("locations", [])
+        if isinstance(raw_locations, str):
+            raw_locations = [raw_locations]
+        if not raw_locations:
+            raw_locations = [None]
+
+        desc_override = None
+        if description_from_payload:
+            desc_override = raw_job.get("description")
+        elif desc_cache:
+            desc_override = desc_cache.get(raw_job.get("url", "").strip())
+
+        for loc in raw_locations:
+            try:
+                # Prepare raw copy with pre-fetched description
+                raw_job_with_desc = raw_job.copy()
+                if desc_override:
+                    raw_job_with_desc["_prefetched_description"] = desc_override
+                
+                try:
+                    normalized = normalize_job(raw_job_with_desc, source_type)
+                except JobExpiredException as expired_err:
+                    title_clean = normalize_title(raw_job.get("title", ""))
+                    company_clean = canonicalize_company_name(raw_job.get("company_name", ""))
+                    raw_id = raw_job.get("id") or str(hash(raw_job.get("url", "")))
+                    ext_id = f"{source_type}-{raw_id}"
+                    loc_clean = "Unknown"
+                    if loc:
+                        clean_loc, _ = normalize_location(loc)
+                        loc_slug = make_location_slug(clean_loc)
+                        ext_id = f"{ext_id}-{loc_slug}"
+                        loc_clean = clean_loc
+                    elif raw_locations and raw_locations[0]:
+                        loc_clean, _ = normalize_location(raw_locations[0])
+
+                    expired_jobs_to_deactivate.append({
+                        "external_id": ext_id,
+                        "company": company_clean,
+                        "title": title_clean,
+                        "location": loc_clean,
+                    })
+                    skipped_count += 1
+                    continue
+
+                if loc:
+                    clean_loc, remote_status = normalize_location(loc)
+                    normalized["location"] = clean_loc
+                    normalized["remoteStatus"] = remote_status
+                    loc_slug = make_location_slug(clean_loc)
+                    normalized["externalId"] = f"{normalized['externalId']}-{loc_slug}"
+
+                active_external_ids.add(normalized["externalId"])
+
+                normalized_items.append({
+                    "normalized": normalized,
+                    "raw_job": raw_job,
+                })
+            except Exception as e:
+                logger.error(f"Failed to normalize raw job: {e}")
+                skipped_count += 1
+
+    # Deactivate expired jobs gathered in this batch in Supabase
+    for expired in expired_jobs_to_deactivate:
+        try:
+            dedupe_result = await query_supabase("jobs", {
+                "external_id": f"eq.{expired['external_id']}",
+                "company": f"eq.{expired['company']}",
+                "title": f"eq.{expired['title']}",
+                "location": f"eq.{expired['location']}"
+            })
+            if dedupe_result:
+                matched = dedupe_result[0]
+                if matched.get("active") != False:
+                    logger.info(f"Deactivating closed job in Supabase: {matched['id']}")
+                    if not dry_run:
+                        await update_supabase("jobs", {"active": False, "is_archived": True, "archived_at": int(time.time()), "archive_reason": "expired"}, {"id": f"eq.{matched['id']}"})
+        except Exception as db_err:
+            logger.debug(f"Could not deactivate expired job in database: {db_err}")
+
+    if not normalized_items:
+        return {"inserted": inserted_count, "updated": updated_count, "skipped": skipped_count, "new_or_modified_job_ids": new_or_modified_job_ids}
+
+    # 2. Bulk Company Upsert using in-memory cache in Supabase
+    companies_to_upsert = []
+    seen_companies = set()
+    for item in normalized_items:
+        comp_name = item["normalized"]["company"]
+        if comp_name not in company_cache and comp_name not in seen_companies:
+            seen_companies.add(comp_name)
+            companies_to_upsert.append({
+                "name": comp_name,
+                "website": item["raw_job"].get("company_url"),
+                "ats_platform": item["normalized"].get("atsPlatform"),
+                "ats_slug": item["normalized"].get("atsSlug")
+            })
+
+    if companies_to_upsert:
+        if dry_run:
+            logger.info(f"[Dry Run] Would bulk upsert {len(companies_to_upsert)} companies: {companies_to_upsert}")
+            for comp in companies_to_upsert:
+                company_cache[comp["name"]] = "mock-company-id"
+        else:
+            logger.info(f"Bulk upserting {len(companies_to_upsert)} new companies in Supabase...")
+            try:
+                # Add default keys to pass key match constraint
+                all_comp_keys = set()
+                for c in companies_to_upsert:
+                    all_comp_keys.update(c.keys())
+                for c in companies_to_upsert:
+                    c["id"] = f"comp_{uuid.uuid4().hex[:12]}"
+                    c["creation_time"] = int(time.time() * 1000)
+                    c["created_at"] = int(time.time() * 1000)
+                    c["updated_at"] = int(time.time() * 1000)
+                    for k in ("logo_url", "industry", "description", "slug", "tier", "is_active", "ats_url"):
+                        if k not in c:
+                            c[k] = None
+
+                new_companies = await insert_supabase("companies", companies_to_upsert)
+                for comp in new_companies:
+                    company_cache[comp["name"]] = comp["id"]
+            except Exception as comp_err:
+                logger.error(f"Bulk company upsert in Supabase failed: {comp_err}")
+                # Fallback to single upserts
+                for comp in companies_to_upsert:
+                    try:
+                        comp["id"] = f"comp_{uuid.uuid4().hex[:12]}"
+                        comp["creation_time"] = int(time.time() * 1000)
+                        comp["created_at"] = int(time.time() * 1000)
+                        comp["updated_at"] = int(time.time() * 1000)
+                        res = await insert_supabase("companies", [comp])
+                        if res:
+                            company_cache[comp["name"]] = res[0]["id"]
+                    except Exception:
+                        pass
+
+    # Assign companyId to normalized jobs
+    for item in normalized_items:
+        comp_name = item["normalized"]["company"]
+        item["normalized"]["companyId"] = company_cache.get(comp_name)
+
+    # 3. Query Duplications in Bulk from Supabase
+    ext_ids = [item["normalized"]["externalId"] for item in normalized_items]
+    existing_jobs = []
+    if ext_ids:
+        try:
+            # Chunk queries of external_ids to avoid URL length constraints
+            for chunk_start in range(0, len(ext_ids), 50):
+                chunk = ext_ids[chunk_start:chunk_start + 50]
+                formatted_ids = ",".join([f'"{eid}"' for eid in chunk])
+                res = await query_supabase("jobs", {"external_id": f"in.({formatted_ids})"})
+                existing_jobs.extend(res)
+        except Exception as de_err:
+            logger.error(f"Supabase dedupe check query failed: {de_err}")
+
+    # Map existing jobs to camelCase and key by external_id
+    existing_by_ext_id = {}
+    for job in existing_jobs:
+        mapped = {
+            "_id": job.get("id"),
+            "id": job.get("id"),
+            "externalId": job.get("external_id"),
+            "source": job.get("source"),
+            "title": job.get("title"),
+            "company": job.get("company"),
+            "location": job.get("location"),
+            "url": job.get("url"),
+            "active": job.get("active"),
+            "description": job.get("description"),
+            "terms": job.get("terms"),
+            "datePosted": job.get("date_posted"),
+            "remoteStatus": job.get("remote_status"),
+            "experienceLevel": job.get("experience_level"),
+            "employmentType": job.get("employment_type"),
+            "companyId": job.get("company_id"),
+            "atsPlatform": job.get("ats_platform"),
+            "atsSlug": job.get("ats_slug"),
+            "atsConfidence": job.get("ats_confidence"),
+            "sponsorsVisa": job.get("sponsors_visa"),
+            "contentHash": job.get("content_hash"),
+            "isArchived": job.get("is_archived"),
+        }
+        existing_by_ext_id[job["external_id"]] = mapped
+
+    # Evaluate duplicates & construct job upsert payloads
+    records_to_insert = []
+    updates_to_run = []
+
+    for item in normalized_items:
+        norm = item["normalized"]
+        ext_id = norm["externalId"]
+        
+        existing = existing_by_ext_id.get(ext_id)
+        existing_list = [existing] if existing else []
+        
+        status, match = evaluate_duplicate(norm, existing_list)
+
+        is_existing_placeholder = False
+        existing_desc = ""
+        existing_url = ""
+        if existing:
+            existing_desc = existing.get("description") or ""
+            existing_url = existing.get("url") or ""
+            is_existing_placeholder = (
+                existing_desc == "Description available on company application page."
+                or not existing_desc.strip()
+            )
+
+        new_desc = norm.get("description") or ""
+        is_new_real = (
+            new_desc != "Description available on company application page."
+            and len(new_desc.strip()) > 50
+        )
+
+        if status == "skip" and existing:
+            url_changed = existing_url != norm["url"]
+            desc_improved = is_existing_placeholder and is_new_real
+            if url_changed or desc_improved:
+                status = "update"
+                match = existing
+
+        if status == "skip":
+            skipped_count += 1
+            continue
+
+        # Map to snake_case for Supabase
+        content_hash = compute_job_hash(norm)
+        supabase_record = {
+            "id": match["id"] if status == "update" else f"job_{uuid.uuid4().hex[:12]}",
+            "external_id": ext_id,
+            "source": norm.get("source"),
+            "title": norm.get("title"),
+            "company": norm.get("company"),
+            "location": norm.get("location"),
+            "url": norm.get("url"),
+            "active": True,
+            "description": norm.get("description"),
+            "terms": norm.get("terms", []),
+            "ats_platform": norm.get("atsPlatform"),
+            "ats_slug": norm.get("atsSlug"),
+            "ats_confidence": norm.get("atsConfidence", 1.0),
+            "date_posted": norm.get("datePosted", int(time.time())),
+            "remote_status": norm.get("remoteStatus"),
+            "experience_level": norm.get("experienceLevel"),
+            "employment_type": norm.get("employmentType"),
+            "company_id": norm.get("companyId"),
+            "content_hash": content_hash,
+            "last_hash_change": int(time.time()),
+            "is_archived": False,
+            "country": norm.get("country"),
+            "sponsors_visa": item["raw_job"].get("_sponsorship") if item["raw_job"].get("_sponsorship") is not None else norm.get("sponsorsVisa"),
+            "creation_time": existing.get("creation_time") if existing else int(time.time() * 1000)
+        }
+
+        if status == "update":
+            if not (is_existing_placeholder and is_new_real):
+                supabase_record.pop("description", None)
+            updates_to_run.append(supabase_record)
+            new_or_modified_job_ids.add(supabase_record["id"])
+            updated_count += 1
+        else: # "new" or "repost"
+            if status == "repost" and existing:
+                try:
+                    if not dry_run:
+                        await update_supabase("jobs", {"active": False, "is_archived": True, "archived_at": int(time.time()), "archive_reason": "repost"}, {"id": f"eq.{existing['id']}"})
+                except Exception as old_err:
+                    logger.warning(f"Failed to deactivate old job in repost: {old_err}")
+            records_to_insert.append(supabase_record)
+            new_or_modified_job_ids.add(supabase_record["id"])
+            inserted_count += 1
+
+    # Bulk Insert New Jobs in Supabase
+    if records_to_insert:
+        if dry_run:
+            logger.info(f"[Dry Run] Would bulk insert {len(records_to_insert)} jobs in Supabase")
+        else:
+            try:
+                # Add default columns to make batch insertion keys match perfectly
+                all_job_keys = set()
+                for r in records_to_insert:
+                    all_job_keys.update(r.keys())
+                for r in records_to_insert:
+                    r["created_at"] = int(time.time() * 1000)
+                    r["updated_at"] = int(time.time() * 1000)
+                    for k in ("embedding", "canonical_group_id", "required_skills", "preferred_skills", "experience_years_required", "education_required", "archived_at", "archive_reason", "registry_company_id", "salary"):
+                        if k not in r:
+                            r[k] = None
+                await insert_supabase("jobs", records_to_insert)
+            except Exception as insert_err:
+                logger.error(f"Bulk job insert in Supabase failed: {insert_err}")
+
+    # Bulk Update Jobs in Supabase (sequentially or concurrently)
+    if updates_to_run:
+        if dry_run:
+            logger.info(f"[Dry Run] Would update {len(updates_to_run)} jobs in Supabase")
+        else:
+            for record in updates_to_run:
+                try:
+                    record["updated_at"] = int(time.time() * 1000)
+                    await update_supabase("jobs", record, {"id": f"eq.{record['id']}"})
+                except Exception as update_err:
+                    logger.error(f"Failed to update job {record['id']} in Supabase: {update_err}")
+
+    # 4. Job Intelligence generation (Convex-linked, fail gracefully)
+    intelligence_tasks = []
+    intel_job_ids = set()
+    for item in normalized_items:
+        norm = item["normalized"]
+        ext_id = norm["externalId"]
+        existing = existing_by_ext_id.get(ext_id)
+        job_id = existing["id"] if existing else None
+        if job_id and job_id not in intel_job_ids:
+            intel_job_ids.add(job_id)
+            async def extract_task(jid=job_id, n=norm):
+                try:
+                    intel = await extract_job_intelligence(
+                        job_id=jid,
+                        title=n["title"],
+                        company=n["company"],
+                        location=n["location"],
+                        description=n.get("description") or "Description available on company application page."
+                    )
+                    from app.matching.router import _format_job_intel
+                    formatted = _format_job_intel(intel)
+                    try:
+                        await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(formatted))
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            intelligence_tasks.append(extract_task())
+            
+    if intelligence_tasks:
+        async def run_intel_tasks():
+            try:
+                sem = asyncio.Semaphore(5)
+                async def sem_task(t):
+                    async with sem:
+                        await t
+                await asyncio.gather(*[sem_task(t) for t in intelligence_tasks])
+            except Exception as e:
+                logger.error(f"Error running background intelligence tasks: {e}")
+        asyncio.create_task(run_intel_tasks())
+
+    return {
+        "inserted": inserted_count,
+        "updated": updated_count,
+        "skipped": skipped_count,
+        "new_or_modified_job_ids": new_or_modified_job_ids
+    }
+
+
 async def _process_raw_listings(
     raw_listings: List[Dict[str, Any]],
     source_type: str,
@@ -278,22 +682,28 @@ async def _process_raw_listings(
     description_from_payload: bool = False,
 ) -> None:
     """Process a batch of raw job listings and update counters in-place."""
-    for raw_job in raw_listings:
-        desc_override = raw_job.get("description") if description_from_payload else None
-        result = await _process_single_job(raw_job, source_type, active_external_ids, desc_override)
-        if result == "upserted":
-            counters["upserted"] += 1
-        else:
-            counters["skipped"] += 1
-
-    # Emit intermediate progress update to Convex
+    company_cache = {}
     try:
-        await call_convex("mutation", "ingestionRuns:updateProgress", {
-            "id": run_id,
-            "jobsFetched": counters["fetched"],
-            "jobsUpserted": counters["upserted"],
-            "jobsSkipped": counters["skipped"],
-        })
+        existing_companies = await call_convex("query", "companies:list", {})
+        for c in existing_companies:
+            company_cache[c["name"]] = c["_id"]
+    except Exception as cache_err:
+        logger.warning(f"Could not pre-load company cache: {cache_err}")
+
+    result = await process_jobs_batch(
+        raw_listings=raw_listings,
+        source_type=source_type,
+        active_external_ids=active_external_ids,
+        company_cache=company_cache,
+        description_from_payload=description_from_payload,
+    )
+    
+    counters["upserted"] += result["upserted"]
+    counters["skipped"] += result["skipped"]
+
+    # Emit intermediate progress update to Supabase
+    try:
+        await update_ingestion_run_progress(run_id, counters["fetched"], counters["upserted"], counters["skipped"])
     except Exception as e:
         logger.warning(f"Failed to update run progress: {e}")
 
@@ -335,6 +745,21 @@ async def run_ingestion_workflow(
                 description_from_payload=False,
             )
 
+        # ── Phase A.5: Direct ATS Poller ───────────────────────────────────
+        try:
+            logger.info("[Direct ATS] Fetching listings directly from Greenhouse, Lever, Ashby...")
+            from app.jobs.ats_poller import fetch_direct_ats_jobs
+            ats_listings = await fetch_direct_ats_jobs(max_concurrent=15)
+            logger.info(f"[Direct ATS] Fetched {len(ats_listings)} listings from verified company boards")
+            counters["fetched"] += len(ats_listings)
+            
+            await _process_raw_listings(
+                ats_listings, "DirectATS", run_id, counters, active_external_ids,
+                description_from_payload=True,
+            )
+        except Exception as e:
+            logger.error(f"[Direct ATS] Failed fetching/processing direct ATS jobs: {e}")
+
         # ── Phase B: JobSpy ────────────────────────────────────────────────
         if use_jobspy:
             try:
@@ -371,8 +796,7 @@ async def run_ingestion_workflow(
             logger.error(f"[Run {run_id}] Failed bulk deactivation: {deact_err}")
 
         # ── Complete the run ───────────────────────────────────────────────
-        await call_convex("mutation", "ingestionRuns:complete", {
-            "id": run_id,
+        await complete_ingestion_run(run_id, {
             "jobsFetched": counters["fetched"],
             "jobsUpserted": counters["upserted"],
             "jobsSkipped": counters["skipped"],
@@ -386,10 +810,7 @@ async def run_ingestion_workflow(
         error_trace = "".join(traceback.format_exception(None, run_err, run_err.__traceback__))
         logger.error(f"[Run {run_id}] FATAL: {error_trace}")
         try:
-            await call_convex("mutation", "ingestionRuns:fail", {
-                "id": run_id,
-                "error": str(run_err),
-            })
+            await fail_ingestion_run(run_id, str(run_err))
         except Exception:
             pass
 
@@ -413,15 +834,15 @@ async def trigger_ingest(
         raise HTTPException(status_code=401, detail="Invalid token: missing sub")
 
     # Block if a run is already active
-    active_run = await call_convex("query", "ingestionRuns:getActive", {})
+    active_run = await get_active_ingestion_run()
     if active_run:
         raise HTTPException(status_code=409, detail="An ingestion run is already in progress")
 
     # Create run entry
-    run_id = await call_convex("mutation", "ingestionRuns:create", {
-        "source": ", ".join(req.sources)
-    })
-    if not run_id:
+    try:
+        run_id = await create_ingestion_run(", ".join(req.sources))
+    except Exception as e:
+        logger.error(f"Failed to create ingestion run in Supabase: {e}")
         raise HTTPException(status_code=500, detail="Failed to create ingestion run entry")
 
     background_tasks.add_task(
@@ -449,7 +870,7 @@ async def list_runs(
     if not clerk_id:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    runs = await call_convex("query", "ingestionRuns:listRecent", {"limit": limit})
+    runs = await get_recent_ingestion_runs(limit=limit)
     return runs
 
 

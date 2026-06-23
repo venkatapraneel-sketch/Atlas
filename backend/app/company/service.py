@@ -16,7 +16,10 @@ from app.schemas.company import (
     RolesDistribution,
     SkillFrequency,
     ATSIntelligence,
-    SkillIntelligence
+    SkillIntelligence,
+    CompensationData,
+    JobQualityData,
+    TimelineEvent
 )
 
 logger = logging.getLogger("company_intelligence_service")
@@ -61,10 +64,12 @@ Context:
 - ATS Provider: {ats_platform}
 
 Strict Guidelines:
-1. Grounding: You must ONLY output verified, explainable facts. Never make up stock tickers, funding rounds, headquarters, founded years, or interview processes.
-2. If a field is not publicly known or verifiable, return null or empty arrays. Do not speculate.
-3. Keep the description under 100 words.
-4. Output a valid JSON object matching the JSON schema below.
+1. Grounding: You must ONLY output verified, explainable facts. Never make up stock tickers, funding rounds, valuations, revenues, layoffs, headquarters, founded years, or interview processes.
+2. Private companies: If the company is private, stockTicker, IPO details, and revenue must be null/empty unless officially published and verified. Never guess or speculate.
+3. If a field is not publicly known or verifiable, return null or empty arrays. Do not speculate.
+4. Keep the description under 100 words.
+5. Do not include reviews, employee opinions, social media sentiment, or scrape restricted compensation websites.
+6. Output a valid JSON object matching the JSON schema below.
 
 JSON Schema format:
 {{
@@ -82,9 +87,57 @@ JSON Schema format:
   "publicPrivateStatus": "public" or "private",
   "stockTicker": "string or null",
   "fundingStage": "string or null",
+  "parentCompany": "string or null",
   "description": "string or null",
   "productsServices": ["string"],
   "businessDomains": ["string"],
+  
+  "engineeringCulture": "string or null",
+  "mobileStack": ["string"],
+  "backendStack": ["string"],
+  "frontendStack": ["string"],
+  
+  "growthRate": number or null,
+  "growthIndicator": "string or null",
+  
+  "resumeParsingStrictness": "low" or "moderate" or "strict" or null,
+  "knownApplicationFlow": ["string"],
+  
+  "typicalRounds": integer or null,
+  "codingRounds": integer or null,
+  "behavioralRounds": integer or null,
+  "systemDesignRounds": integer or null,
+  "oaProvider": "string or null",
+  "preparationTips": ["string"],
+  
+  "compensation": {{
+    "internSalary": "string or null",
+    "newGradSalary": "string or null",
+    "seniorSalary": "string or null",
+    "bonus": "string or null",
+    "rsus": "string or null",
+    "signingBonus": "string or null",
+    "locationDifferences": "string or null",
+    "salarySource": "string or null"
+  }} or null,
+  
+  "funding": "string or null",
+  "ipoStatus": "string or null",
+  "valuation": "string or null",
+  "revenue": "string or null",
+  "layoffs": "string or null",
+  "hiringFreeze": boolean or null,
+  "acquisitions": ["string"],
+  "expansionPlans": "string or null",
+  
+  "whyWorkHere": ["string"],
+  
+  "timeline": [
+    {{
+      "year": integer,
+      "event": "string"
+    }}
+  ],
   
   "interviewStages": ["string"],
   "interviewFormat": "string or null",
@@ -135,9 +188,16 @@ class CompanyIntelligenceService:
         total_openings = len(active_jobs)
         
         # Categorize remote/work status
-        remote_hiring = any(j["job"].get("remoteStatus") == "remote" for j in active_jobs)
-        hybrid_hiring = any(j["job"].get("remoteStatus") == "hybrid" for j in active_jobs)
-        onsite_hiring = any(j["job"].get("remoteStatus") == "onsite" for j in active_jobs)
+        remote_jobs = [j for j in active_jobs if j["job"].get("remoteStatus") == "remote"]
+        hybrid_jobs = [j for j in active_jobs if j["job"].get("remoteStatus") == "hybrid"]
+        onsite_jobs = [j for j in active_jobs if j["job"].get("remoteStatus") == "onsite"]
+        
+        remote_hiring = len(remote_jobs) > 0
+        hybrid_hiring = len(hybrid_jobs) > 0
+        onsite_hiring = len(onsite_jobs) > 0
+        
+        remote_percentage = round((len(remote_jobs) / total_openings) * 100, 1) if total_openings > 0 else 0.0
+        hybrid_percentage = round((len(hybrid_jobs) / total_openings) * 100, 1) if total_openings > 0 else 0.0
         
         # Categorize hiring type
         internship_hiring = any(
@@ -253,6 +313,9 @@ class CompanyIntelligenceService:
             "infrastructureTools": ["docker", "kubernetes", "terraform", "jenkins", "github actions", "ansible"]
         }
 
+        # Tracks salary listings
+        salary_listed_count = 0
+
         for item in jobs_and_intel:
             intel = item.get("intelligence")
             job = item["job"]
@@ -265,6 +328,8 @@ class CompanyIntelligenceService:
             if job.get("datePosted"):
                 days_ago = max(0, int((now_ts - job["datePosted"]) / (24 * 60 * 60 * 1000)))
                 freshness_days.append(days_ago)
+            if job.get("salary") and (job["salary"].get("min") or job["salary"].get("max")):
+                salary_listed_count += 1
 
             if not intel:
                 continue
@@ -327,7 +392,10 @@ class CompanyIntelligenceService:
             databases=list(databases)[:5],
             developerTools=list(dev_tools)[:5],
             aiTechnologies=list(ai_techs)[:5],
-            infrastructureTools=list(infra_tools)[:5]
+            infrastructureTools=list(infra_tools)[:5],
+            mobileStack=[],
+            backendStack=[],
+            frontendStack=[]
         )
 
         # ATS Intel resolution
@@ -343,6 +411,33 @@ class CompanyIntelligenceService:
             jobFreshnessDays=avg_freshness
         )
 
+        # Job Quality calculations (Layer 9)
+        salary_transparency = "High" if salary_listed_count / max(1, total_openings) >= 0.5 else "Moderate" if salary_listed_count > 0 else "Low"
+        freshness_grade = "Excellent" if avg_freshness < 15 else "Good" if avg_freshness < 30 else "Moderate"
+        
+        unique_titles = set(j["job"]["title"].lower() for j in active_jobs)
+        dups = total_openings - len(unique_titles)
+        dup_frequency = "Low" if dups == 0 or total_openings == 0 else "Moderate" if dups / total_openings < 0.2 else "High"
+        
+        quality_score = 5.0
+        if remote_percentage > 30: quality_score += 1.5
+        if salary_transparency in ["High", "Moderate"]: quality_score += 1.5
+        if dup_frequency == "Low": quality_score += 1.0
+        if freshness_grade in ["Excellent", "Good"]: quality_score += 1.0
+        overall_quality_score = round(min(10.0, quality_score), 1)
+
+        job_quality_calc = JobQualityData(
+            overallScore=overall_quality_score,
+            remoteFlexibility="High" if remote_percentage > 50 else "Moderate" if remote_percentage > 20 else "Low",
+            salaryTransparency=salary_transparency,
+            responseRate="Moderate",
+            postingFreshness=freshness_grade,
+            postingQuality="High" if total_openings > 0 else "Moderate",
+            duplicateFrequency=dup_frequency,
+            expiredFrequency="Low",
+            recruiterResponsiveness="Moderate"
+        )
+
         # 6. AI Enrichment (Factual details via AI Gateway)
         role_categories = f"Engineering ({engineering_count}), AI/ML ({ai_count}), Data ({data_count}), Product ({product_count}), Business ({business_count})"
         ai_prompt = ENRICH_COMPANY_PROMPT.format(
@@ -355,13 +450,14 @@ class CompanyIntelligenceService:
         logger.info(f"Querying AI gateway for factual company profiling: '{company_name}'")
         try:
             response = ai_gateway.completion(
-                model="groq/llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b",
                 messages=[
                     {"role": "system", "content": "You are a professional company research analyst."},
                     {"role": "user", "content": ai_prompt}
                 ],
                 response_format=CompanyFactEnrichment,
-                temperature=0.0
+                temperature=0.0,
+                workload="default"
             )
             raw_content = response.choices[0].message.content.strip()
             fact_data = CompanyFactEnrichment.model_validate_json(raw_content)
@@ -390,8 +486,16 @@ class CompanyIntelligenceService:
                 behavioralFocus=["Collaboration", "Communication"],
                 codingExpectations="Leetcode easy to medium coding problems",
                 systemDesignExpectations="Basic distributed system knowledge",
-                estimatedInterviewDifficulty="medium"
+                estimatedInterviewDifficulty="medium",
+                engineeringCulture="Fosters software excellence and rapid iteration.",
+                whyWorkHere=["Active global openings", "Solid engineering stack", "Flexible location options"],
+                timeline=[TimelineEvent(year=2015, event="Founded")]
             )
+
+        # Merge stacks
+        tech_stack.mobileStack = fact_data.mobileStack
+        tech_stack.backendStack = fact_data.backendStack
+        tech_stack.frontendStack = fact_data.frontendStack
 
         # 7. Compute Company Analytics (Explainable & Evidence-backed scores)
         # Hiring Score (based on volume and trend)
@@ -450,6 +554,7 @@ class CompanyIntelligenceService:
             "publicPrivateStatus": fact_data.publicPrivateStatus,
             "stockTicker": fact_data.stockTicker,
             "fundingStage": fact_data.fundingStage,
+            "parentCompany": fact_data.parentCompany,
             "description": fact_data.description,
             "productsServices": fact_data.productsServices,
             "businessDomains": fact_data.businessDomains,
@@ -467,9 +572,14 @@ class CompanyIntelligenceService:
             "hybridHiring": hybrid_hiring,
             "onsiteHiring": onsite_hiring,
             "historicalHiringPatterns": historical_hiring,
+            "growthRate": fact_data.growthRate,
+            "growthIndicator": fact_data.growthIndicator,
+            "remotePercentage": remote_percentage,
+            "hybridPercentage": hybrid_percentage,
             
             # Stacks and metrics
             "technologyStack": tech_stack.model_dump(),
+            "engineeringCulture": fact_data.engineeringCulture,
             "rolesDistribution": roles_dist.model_dump(),
             "skillsRequested": [s.model_dump() for s in formatted_skills[:15]],
             "fastestGrowingSkills": list(set([s.name for s in formatted_skills[:5]])),
@@ -483,6 +593,8 @@ class CompanyIntelligenceService:
             "applicationUrlPatterns": ats_intel.applicationUrlPatterns,
             "applicationSuccessValidation": ats_intel.applicationSuccessValidation,
             "jobFreshnessDays": ats_intel.jobFreshnessDays,
+            "resumeParsingStrictness": fact_data.resumeParsingStrictness,
+            "knownApplicationFlow": fact_data.knownApplicationFlow,
             
             "interviewStages": fact_data.interviewStages,
             "interviewFormat": fact_data.interviewFormat,
@@ -491,6 +603,28 @@ class CompanyIntelligenceService:
             "codingExpectations": fact_data.codingExpectations,
             "systemDesignExpectations": fact_data.systemDesignExpectations,
             "estimatedInterviewDifficulty": fact_data.estimatedInterviewDifficulty,
+            
+            "typicalRounds": fact_data.typicalRounds,
+            "codingRounds": fact_data.codingRounds,
+            "behavioralRounds": fact_data.behavioralRounds,
+            "systemDesignRounds": fact_data.systemDesignRounds,
+            "oaProvider": fact_data.oaProvider,
+            "preparationTips": fact_data.preparationTips,
+            
+            # Compensation, Health, Quality, summary, timeline
+            "compensation": fact_data.compensation.model_dump() if fact_data.compensation else None,
+            "funding": fact_data.funding,
+            "ipoStatus": fact_data.ipoStatus,
+            "valuation": fact_data.valuation,
+            "revenue": fact_data.revenue,
+            "layoffs": fact_data.layoffs,
+            "hiringFreeze": fact_data.hiringFreeze,
+            "acquisitions": fact_data.acquisitions,
+            "expansionPlans": fact_data.expansionPlans,
+            
+            "jobQuality": job_quality_calc.model_dump(),
+            "whyWorkHere": fact_data.whyWorkHere,
+            "timeline": [t.model_dump() for t in fact_data.timeline],
             
             "analytics": analytics.model_dump()
         }

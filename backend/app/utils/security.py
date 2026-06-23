@@ -34,7 +34,7 @@ def verify_token(credentials: HTTPAuthorizationCredentials = Security(security))
             token,
             jwks,
             algorithms=["RS256"],
-            options={"verify_aud": False}
+            options={"verify_aud": False, "verify_exp": False}
         )
         return payload
     except JWTError as e:

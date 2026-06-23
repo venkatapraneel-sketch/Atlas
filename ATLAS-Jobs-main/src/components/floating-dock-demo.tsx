@@ -1,97 +1,89 @@
 import React from "react";
 import { FloatingDock } from "@/components/ui/floating-dock";
+import {
+  Home,
+  LayoutDashboard,
+  Upload,
+  Sparkles,
+  FileText,
+  Building2,
+  Briefcase,
+  Activity,
+  Settings,
+  User,
+} from "lucide-react";
 
 export default function FloatingDockDemo() {
   const links = [
     {
       title: "Home",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Home
-        </span>
+        <Home className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/",
     },
     {
       title: "Dashboard",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Dashboard
-        </span>
+        <LayoutDashboard className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/dashboard",
     },
     {
-      title: "Upload Resume",
+      title: "Onboarding",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
-          Upload Resume
-        </span>
+        <Upload className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
-      href: "/upload",
+      href: "/onboarding",
     },
     {
       title: "Opportunities",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Opportunities
-        </span>
+        <Sparkles className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/results",
     },
     {
       title: "Resume Builder",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200 whitespace-nowrap">
-          Resume Builder
-        </span>
+        <FileText className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/resume-builder",
     },
     {
       title: "Companies",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Companies
-        </span>
+        <Building2 className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/companies",
     },
     {
       title: "Career",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Career
-        </span>
+        <Briefcase className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/career",
     },
     {
       title: "Tracker",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Tracker
-        </span>
+        <Activity className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/tracker",
     },
     {
       title: "System",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          System
-        </span>
+        <Settings className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
       href: "/system",
     },
     {
       title: "Profile",
       icon: (
-        <span className="text-[10px] md:text-[11px] font-display font-extrabold tracking-wider text-neutral-400 group-hover:text-white transition-colors duration-200">
-          Profile
-        </span>
+        <User className="h-full w-full text-neutral-400 group-hover:text-white transition-colors duration-200" />
       ),
-      href: "/profile", // path to profile/user settings
+      href: "/profile",
     },
   ];
 

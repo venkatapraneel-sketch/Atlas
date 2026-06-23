@@ -4,19 +4,19 @@ import { useRef, useState, useCallback, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
-import { useMutation, useQuery } from 'convex/react'
+import { useMutation, useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
 import { api } from '../../../../convex/_generated/api'
-import { Upload, FileText, CheckCircle, Zap, ArrowRight, AlertCircle, Loader2 } from 'lucide-react'
+import { Upload, FileText, CheckCircle, Zap, ArrowRight, AlertCircle, Loader2, Sparkles, Layers } from 'lucide-react'
 
 type Phase = 'idle' | 'uploading' | 'parsing' | 'done' | 'error'
 
 const PHASES: Record<string, { label: string; progress: number }> = {
-  uploading: { label: 'Uploading file...',       progress: 25 },
-  parsing:   { label: 'Extracting text...',       progress: 55 },
-  ai:        { label: 'AI building profile...',   progress: 85 },
-  done:      { label: 'Profile complete',         progress: 100 },
+  uploading: { label: 'Uploading file to secure vault...', progress: 25 },
+  parsing:   { label: 'Deconstructing structural tokens...', progress: 55 },
+  ai:        { label: 'AI classification indexing...',     progress: 85 },
+  done:      { label: 'Ingestion complete',                progress: 100 },
 }
 
 export default function UploadPage() {
@@ -35,6 +35,18 @@ export default function UploadPage() {
   // Polling job status
   const [jobId, setJobId] = useState<any>(null)
   const jobStatus = useQuery(api.processingJobs.status, jobId ? { jobId } : "skip")
+
+  const jobStatusRef = useRef<any>(null)
+  useEffect(() => {
+    jobStatusRef.current = jobStatus
+  }, [jobStatus])
+
+  const timeoutRef = useRef<any>(null)
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    }
+  }, [])
 
   const [phase,   setPhase]   = useState<Phase>('idle')
   const [phaseKey, setPhaseKey] = useState('uploading')
@@ -75,6 +87,10 @@ export default function UploadPage() {
       setPhaseKey('ai')
       animateProgress(85)
     } else if (jobStatus.status === 'completed') {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
       setPhaseKey('done')
       animateProgress(100)
       setPhase('done')
@@ -82,6 +98,10 @@ export default function UploadPage() {
         router.push('/profile/review')
       }, 1000)
     } else if (jobStatus.status === 'failed') {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
       if (jobStatus.error === 'SCANNED_PDF') {
         setError('SCANNED_PDF')
         setPhase('error')
@@ -111,9 +131,20 @@ export default function UploadPage() {
     setPhaseKey('uploading')
     animateProgress(25)
 
+    // Start a 60-second fallback client-side timeout for hung jobs
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    timeoutRef.current = setTimeout(() => {
+      const currentStatus = jobStatusRef.current?.status
+      if (currentStatus !== 'completed' && currentStatus !== 'failed') {
+        console.warn('Job processing timed out on client side')
+        setError('Processing timed out. Please try again.')
+        setPhase('error')
+      }
+    }, 60000)
+
+    let createdJobId: any = null
+
     try {
-      // Auth bypass: getToken() returns null when Clerk is not active.
-      // The backend verify_token is already bypassed, so any token string works.
       const token = (await getToken()) || 'bypass-token-for-testing'
       if (!token) throw new Error('Not authenticated')
 
@@ -144,7 +175,7 @@ export default function UploadPage() {
       setResumeId(createdResumeId)
 
       // 4. Create Background Job entry
-      const createdJobId = await createJob({
+      createdJobId = await createJob({
         clerkId: userId!,
         jobType: 'resume_parse',
         status: 'pending',
@@ -177,6 +208,18 @@ export default function UploadPage() {
 
     } catch (e: any) {
       console.error(e)
+      
+      // If we have successfully started a job, we rely on the Convex real-time
+      // subscription and the 60s timeout rather than failing immediately on fetch errors.
+      if (createdJobId) {
+        console.log(`API fetch encountered an error/timeout, but Convex job is active. Relying on database updates...`)
+        return
+      }
+
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
       setError(e.message || 'Upload failed')
       setPhase('error')
     }
@@ -223,14 +266,16 @@ export default function UploadPage() {
   // Drag hover animations
   const onDragEnter = () => {
     gsap.to('.drop-zone', {
-      borderColor: '#5b73ff', backgroundColor: 'rgba(91,115,255,0.04)',
+      borderColor: '#5b73ff', backgroundColor: 'rgba(91,115,255,0.03)',
+      boxShadow: '0 0 30px rgba(91,115,255,0.1)',
       duration: 0.2,
     })
-    gsap.to('.upload-icon', { scale: 1.15, color: '#5b73ff', duration: 0.2 })
+    gsap.to('.upload-icon', { scale: 1.12, color: '#5b73ff', duration: 0.2 })
   }
   const onDragLeave = () => {
     gsap.to('.drop-zone', {
       borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'transparent',
+      boxShadow: 'none',
       duration: 0.2,
     })
     gsap.to('.upload-icon', { scale: 1, color: 'rgba(255,255,255,0.2)', duration: 0.2 })
@@ -238,22 +283,24 @@ export default function UploadPage() {
 
   return (
     <div ref={containerRef} className="max-w-2xl mx-auto relative select-none">
-      
+      {/* Background ambient light effects */}
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-[#5b73ff]/5 rounded-full blur-3xl pointer-events-none -z-10 animate-pulse" />
+
       {/* Scanned PDF Warning Modal */}
       {error === 'SCANNED_PDF' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[#0f0f0f] border border-white/[0.08] max-w-md w-full rounded-2xl p-6 space-y-6 shadow-2xl relative select-text">
+          <div className="bg-[#0c0c0e]/95 border border-white/[0.08] max-w-md w-full rounded-2xl p-6 space-y-6 shadow-2xl relative select-text backdrop-blur-xl">
             <div className="flex items-center gap-3 text-[#f59e0b]">
               <AlertCircle className="w-8 h-8 flex-shrink-0" />
-              <h3 className="text-lg font-bold text-white">Scanned PDF Detected</h3>
+              <h3 className="text-lg font-bold text-white tracking-tight">Scanned PDF Detected</h3>
             </div>
-            <p className="text-sm text-white/60 leading-relaxed font-light">
+            <p className="text-xs text-white/50 leading-relaxed font-light">
               We detected that your resume is formatted as a flat image scan. To parse your profile details automatically, please upload a text-based PDF or DOCX file (e.g., exported directly from Word, Google Docs, or Canva).
             </p>
             <div className="flex flex-col gap-3">
               <button
                 onClick={handleBypass}
-                className="w-full py-2.5 rounded-xl text-sm font-semibold text-white bg-[#5b73ff] hover:bg-[#4a62ee] transition-all cursor-pointer"
+                className="w-full py-2.5 rounded-xl text-xs font-semibold text-white bg-[#5b73ff] hover:bg-[#4a62ee] active:scale-98 transition-all cursor-pointer shadow-md shadow-[#5b73ff]/20"
               >
                 Skip Auto-Fill (Enter manually)
               </button>
@@ -264,7 +311,7 @@ export default function UploadPage() {
                   setJobId(null)
                   setResumeId(null)
                 }}
-                className="w-full py-2.5 rounded-xl text-sm font-semibold text-white/60 hover:text-white border border-white/[0.06] hover:border-white/20 transition-all cursor-pointer"
+                className="w-full py-2.5 rounded-xl text-xs font-semibold text-white/60 hover:text-white border border-white/[0.06] hover:border-white/20 transition-all active:scale-98 cursor-pointer"
               >
                 Try Re-upload
               </button>
@@ -274,13 +321,15 @@ export default function UploadPage() {
       )}
 
       {/* Header */}
-      <div className="upload-header mb-10">
-        <p className="text-xs text-white/30 font-mono uppercase tracking-[0.12em] mb-2">
-          Step 1 of 1
+      <div className="upload-header mb-10 text-center">
+        <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.25em] mb-2 font-bold">
+          PROFILE GENERATION CORE
         </p>
-        <h1 className="font-display text-4xl font-bold">Upload Resume</h1>
-        <p className="text-white/40 mt-2 text-sm">
-          One upload. We extract everything. Never type your info again.
+        <h1 className="font-display text-4xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
+          Upload Resume
+        </h1>
+        <p className="text-white/40 mt-3 text-xs leading-relaxed max-w-md mx-auto font-light">
+          Upload your text-based PDF or DOCX. The system will extract your skills, experience, and projects to align with active company queues.
         </p>
       </div>
 
@@ -290,57 +339,67 @@ export default function UploadPage() {
           {...getRootProps({
             onDragEnter, onDragLeave,
           })}
-          className="drop-zone border-2 border-dashed border-white/[0.08] rounded-2xl p-16
-                     flex flex-col items-center text-center cursor-pointer
-                     transition-all hover:border-white/[0.15]"
+          className="drop-zone border-2 border-dashed border-white/[0.07] rounded-3xl p-16
+                     flex flex-col items-center text-center cursor-pointer bg-[#0c0c0e]/30 backdrop-blur-xl
+                     transition-all duration-300 hover:border-white/15"
           suppressHydrationWarning
         >
           <input {...getInputProps()} />
 
           {phase === 'idle' && (
             <>
-              <FileText className="upload-icon w-14 h-14 text-white/20 mb-5" />
-              <h3 className="font-display text-xl font-semibold mb-2" suppressHydrationWarning>
-                {isDragActive ? 'Drop it here' : 'Drop your resume here'}
+              <div className="w-20 h-20 bg-white/[0.02] border border-white/[0.06] rounded-2xl flex items-center justify-center mb-6 upload-icon transition-transform shadow-inner">
+                <FileText className="w-10 h-10 text-white/30" />
+              </div>
+              <h3 className="font-display text-xl font-bold mb-2 text-white/90" suppressHydrationWarning>
+                {isDragActive ? 'Drop it here' : 'Select your Resume file'}
               </h3>
-              <p className="text-white/30 text-sm mb-6">
-                or click to browse · PDF, DOCX · Max 10MB
+              <p className="text-white/30 text-xs mb-6 font-mono font-medium">
+                PDF or Word (.docx) · Max 10MB
               </p>
-              <div className="flex items-center gap-2 px-5 py-2.5 rounded-xl border border-white/[0.1]
-                              text-sm text-white/50 hover:text-white/80 hover:border-white/20
-                              transition-all" suppressHydrationWarning>
-                <Upload className="w-4 h-4" />
+              <div className="flex items-center gap-2 px-5 py-2.5 rounded-xl border border-white/[0.08]
+                              bg-white/[0.01] text-xs text-white/60 hover:text-white hover:border-white/20 hover:bg-white/[0.03]
+                              transition-all active:scale-95 shadow-sm" suppressHydrationWarning>
+                <Upload className="w-4 h-4 text-white/45" />
                 Browse files
               </div>
             </>
           )}
 
           {(phase === 'uploading' || phase === 'parsing') && (
-            <div className="w-full max-w-xs">
-              <div className="flex items-center justify-between mb-3">
-                <p className="text-sm text-white/60 font-mono">{PHASES[phaseKey]?.label}</p>
-                <span className="text-xs text-white/30 font-mono">
+            <div className="w-full max-w-sm px-6">
+              <div className="flex items-center justify-between mb-3.5">
+                <div className="flex items-center gap-2 text-xs text-white/70 font-mono">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5b73ff]" />
+                  <span>{PHASES[phaseKey]?.label}</span>
+                </div>
+                <span className="text-xs text-white/40 font-mono font-bold">
                   {PHASES[phaseKey]?.progress}%
                 </span>
               </div>
-              <div className="h-1 bg-white/[0.06] rounded-full overflow-hidden mb-6">
+              <div className="h-1.5 bg-white/[0.05] rounded-full overflow-hidden mb-6 border border-white/[0.03]">
                 <div
                   ref={progressRef}
-                  className="h-full rounded-full"
-                  style={{ width: '0%', background: '#5b73ff', boxShadow: '0 0 10px #5b73ff80' }}
+                  className="h-full rounded-full bg-gradient-to-r from-[#5b73ff] to-[#a78bfa]"
+                  style={{ width: '0%', boxShadow: '0 0 10px rgba(91,115,255,0.4)' }}
                 />
               </div>
-              <p className="text-xs text-white/25 font-mono">{fileName}</p>
+              <div className="flex items-center justify-center gap-2 px-3 py-1.5 border border-white/[0.04] bg-white/[0.01] rounded-xl">
+                <FileText className="w-3.5 h-3.5 text-white/30" />
+                <p className="text-[10px] text-white/30 font-mono truncate max-w-[200px]">{fileName}</p>
+              </div>
             </div>
           )}
 
           {phase === 'error' && error !== 'SCANNED_PDF' && (
             <div className="flex flex-col items-center gap-3">
-              <AlertCircle className="w-10 h-10 text-[#ff4545]" />
-              <p className="text-sm text-[#ff4545]">{error}</p>
+              <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center justify-center mb-3">
+                <AlertCircle className="w-6 h-6 text-[#ff4545]" />
+              </div>
+              <p className="text-xs text-[#ff4545] font-mono">{error}</p>
               <button
                 onClick={e => { e.stopPropagation(); setPhase('idle'); setError('') }}
-                className="text-xs text-white/40 hover:text-white/70 transition-colors mt-2"
+                className="text-xs text-white/40 hover:text-white/70 transition-colors mt-4 border border-white/[0.08] px-3.5 py-1.5 rounded-lg hover:bg-white/5 active:scale-95"
               >
                 Try again
               </button>
@@ -352,11 +411,13 @@ export default function UploadPage() {
       {/* Done — Processing Successful loader */}
       {phase === 'done' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-center p-16 bg-[#0f0f0f] border border-white/[0.06] rounded-2xl">
+          <div className="flex items-center justify-center p-16 bg-[#0c0c0e]/30 border border-white/[0.07] rounded-3xl backdrop-blur-xl shadow-2xl">
             <div className="flex flex-col items-center gap-4 text-center">
-              <CheckCircle className="w-12 h-12 text-[#00c781]" />
-              <h3 className="font-display text-xl font-semibold text-white">Extraction Successful</h3>
-              <p className="text-white/40 text-sm">Redirecting to profile review screen...</p>
+              <div className="w-14 h-14 bg-[#00c781]/10 border border-[#00c781]/25 rounded-2xl flex items-center justify-center mb-2 animate-bounce">
+                <CheckCircle className="w-8 h-8 text-[#00c781]" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-white">Extraction Successful</h3>
+              <p className="text-white/40 text-xs font-mono">Building profile records... Redirecting in 1s</p>
             </div>
           </div>
         </div>

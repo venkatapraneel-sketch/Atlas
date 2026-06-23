@@ -55,7 +55,7 @@ def restore_dates_from_markdown(
 
     patched = 0
     # education section
-    for entry in parsed_data.get("education", []):
+    for entry in (parsed_data.get("education") or []):
         if not isinstance(entry, dict):
             continue
         years = entry.get("years", "")
@@ -68,7 +68,7 @@ def restore_dates_from_markdown(
             patched += 1
 
     # leadership section
-    for entry in parsed_data.get("leadership", []):
+    for entry in (parsed_data.get("leadership") or []):
         if not isinstance(entry, dict):
             continue
         years = entry.get("years", "")

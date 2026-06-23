@@ -132,7 +132,15 @@ def normalize_location(loc: str) -> Tuple[str, str]:
             "north dakota": "ND", "ohio": "OH", "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA",
             "rhode island": "RI", "south carolina": "SC", "south dakota": "SD", "tennessee": "TN",
             "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
-            "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"
+            "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+            # Indian States & UTs
+            "andhra pradesh": "AP", "arunachal pradesh": "AR", "assam": "AS", "bihar": "BR",
+            "chhattisgarh": "CG", "goa": "GA", "gujarat": "GJ", "haryana": "HR", "himachal pradesh": "HP",
+            "jharkhand": "JH", "karnataka": "KA", "kerala": "KL", "madhya pradesh": "MP",
+            "maharashtra": "MH", "manipur": "MN", "meghalaya": "ML", "mizoram": "MZ", "nagaland": "NL",
+            "odisha": "OD", "punjab": "PB", "rajasthan": "RJ", "sikkim": "SK", "tamil nadu": "TN",
+            "telangana": "TS", "tripura": "TR", "uttar pradesh": "UP", "uttarakhand": "UK",
+            "west bengal": "WB", "delhi": "DL"
         }
         for state_name, state_code in states.items():
             if clean_loc.lower().endswith(f", {state_name}"):
@@ -543,12 +551,51 @@ def fetch_ats_description_sync(url: str) -> str:
                 except Exception:
                     pass
 
+            # If no JSON-LD JobPosting was found, fall back to cleaning raw HTML body text
+            for s in soup(["script", "style", "header", "footer", "nav"]):
+                s.decompose()
+            body_text = soup.get_text(separator=' ')
+            body_text = re.sub(r'\s+', ' ', body_text).strip()
+            
+            # Require at least one job-related keyword to ensure it is a job description
+            # page and not a generic homepage (e.g. google.com)
+            job_keywords = ["requirements", "qualifications", "responsibilities", "skills", "experience", "role", "duties", "what you'll do", "what you will do", "preferred"]
+            if len(body_text) > 150 and any(kw in body_text.lower() for kw in job_keywords):
+                return body_text[:8000]
+ 
     except JobExpiredException:
         raise
     except Exception as e:
         logger.debug(f"Description fetch failed for {url}: {e}")
         
     return "Description available on company application page."
+
+
+def detect_country(location: str) -> str:
+    if not location:
+        return "United States"
+    loc_lower = location.lower()
+    if "india" in loc_lower or any(city in loc_lower for city in ["bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "noida", "gurugram", "chennai", "delhi"]):
+        return "India"
+    if "singapore" in loc_lower:
+        return "Singapore"
+    if "switzerland" in loc_lower or any(city in loc_lower for city in ["zurich", "zürich", "geneva", "lausanne", "basel", "bern"]):
+        return "Switzerland"
+    if "germany" in loc_lower or any(city in loc_lower for city in ["berlin", "munich", "münchen", "frankfurt"]):
+        return "Germany"
+    if any(k in loc_lower for k in ["united kingdom", " uk", "london", "manchester", "edinburgh"]):
+        return "United Kingdom"
+    if "canada" in loc_lower or any(city in loc_lower for city in ["toronto", "vancouver", "montreal"]):
+        return "Canada"
+    if "australia" in loc_lower or any(city in loc_lower for city in ["sydney", "melbourne", "brisbane"]):
+        return "Australia"
+    if "japan" in loc_lower or any(city in loc_lower for city in ["tokyo", "osaka", "kyoto"]):
+        return "Japan"
+    if any(k in loc_lower for k in ["united arab emirates", "uae", "dubai", "abu dhabi"]):
+        return "United Arab Emirates"
+    if "netherlands" in loc_lower or any(city in loc_lower for city in ["amsterdam", "rotterdam", "utrecht"]):
+        return "Netherlands"
+    return "United States"
 
 
 def normalize_job(raw_job: Dict[str, Any], source_type: str) -> Dict[str, Any]:
@@ -561,6 +608,7 @@ def normalize_job(raw_job: Dict[str, Any], source_type: str) -> Dict[str, Any]:
     title_raw = raw_job.get("title", "")
     title_clean = normalize_title(title_raw)
     
+    # Rest of the normalize_job function
     company_raw = raw_job.get("company_name", "")
     company_clean = canonicalize_company_name(company_raw)
     
@@ -586,31 +634,60 @@ def normalize_job(raw_job: Dict[str, Any], source_type: str) -> Dict[str, Any]:
     raw_url = raw_job.get("url", "")
     cleaned_url = clean_url(raw_url)
     
-    # Platform
+    # Platform detection (use ATS source hint if available)
     ats_platform, ats_slug, ats_confidence = detect_ats_platform(cleaned_url)
-    
-    # Experience and Seniority classification
-    is_intern = source_type == "Summer2026-Internships" or "intern" in title_raw.lower() or "co-op" in title_raw.lower()
-    
-    experience_level = "intern" if is_intern else "entry"
-    employment_type = "internship" if is_intern else "full-time"
+    # Override platform with the direct ATS source if populated
+    if raw_job.get("_ats_source"):
+        ats_platform = raw_job["_ats_source"]
+        ats_confidence = 1.0
+    if raw_job.get("_ats_company"):
+        ats_slug = raw_job["_ats_company"]
+
+    # Use pre-classified types from ATS poller if available (more accurate)
+    if raw_job.get("_employment_type"):
+        employment_type = raw_job["_employment_type"]
+        experience_level = raw_job.get("_experience_level", "mid")
+    else:
+        # Fallback: classify from source type + title using proper word boundaries
+        title_lower = title_raw.lower()
+        is_intern = (
+            source_type in ("Summer2026-Internships", "PittCSC-Internships")
+            or bool(re.search(r'\b(intern|internship|co-op|coop)\b', title_lower))
+        )
+        experience_level = "intern" if is_intern else "entry"
+        employment_type = "internship" if is_intern else "full-time"
     
     # Terms
     terms = raw_job.get("terms", [])
     if not terms:
+        is_intern = employment_type == "internship"
         terms = ["Summer 2026" if is_intern else "New Grad"]
         
     date_posted = get_epoch_seconds(raw_job.get("date_posted"))
     
+    # Use pre-fetched description if the scheduler injected one,
+    # or if the raw job already has a non-empty description.
+    # Otherwise, fall back to synchronous ATS fetch.
+    if "_prefetched_description" in raw_job:
+        description = raw_job["_prefetched_description"]
+    elif "description" in raw_job and raw_job["description"]:
+        description = raw_job["description"]
+    else:
+        description = fetch_ats_description_sync(cleaned_url)
+    
     normalized = {
         "externalId": f"{source_type}-{raw_id}",
-        "source": f"SimplifyJobs/{source_type}",
+        "source": (
+            f"DirectATS/{raw_job.get('_ats_source', 'unknown')}"
+            if source_type == "DirectATS"
+            else (f"PittCSC/{source_type}" if "Pitt" in source_type else f"SimplifyJobs/{source_type}")
+        ),
         "title": title_clean,
         "company": company_clean,
         "location": location_str,
         "url": cleaned_url,
         "active": raw_job.get("active", True),
-        "description": fetch_ats_description_sync(cleaned_url),
+        "description": description,
         "terms": terms,
         "datePosted": date_posted,
         "remoteStatus": remote_status,
@@ -619,6 +696,7 @@ def normalize_job(raw_job: Dict[str, Any], source_type: str) -> Dict[str, Any]:
         "atsPlatform": ats_platform,
         "atsSlug": ats_slug,
         "atsConfidence": ats_confidence,
+        "country": detect_country(location_str)
     }
     
     # Optional Salary

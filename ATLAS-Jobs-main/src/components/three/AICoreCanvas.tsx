@@ -383,95 +383,358 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     return { x: tx, y: ty, z: tz }
   }
 
-  // Phase 4: Employee Emoji (Memoji outline)
+  // Phase 4: Recruitment Clipboard & Person with Magnifying Glass
   const getEmojiPosition = (i: number) => {
     let ex = 0
     let ey = 0
     const ez = getDeterministicRandom(i, 40) * 0.08
 
-    if (i < 600) {
-      const idx = i
-      if (idx < 250) {
-        const t = idx / 250
-        ex = -1.4 + t * 1.1
-        ey = -1.6 + Math.sin(t * Math.PI / 2) * 0.6
-      } else if (idx < 500) {
-        const t = (idx - 250) / 250
-        ex = 0.3 + t * 1.1
-        ey = -1.0 - Math.sin(t * Math.PI / 2) * 0.6
+    if (i < 150) {
+      // 1. Speech Bubble & Dots
+      if (i < 110) {
+        // Bubble circle centered at (-0.95, 0.75)
+        const t = (i / 110) * Math.PI * 2
+        const r = 0.12 * Math.sqrt(getDeterministicRandom(i, 45) + 0.5)
+        ex = -0.95 + r * Math.cos(t)
+        ey = 0.75 + r * Math.sin(t)
+      } else if (i < 130) {
+        // Tail pointing down-right
+        const t = (i - 110) / 20
+        ex = -0.90 + t * 0.08
+        ey = 0.65 - t * 0.08
       } else {
-        const t = (idx - 500) / 100
-        const side = idx % 2 === 0 ? -1 : 1
-        ex = side * 0.25
-        ey = -1.0 + t * 0.4
+        // Three dots inside
+        const dotIdx = i - 130
+        const dotX = -1.01 + (dotIdx % 3) * 0.06
+        const angle = (dotIdx / 20) * Math.PI * 2
+        ex = dotX + 0.01 * Math.cos(angle)
+        ey = 0.75 + 0.01 * Math.sin(angle)
       }
-    } else if (i < 1050) {
-      const idx = i - 600
-      if (idx < 150) {
-        const t = idx / 150
-        ex = -0.25 + t * 0.25
-        ey = -0.6 - t * 0.5
-      } else if (idx < 300) {
-        const t = (idx - 150) / 150
-        ex = 0.25 - t * 0.25
-        ey = -0.6 - t * 0.5
+    } else if (i < 450) {
+      // 2. Person's Torso & Arms
+      if (i < 350) {
+        // Torso/Shirt (y from -0.35 to 0.20)
+        const idx = i - 150
+        const t = idx / 200
+        const torsoY = -0.35 + t * 0.55
+        const width = 0.18 + 0.04 * Math.sin(t * Math.PI)
+        const xOffset = getDeterministicRandom(i, 46) * width
+        ex = -0.73 + xOffset
+        ey = torsoY
+      } else if (i < 400) {
+        // Left arm holding magnifying glass: shoulder (-0.65, 0.15) to (-0.35, 0.20)
+        const t = (i - 350) / 50
+        ex = -0.65 + t * 0.30 + getDeterministicRandom(i, 47) * 0.03
+        ey = 0.15 + t * 0.05 + getDeterministicRandom(i, 48) * 0.03
       } else {
-        const t = (idx - 300) / 150
-        if (t < 0.25) {
-          const pt = t / 0.25
-          ex = -pt * 0.12
-          ey = -1.1 - pt * 0.2
-        } else if (t < 0.5) {
-          const pt = (t - 0.25) / 0.25
-          ex = -0.12 + pt * 0.12
-          ey = -1.3 - pt * 0.4
-        } else if (t < 0.75) {
-          const pt = (t - 0.5) / 0.25
-          ex = pt * 0.12
-          ey = -1.7 + pt * 0.4
-        } else {
-          const pt = (t - 0.75) / 0.25
-          ex = 0.12 - pt * 0.12
-          ey = -1.3 + pt * 0.2
-        }
+        // Right arm supporting handle: shoulder (-0.68, -0.05) to (-0.32, 0.05)
+        const t = (i - 400) / 50
+        ex = -0.68 + t * 0.36 + getDeterministicRandom(i, 49) * 0.03
+        ey = -0.05 + t * 0.10 + getDeterministicRandom(i, 50) * 0.03
+      }
+    } else if (i < 550) {
+      // 3. Person's Face & Skin
+      const idx = i - 450
+      const angle = (idx / 100) * Math.PI * 2
+      const r = 0.08 * Math.sqrt(getDeterministicRandom(i, 51) + 0.5)
+      ex = -0.66 + r * Math.cos(angle)
+      ey = 0.35 + r * Math.sin(angle)
+    } else if (i < 700) {
+      // 4. Person's Hair (black cap with spikes)
+      const idx = i - 550
+      const angle = Math.PI / 4 + (idx / 150) * Math.PI
+      const r = 0.08 + 0.035 * (getDeterministicRandom(idx, 52) + 0.5)
+      ex = -0.66 + r * Math.cos(angle)
+      ey = 0.35 + r * Math.sin(angle)
+      if (idx < 50) {
+        ey += 0.02
+      }
+    } else if (i < 850) {
+      // 5. Person's Pants & Shoes
+      if (i < 755) {
+        // Left leg
+        const idx = i - 700
+        const t = idx / 55
+        ex = -0.76 + getDeterministicRandom(i, 53) * 0.04
+        ey = -0.35 - t * 0.80
+      } else if (i < 810) {
+        // Right leg
+        const idx = i - 755
+        const t = idx / 55
+        ex = -0.66 + getDeterministicRandom(i, 54) * 0.04
+        ey = -0.35 - t * 0.80
+      } else if (i < 830) {
+        // Left shoe
+        const idx = i - 810
+        const t = idx / 20
+        ex = -0.80 + t * 0.08
+        ey = -1.18 + getDeterministicRandom(i, 55) * 0.02
+      } else {
+        // Right shoe
+        const idx = i - 830
+        const t = idx / 20
+        ex = -0.70 + t * 0.08
+        ey = -1.18 + getDeterministicRandom(i, 56) * 0.02
+      }
+    } else if (i < 1150) {
+      // 6. Magnifying Glass
+      if (i < 1080) {
+        // Rim: centered at (0.08, 0.40) over Avatar 1, radius 0.28
+        const idx = i - 850
+        const angle = (idx / 230) * Math.PI * 2
+        const r = 0.26 + 0.03 * (getDeterministicRandom(idx, 57) + 0.5)
+        ex = 0.08 + r * Math.cos(angle)
+        ey = 0.40 + r * Math.sin(angle)
+      } else {
+        // Handle: from (-0.35, 0.08) to (-0.12, 0.25)
+        const idx = i - 1080
+        const t = idx / 70
+        ex = -0.35 + t * 0.23 + getDeterministicRandom(i, 58) * 0.015
+        ey = 0.08 + t * 0.17 + getDeterministicRandom(i, 59) * 0.015
       }
     } else if (i < 1550) {
-      const idx = i - 1050
-      if (idx < 400) {
-        const t = (idx / 400) * Math.PI * 2
-        ex = 0.65 * Math.cos(t)
-        ey = 0.85 * Math.sin(t) + 0.1
+      // 7. Clipboard Outer Border & Paper
+      const idx = i - 1150
+      const perimeter = 2 * (1.1 + 2.2)
+      const t = idx / 400
+      const edge = t * perimeter
+      if (edge < 1.1) {
+        ex = -0.05 + edge
+        ey = -1.25
+      } else if (edge < 3.3) {
+        ex = 1.05
+        ey = -1.25 + (edge - 1.1)
+      } else if (edge < 4.4) {
+        ex = 1.05 - (edge - 3.3)
+        ey = 0.95
       } else {
-        const t = ((idx - 400) / 100) * Math.PI * 2
-        const side = idx % 2 === 0 ? -1 : 1
-        ex = side * (0.65 + 0.08 * Math.cos(t))
-        ey = 0.1 + 0.1 * Math.sin(t)
+        ex = -0.05
+        ey = 0.95 - (edge - 4.4)
       }
-    } else if (i < 2100) {
+      ex += getDeterministicRandom(i, 60) * 0.015
+      ey += getDeterministicRandom(i, 61) * 0.015
+    } else if (i < 1650) {
+      // 8. Clipboard Top Clip
       const idx = i - 1550
-      const layer = Math.floor(idx / 183)
-      const inLayerIdx = idx % 183
-      const t = (inLayerIdx / 183) * Math.PI
-      const rScaleX = 0.66 + layer * 0.06
-      const rScaleY = 0.85 + layer * 0.08
-
-      ex = rScaleX * Math.cos(t)
-      ey = rScaleY * Math.sin(t) + 0.2
-      ey += Math.sin(t * 4) * 0.05
-    } else {
-      const idx = i - 2100
-      if (idx < 150) {
-        const t = idx / 150
-        ex = (t - 0.5) * 0.5
-        ey = -0.25 + (ex * ex) * 0.35
-      } else if (idx < 275) {
-        const t = ((idx - 150) / 125) * Math.PI * 2
-        ex = -0.24 + 0.06 * Math.cos(t)
-        ey = 0.22 + 0.06 * Math.sin(t)
+      const t = idx / 100
+      if (t < 0.3) {
+        ex = 0.35
+        ey = 0.95 + (t / 0.3) * 0.15
+      } else if (t < 0.7) {
+        const angle = Math.PI - ((t - 0.3) / 0.4) * Math.PI
+        ex = 0.5 + 0.15 * Math.cos(angle)
+        ey = 1.1 + 0.08 * Math.sin(angle)
       } else {
-        const t = ((idx - 275) / (PARTICLE_COUNT - 2375)) * Math.PI * 2
-        ex = 0.24 + 0.06 * Math.cos(t)
-        ey = 0.22 + 0.06 * Math.sin(t)
+        ex = 0.65
+        ey = 1.1 - ((t - 0.7) / 0.3) * 0.15
+      }
+      if (idx % 8 === 0) {
+        ex = 0.5 + 0.03 * Math.cos(t * Math.PI * 2)
+        ey = 1.07 + 0.03 * Math.sin(t * Math.PI * 2)
+      }
+    } else if (i < 1850) {
+      // 9. "Recruitment" Text letter strokes
+      const charIdx = i - 1650
+      const letterNum = Math.floor(charIdx / 18)
+      const letterT = (charIdx % 18) / 18
+      const lx = 0.22 + letterNum * 0.055
+      const ly = 0.78
+      let dx = 0
+      let dy = 0
+
+      switch (letterNum) {
+        case 0: // R
+          if (letterT < 0.4) {
+            dx = 0; dy = (letterT / 0.4) * 0.08
+          } else if (letterT < 0.8) {
+            const a = ((letterT - 0.4) / 0.4) * Math.PI
+            dx = 0.02 * Math.sin(a); dy = 0.04 + 0.04 * Math.cos(a)
+          } else {
+            const t = (letterT - 0.8) / 0.2
+            dx = t * 0.02; dy = 0.04 - t * 0.04
+          }
+          break
+        case 1: // e
+          if (letterT < 0.3) {
+            dx = (letterT / 0.3) * 0.025; dy = 0.02
+          } else {
+            const a = ((letterT - 0.3) / 0.7) * 1.8 * Math.PI
+            dx = 0.0125 + 0.0125 * Math.cos(a)
+            dy = 0.02 + 0.02 * Math.sin(a)
+          }
+          break
+        case 2: // c
+          {
+            const a = Math.PI / 4 + (letterT * 1.5 * Math.PI)
+            dx = 0.0125 + 0.0125 * Math.cos(a)
+            dy = 0.02 + 0.02 * Math.sin(a)
+          }
+          break
+        case 3: // r
+          if (letterT < 0.5) {
+            dx = 0; dy = (letterT / 0.5) * 0.04
+          } else {
+            const t = (letterT - 0.5) / 0.5
+            dx = t * 0.02; dy = 0.03 + 0.01 * Math.sin(t * Math.PI / 2)
+          }
+          break
+        case 4: // u
+          if (letterT < 0.8) {
+            const a = Math.PI + ((letterT / 0.8) * Math.PI)
+            dx = 0.0125 + 0.0125 * Math.cos(a)
+            dy = 0.02 + 0.02 * Math.sin(a)
+          } else {
+            dx = 0.025; dy = ((letterT - 0.8) / 0.2) * 0.04
+          }
+          break
+        case 5: // i
+          if (letterT < 0.8) {
+            dx = 0.012; dy = (letterT / 0.8) * 0.04
+          } else {
+            dx = 0.012; dy = 0.06
+          }
+          break
+        case 6: // t
+          if (letterT < 0.6) {
+            dx = 0.012; dy = (letterT / 0.6) * 0.06
+          } else {
+            dx = ((letterT - 0.6) / 0.4) * 0.025; dy = 0.04
+          }
+          break
+        case 7: // m
+          if (letterT < 0.3) {
+            dx = 0; dy = (letterT / 0.3) * 0.04
+          } else if (letterT < 0.65) {
+            const t = (letterT - 0.3) / 0.35
+            dx = t * 0.0125; dy = 0.04 * Math.sin(t * Math.PI)
+          } else {
+            const t = (letterT - 0.65) / 0.35
+            dx = 0.0125 + t * 0.0125; dy = 0.04 * Math.sin(t * Math.PI)
+          }
+          break
+        case 8: // e
+          if (letterT < 0.3) {
+            dx = (letterT / 0.3) * 0.025; dy = 0.02
+          } else {
+            const a = ((letterT - 0.3) / 0.7) * 1.8 * Math.PI
+            dx = 0.0125 + 0.0125 * Math.cos(a)
+            dy = 0.02 + 0.02 * Math.sin(a)
+          }
+          break
+        case 9: // n
+          if (letterT < 0.5) {
+            dx = 0; dy = (letterT / 0.5) * 0.04
+          } else {
+            const t = (letterT - 0.5) / 0.5
+            dx = t * 0.025; dy = 0.04 * Math.sin(t * Math.PI / 2)
+          }
+          break
+        case 10: // t
+          if (letterT < 0.6) {
+            dx = 0.012; dy = (letterT / 0.6) * 0.06
+          } else {
+            dx = ((letterT - 0.6) / 0.4) * 0.025; dy = 0.04
+          }
+          break
+      }
+      ex = lx + dx
+      ey = ly + dy
+    } else if (i < 2150) {
+      // 10. Clipboard Document Lines
+      const lineIdx = i - 1850
+      let lx = 0
+      let ly = 0
+      let w = 0
+      if (lineIdx < 40) {
+        ly = 0.46; lx = 0.28; w = 0.67
+      } else if (lineIdx < 80) {
+        ly = 0.34; lx = 0.28; w = 0.57
+      } else if (lineIdx < 120) {
+        ly = -0.04; lx = 0.28; w = 0.67
+      } else if (lineIdx < 160) {
+        ly = -0.16; lx = 0.28; w = 0.52
+      } else if (lineIdx < 200) {
+        ly = -0.54; lx = 0.28; w = 0.67
+      } else if (lineIdx < 240) {
+        ly = -0.66; lx = 0.28; w = 0.57
+      } else if (lineIdx < 260) {
+        ly = -0.85; lx = 0.05; w = 0.90
+      } else if (lineIdx < 280) {
+        ly = -0.98; lx = 0.05; w = 0.90
+      } else {
+        ly = -1.11; lx = 0.05; w = 0.70
+      }
+      const t = (lineIdx % 40) / 40
+      ex = lx + t * w + getDeterministicRandom(i, 62) * 0.01
+      ey = ly + getDeterministicRandom(i, 63) * 0.005
+    } else if (i < 2400) {
+      // 11. Profile 1 (Red, magnified avatar centered at (0.08, 0.40))
+      const idx = i - 2150
+      if (idx < 160) {
+        // Outer avatar circle: radius 0.16
+        const t = (idx / 160) * Math.PI * 2
+        const r = 0.16 * Math.sqrt(getDeterministicRandom(idx, 64) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = 0.40 + r * Math.sin(t)
+      } else if (idx < 205) {
+        // Head silhouette: radius 0.045
+        const silhouetteIdx = idx - 160
+        const t = (silhouetteIdx / 45) * Math.PI * 2
+        const r = 0.045 * Math.sqrt(getDeterministicRandom(silhouetteIdx, 65) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = 0.45 + r * Math.sin(t)
+      } else {
+        // Shoulder silhouette arc
+        const silhouetteIdx = idx - 205
+        const t = (silhouetteIdx / 45) * Math.PI
+        ex = 0.08 + 0.09 * Math.cos(t + Math.PI)
+        ey = 0.28 - 0.06 + 0.07 * Math.sin(t + Math.PI)
+      }
+    } else if (i < 2700) {
+      // 12. Profile 2 (Yellow, regular avatar centered at (0.08, -0.10))
+      const idx = i - 2400
+      if (idx < 180) {
+        // Outer avatar circle: radius 0.08
+        const t = (idx / 180) * Math.PI * 2
+        const r = 0.08 * Math.sqrt(getDeterministicRandom(idx, 66) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = -0.10 + r * Math.sin(t)
+      } else if (idx < 240) {
+        // Head silhouette: radius 0.025
+        const silhouetteIdx = idx - 180
+        const t = (silhouetteIdx / 60) * Math.PI * 2
+        const r = 0.025 * Math.sqrt(getDeterministicRandom(silhouetteIdx, 67) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = -0.07 + r * Math.sin(t)
+      } else {
+        // Shoulder silhouette arc
+        const silhouetteIdx = idx - 240
+        const t = (silhouetteIdx / 60) * Math.PI
+        ex = 0.08 + 0.05 * Math.cos(t + Math.PI)
+        ey = -0.16 - 0.03 + 0.045 * Math.sin(t + Math.PI)
+      }
+    } else {
+      // 13. Profile 3 (Green, regular avatar centered at (0.08, -0.60))
+      const idx = i - 2700
+      if (idx < 180) {
+        // Outer avatar circle: radius 0.08
+        const t = (idx / 180) * Math.PI * 2
+        const r = 0.08 * Math.sqrt(getDeterministicRandom(idx, 68) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = -0.60 + r * Math.sin(t)
+      } else if (idx < 240) {
+        // Head silhouette: radius 0.025
+        const silhouetteIdx = idx - 180
+        const t = (silhouetteIdx / 60) * Math.PI * 2
+        const r = 0.025 * Math.sqrt(getDeterministicRandom(silhouetteIdx, 69) + 0.5)
+        ex = 0.08 + r * Math.cos(t)
+        ey = -0.57 + r * Math.sin(t)
+      } else {
+        // Shoulder silhouette arc
+        const silhouetteIdx = idx - 240
+        const t = (silhouetteIdx / 60) * Math.PI
+        ex = 0.08 + 0.05 * Math.cos(t + Math.PI)
+        ey = -0.66 - 0.03 + 0.045 * Math.sin(t + Math.PI)
       }
     }
 
@@ -582,16 +845,54 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     const c4 = new THREE.Color('#10b981') // Green Tick
 
     const c5 = new THREE.Color()
-    if (index < 600) {
-      c5.set('#374151') // Suit
-    } else if (index < 1050) {
-      c5.set('#0284c7') // Tie / Collar
+    if (index < 150) {
+      // Speech Bubble & Dots
+      if (index >= 130) {
+        c5.set('#ffffff') // Dots: white
+      } else {
+        c5.set('#0d9488') // Bubble: teal/cyan
+      }
+    } else if (index < 450) {
+      c5.set('#818cf8') // Torso & Arms: Purple shirt
+    } else if (index < 550) {
+      c5.set('#ffffff') // Face/Skin: White
+    } else if (index < 700) {
+      c5.set('#1e293b') // Hair: Black/dark slate
+    } else if (index < 810) {
+      c5.set('#ffffff') // Pants: White
+    } else if (index < 850) {
+      c5.set('#475569') // Shoes: Slate grey
+    } else if (index < 1150) {
+      c5.set('#3b82f6') // Magnifying glass: Blue
     } else if (index < 1550) {
-      c5.set('#fbbf24') // Face
-    } else if (index < 2100) {
-      c5.set('#1e293b') // Hair
+      c5.set('#e2e8f0') // Clipboard paper outline & board: White/gray
+    } else if (index < 1650) {
+      c5.set('#3b82f6') // Clipboard Clip: Blue
+    } else if (index < 1850) {
+      c5.set('#1e293b') // "Recruitment" text: Black/dark slate
+    } else if (index < 2150) {
+      c5.set('#94a3b8') // Slate gray text lines
+    } else if (index < 2400) {
+      // Profile 1 (Magnified, inside magnifying glass)
+      if (index >= 2310) {
+        c5.set('#ffffff') // White head/shoulders
+      } else {
+        c5.set('#ef4444') // Red circle background
+      }
+    } else if (index < 2700) {
+      // Profile 2: Yellow/orange circle, white head/shoulders
+      if (index >= 2580) {
+        c5.set('#ffffff')
+      } else {
+        c5.set('#f59e0b')
+      }
     } else {
-      c5.set('#ffffff') // Face details
+      // Profile 3: Green circle, white head/shoulders
+      if (index >= 2880) {
+        c5.set('#ffffff')
+      } else {
+        c5.set('#10b981')
+      }
     }
 
     if (baseIndex === 0) {

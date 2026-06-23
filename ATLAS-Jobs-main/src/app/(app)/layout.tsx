@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
 import { UserButton, useUser } from '@clerk/nextjs'
-import { useMutation } from 'convex/react'
+import { useMutation } from '@/lib/convex-supabase-mock'
 import { api } from '../../../convex/_generated/api'
 import { useEffect, useState, useRef } from 'react'
 import gsap from 'gsap'
@@ -76,7 +76,7 @@ export default function DashboardLayout({
   }, [pathname])
 
   const navItems = [
-    { href: '/upload', label: 'Upload Resume', icon: Upload },
+    { href: '/onboarding', label: 'Onboarding', icon: Upload },
     { href: '/results', label: 'Matches', icon: Sparkles },
     { href: '/tracker', label: 'Tracker', icon: LayoutDashboard },
   ]

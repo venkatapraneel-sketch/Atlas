@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
-import { useQuery, useMutation } from 'convex/react'
+import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
 import { api } from '../../../../../convex/_generated/api'

@@ -7,7 +7,7 @@ import { useAuth } from '@clerk/nextjs'
 import { X, Zap, CheckCircle, AlertCircle, ChevronRight, Loader2 } from 'lucide-react'
 import { prepareApplication, submitApplication } from '@/lib/api'
 import type { MatchResult, ApplicationQuestion } from '@/lib/types'
-import { useMutation } from 'convex/react'
+import { useMutation } from '@/lib/convex-supabase-mock'
 import { api } from '../../../convex/_generated/api'
 
 interface ApplyModalProps {

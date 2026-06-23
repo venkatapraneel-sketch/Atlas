@@ -1,0 +1,5309 @@
+Engineering Specification — Part 2 of 4
+Connector Implementations · ATS Detection · Regional APIs · Extension Pipeline
+
+PREAMBLE
+Part 2 builds directly on the architecture, registry schema, and connector interface established in Part 1. Every connector implemented here extends BaseConnector from Section 5 of Part 1. Every normalized job returned uses the NormalizedJob dataclass from Section 5.3.
+Engineers must read Part 1 before implementing anything in Part 2. The base classes, compliance rules, rate limit enforcement, and retry logic are all inherited — they are not reimplemented here.
+Part 2 covers every connector in full implementation detail, the ATS detection algorithm, and the browser extension contribution pipeline. Each connector section follows the AI-builder format: what it is, acceptance criteria, full implementation, edge cases, and test cases.
+
+SECTION 1: ATS DETECTION ALGORITHM
+1.1 What This Is
+When the Discovery Engine finds a new company, the validation layer must determine which ATS platform that company uses before it can be added to the registry. The ATS Detection Algorithm probes a company's careers page and identifies the ATS with a confidence score.
+This runs during discovery validation and also runs periodically to detect ATS migrations.
+1.2 Acceptance Criteria
+
+Detection completes within 15 seconds per company
+Returns confidence score 0.0 to 1.0 for every detection
+Correctly identifies Greenhouse, Lever, Ashby, Freshteam, Darwinbox, Workday, Taleo, SmartRecruiters, iCIMS, Workable, and custom portals
+Returns "unknown" with confidence 0.0 rather than guessing
+Never makes more than 5 HTTP requests per company during detection
+Results are cached per domain for 7 days to prevent re-probing
+Returns the ATS slug when detectable (Greenhouse, Lever, Ashby)
+Handles redirects correctly — follows up to 3 redirects
+
+1.3 Data Contract
+python@dataclass
+class ATSDetectionResult:
+    platform: str
+    # "greenhouse" | "lever" | "ashby" |
+    # "freshteam" | "darwinbox" | "workday" |
+    # "taleo" | "smartrecruiters" | "icims" |
+    # "workable" | "teamtailor" | "recruitee" |
+    # "custom_api" | "json_ld_only" | "unknown"
+    
+    slug: Optional[str]
+    # ATS-specific company identifier
+    # "razorpay" for Greenhouse
+    # None for Workday and custom portals
+    
+    ats_url: Optional[str]
+    # Direct URL to the ATS job board
+    # "https://boards.greenhouse.io/razorpay"
+    
+    confidence: float
+    # 0.0 to 1.0
+    # 1.0 = verified (API call confirmed jobs)
+    # 0.8 = high (URL pattern match confirmed)
+    # 0.6 = medium (HTML signal match)
+    # 0.3 = low (weak signal, needs manual review)
+    # 0.0 = unknown
+    
+    job_count: int
+    # Jobs found during probe. 0 if not verified.
+    
+    detection_method: str
+    # How detection succeeded
+    # "api_verification" | "url_pattern" |
+    # "html_signal" | "iframe_src" | "script_src" |
+    # "robots_txt" | "meta_tag"
+    
+    detected_at: float
+    error: Optional[str]
+1.4 Implementation
+python# backend/app/discovery/ats_detector.py
+
+import re
+import httpx
+from bs4 import BeautifulSoup
+from urllib.parse import urljoin, urlparse
+
+class ATSDetector:
+    """
+    Detects which ATS platform a company uses
+    by probing their careers page.
+    Uses a cascade of detection strategies
+    from cheapest (URL pattern) to most expensive
+    (API verification).
+    """
+
+    # ── URL Patterns ────────────────────────────────────
+    # If careers page URL contains these patterns,
+    # ATS is identified with high confidence
+
+    URL_PATTERNS = {
+        "greenhouse": [
+            r"boards\.greenhouse\.io/([^/\?]+)",
+            r"boards-api\.greenhouse\.io",
+            r"job-boards\.greenhouse\.io/([^/\?]+)",
+        ],
+        "lever": [
+            r"jobs\.lever\.co/([^/\?]+)",
+            r"api\.lever\.co/v0/postings/([^/\?]+)",
+        ],
+        "ashby": [
+            r"jobs\.ashbyhq\.com/([^/\?]+)",
+            r"api\.ashbyhq\.com/posting-api",
+        ],
+        "freshteam": [
+            r"([^/]+)\.freshteam\.com",
+        ],
+        "darwinbox": [
+            r"([^/]+)\.darwinbox\.in",
+            r"([^/]+)\.darwinbox\.com",
+        ],
+        "workday": [
+            r"([^/]+)\.wd\d+\.myworkdayjobs\.com",
+            r"([^/]+)\.workday\.com/.*jobs",
+        ],
+        "taleo": [
+            r"([^/]+)\.taleo\.net",
+            r"tbe\.taleo\.net",
+        ],
+        "smartrecruiters": [
+            r"careers\.smartrecruiters\.com/([^/\?]+)",
+            r"([^/]+)\.smartrecruiters\.com",
+        ],
+        "icims": [
+            r"([^/]+)\.icims\.com/jobs",
+            r"careers\.icims\.com",
+        ],
+        "workable": [
+            r"([^/]+)\.workable\.com",
+            r"apply\.workable\.com/([^/\?]+)",
+        ],
+        "teamtailor": [
+            r"([^/]+)\.teamtailor\.com",
+            r"careers\.([^/]+)\.com.*teamtailor",
+        ],
+        "recruitee": [
+            r"([^/]+)\.recruitee\.com",
+        ],
+        "jobvite": [
+            r"jobs\.jobvite\.com/([^/\?]+)",
+        ],
+        "bamboohr": [
+            r"([^/]+)\.bamboohr\.com/jobs",
+        ],
+        "rippling": [
+            r"app\.rippling\.com.*jobs",
+        ],
+    }
+
+    # ── HTML Signals ─────────────────────────────────────
+    # Strings in HTML that indicate specific ATS
+
+    HTML_SIGNALS = {
+        "greenhouse": [
+            "greenhouse.io",
+            "grnhse_iframe",
+            "Grnhse.Loader",
+            "greenhouse-job-board",
+        ],
+        "lever": [
+            "jobs.lever.co",
+            "lever-job-listing",
+            "LeverPostings",
+        ],
+        "ashby": [
+            "ashbyhq.com",
+            "ashby-job-board",
+            "ashby_embed",
+        ],
+        "workday": [
+            "myworkdayjobs.com",
+            "workday.com/en-US/recruiting",
+            "wd3.myworkdayjobs",
+            "wd5.myworkdayjobs",
+        ],
+        "taleo": [
+            "taleo.net",
+            "tbe.taleo.net",
+            "TaleoRecruitment",
+        ],
+        "smartrecruiters": [
+            "smartrecruiters.com",
+            "SmartRecruiters",
+            "sr-widget",
+        ],
+        "icims": [
+            "icims.com",
+            "iCIMS",
+            "icims-widget",
+        ],
+        "freshteam": [
+            "freshteam.com",
+            "freshworks.com/hrms",
+            "fthire",
+        ],
+        "bamboohr": [
+            "bamboohr.com",
+            "BambooHR",
+        ],
+    }
+
+    async def detect(
+        self,
+        company_website: str,
+        company_name: str,
+    ) -> ATSDetectionResult:
+        """
+        Main detection entry point.
+        Runs cascade from cheapest to most expensive.
+        """
+
+        async with httpx.AsyncClient(
+            timeout=10.0,
+            follow_redirects=True,
+            max_redirects=3,
+            headers={
+                "User-Agent": (
+                    "ATLASBot/1.0 "
+                    "(+https://atlasjobs.com/bot; "
+                    "job aggregator)"
+                )
+            }
+        ) as client:
+
+            # Step 1: Find careers page
+            careers_url = await self._find_careers_page(
+                company_website, client
+            )
+
+            if not careers_url:
+                return ATSDetectionResult(
+                    platform="unknown",
+                    slug=None,
+                    ats_url=None,
+                    confidence=0.0,
+                    job_count=0,
+                    detection_method="none",
+                    detected_at=time.time(),
+                    error="No careers page found"
+                )
+
+            # Step 2: URL pattern match (free)
+            url_result = self._check_url_patterns(
+                careers_url
+            )
+            if url_result and url_result.confidence >= 0.8:
+                # High confidence URL match —
+                # verify with API call
+                verified = await self._verify_with_api(
+                    url_result, client
+                )
+                if verified:
+                    return verified
+                # URL match but API verification failed
+                # Return URL match at lower confidence
+                url_result.confidence = 0.6
+                url_result.detection_method = "url_pattern"
+                return url_result
+
+            # Step 3: Fetch careers page HTML
+            try:
+                resp = await client.get(careers_url)
+                html = resp.text
+            except Exception as e:
+                return ATSDetectionResult(
+                    platform="unknown",
+                    slug=None,
+                    ats_url=careers_url,
+                    confidence=0.0,
+                    job_count=0,
+                    detection_method="none",
+                    detected_at=time.time(),
+                    error=str(e)
+                )
+
+            # Step 4: HTML signal check
+            html_result = self._check_html_signals(
+                html, careers_url
+            )
+            if html_result and html_result.confidence >= 0.6:
+                # Try to extract slug from HTML
+                html_result = self._extract_slug_from_html(
+                    html_result, html
+                )
+                # Verify if we have a slug
+                if html_result.slug:
+                    verified = await self._verify_with_api(
+                        html_result, client
+                    )
+                    if verified:
+                        return verified
+                html_result.detection_method = "html_signal"
+                return html_result
+
+            # Step 5: iframe and script src analysis
+            embed_result = self._check_embedded_ats(
+                html, careers_url
+            )
+            if embed_result:
+                embed_result.detection_method = "iframe_src"
+                return embed_result
+
+            # Step 6: JSON-LD check
+            # Even if we can't identify ATS,
+            # check if page has structured job data
+            has_json_ld = self._check_json_ld(html)
+            if has_json_ld:
+                return ATSDetectionResult(
+                    platform="json_ld_only",
+                    slug=None,
+                    ats_url=careers_url,
+                    confidence=0.7,
+                    job_count=0,
+                    # Job count unknown until scrape
+                    detection_method="meta_tag",
+                    detected_at=time.time(),
+                    error=None
+                )
+
+            return ATSDetectionResult(
+                platform="unknown",
+                slug=None,
+                ats_url=careers_url,
+                confidence=0.0,
+                job_count=0,
+                detection_method="none",
+                detected_at=time.time(),
+                error="No ATS signals detected"
+            )
+
+    async def _find_careers_page(
+        self,
+        website: str,
+        client: httpx.AsyncClient
+    ) -> Optional[str]:
+        """
+        Finds a company's careers page.
+        Tries common URL patterns before fetching homepage.
+        """
+        base = website.rstrip("/")
+        if not base.startswith("http"):
+            base = f"https://{base}"
+
+        # Common careers URL patterns
+        # Ordered by probability
+        career_paths = [
+            "/careers",
+            "/jobs",
+            "/work-with-us",
+            "/join-us",
+            "/we-are-hiring",
+            "/open-positions",
+            "/about/careers",
+            "/company/careers",
+            "/en/careers",
+            "/en/jobs",
+        ]
+
+        for path in career_paths:
+            url = f"{base}{path}"
+            try:
+                resp = await client.head(
+                    url, timeout=5.0
+                )
+                if resp.status_code in [200, 301, 302]:
+                    return str(resp.url)
+                    # Follows redirects
+            except:
+                continue
+
+        # Fallback: fetch homepage and look for
+        # careers link in navigation
+        try:
+            resp = await client.get(base, timeout=8.0)
+            soup = BeautifulSoup(resp.text, "html.parser")
+
+            career_keywords = [
+                "careers", "jobs", "hiring",
+                "work with us", "join us",
+                "we're hiring", "open roles",
+                "open positions",
+            ]
+
+            for link in soup.find_all("a", href=True):
+                link_text = link.get_text(
+                    strip=True
+                ).lower()
+                link_href = link["href"].lower()
+
+                if any(
+                    kw in link_text or kw in link_href
+                    for kw in career_keywords
+                ):
+                    full_url = urljoin(base, link["href"])
+                    if self._is_same_domain(
+                        full_url, base
+                    ):
+                        return full_url
+        except:
+            pass
+
+        return None
+
+    def _check_url_patterns(
+        self,
+        url: str
+    ) -> Optional[ATSDetectionResult]:
+        """
+        Checks URL against known ATS patterns.
+        Extracts slug from URL if pattern matches.
+        """
+        for platform, patterns in self.URL_PATTERNS.items():
+            for pattern in patterns:
+                match = re.search(pattern, url)
+                if match:
+                    slug = None
+                    if match.lastindex and match.lastindex >= 1:
+                        slug = match.group(1)
+
+                    return ATSDetectionResult(
+                        platform=platform,
+                        slug=slug,
+                        ats_url=url,
+                        confidence=0.85,
+                        job_count=0,
+                        detection_method="url_pattern",
+                        detected_at=time.time(),
+                        error=None
+                    )
+        return None
+
+    async def _verify_with_api(
+        self,
+        detection: ATSDetectionResult,
+        client: httpx.AsyncClient
+    ) -> Optional[ATSDetectionResult]:
+        """
+        Verifies detection by making actual API call
+        and counting jobs returned.
+        Upgrades confidence to 1.0 on success.
+        """
+        if not detection.slug:
+            return None
+
+        verify_urls = {
+            "greenhouse": (
+                f"https://boards-api.greenhouse.io/v1"
+                f"/boards/{detection.slug}/jobs"
+            ),
+            "lever": (
+                f"https://api.lever.co/v0/postings"
+                f"/{detection.slug}?mode=json"
+            ),
+            "ashby": (
+                f"https://api.ashbyhq.com/posting-api"
+                f"/job-board/{detection.slug}"
+            ),
+            "freshteam": (
+                f"https://{detection.slug}.freshteam.com"
+                f"/api/job_postings"
+            ),
+        }
+
+        verify_url = verify_urls.get(detection.platform)
+        if not verify_url:
+            return None
+
+        try:
+            resp = await client.get(
+                verify_url, timeout=8.0
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+
+                # Count jobs based on platform response format
+                job_count = self._count_jobs_from_response(
+                    detection.platform, data
+                )
+
+                detection.confidence = 1.0
+                detection.job_count = job_count
+                detection.detection_method = "api_verification"
+                return detection
+
+        except Exception:
+            pass
+
+        return None
+
+    def _count_jobs_from_response(
+        self,
+        platform: str,
+        data: dict | list
+    ) -> int:
+        if platform == "greenhouse":
+            return len(data.get("jobs", []))
+        elif platform == "lever":
+            return len(data) if isinstance(data, list) else 0
+        elif platform == "ashby":
+            return len(data.get("jobPostings", []))
+        elif platform == "freshteam":
+            return len(data) if isinstance(data, list) else 0
+        return 0
+
+    def _check_html_signals(
+        self,
+        html: str,
+        page_url: str
+    ) -> Optional[ATSDetectionResult]:
+        """
+        Searches HTML content for ATS fingerprints.
+        """
+        html_lower = html.lower()
+
+        for platform, signals in self.HTML_SIGNALS.items():
+            matches = sum(
+                1 for signal in signals
+                if signal.lower() in html_lower
+            )
+            if matches >= 1:
+                # One signal = medium confidence
+                # Multiple signals = higher confidence
+                confidence = min(0.4 + (matches * 0.2), 0.8)
+                return ATSDetectionResult(
+                    platform=platform,
+                    slug=None,
+                    ats_url=page_url,
+                    confidence=confidence,
+                    job_count=0,
+                    detection_method="html_signal",
+                    detected_at=time.time(),
+                    error=None
+                )
+        return None
+
+    def _extract_slug_from_html(
+        self,
+        detection: ATSDetectionResult,
+        html: str
+    ) -> ATSDetectionResult:
+        """
+        Attempts to extract company slug from HTML content
+        when URL pattern matching didn't provide it.
+        """
+        slug_patterns = {
+            "greenhouse": [
+                r'greenhouse\.io/([a-z0-9_-]+)',
+                r'grnhse.*?company["\s]+:\s*["\']([^"\']+)',
+            ],
+            "lever": [
+                r'lever\.co/([a-z0-9_-]+)',
+                r'lever.*?company["\s]+:\s*["\']([^"\']+)',
+            ],
+            "ashby": [
+                r'ashbyhq\.com/([a-z0-9_-]+)',
+            ],
+        }
+
+        patterns = slug_patterns.get(detection.platform, [])
+        for pattern in patterns:
+            match = re.search(pattern, html, re.IGNORECASE)
+            if match:
+                detection.slug = match.group(1).lower()
+                break
+
+        return detection
+
+    def _check_embedded_ats(
+        self,
+        html: str,
+        page_url: str
+    ) -> Optional[ATSDetectionResult]:
+        """
+        Checks for ATS embedded via iframe or script src.
+        Many companies embed their Greenhouse/Lever
+        job board in an iframe on their careers page.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+
+        # Check iframes
+        for iframe in soup.find_all("iframe"):
+            src = iframe.get("src", "")
+            result = self._check_url_patterns(src)
+            if result:
+                result.confidence = 0.75
+                result.detection_method = "iframe_src"
+                return result
+
+        # Check script sources
+        for script in soup.find_all(
+            "script", src=True
+        ):
+            src = script.get("src", "")
+            result = self._check_url_patterns(src)
+            if result:
+                result.confidence = 0.70
+                result.detection_method = "script_src"
+                return result
+
+        return None
+
+    def _check_json_ld(self, html: str) -> bool:
+        """
+        Checks if page has JSON-LD JobPosting schema.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        scripts = soup.find_all(
+            "script",
+            type="application/ld+json"
+        )
+        for script in scripts:
+            try:
+                data = json.loads(script.string or "")
+                if isinstance(data, list):
+                    schemas = data
+                else:
+                    schemas = [data]
+                for schema in schemas:
+                    if schema.get("@type") == "JobPosting":
+                        return True
+            except:
+                continue
+        return False
+
+    def _is_same_domain(self, url1: str, url2: str) -> bool:
+        return (
+            urlparse(url1).netloc ==
+            urlparse(url2).netloc
+        )
+1.5 Test Cases
+python# tests/test_ats_detector.py
+
+# Test 1: Greenhouse URL detection
+# Input: careers_url = "https://boards.greenhouse.io/razorpay"
+# Expected: platform="greenhouse", slug="razorpay",
+#   confidence=1.0 (after API verification),
+#   job_count > 0
+
+# Test 2: Lever URL detection
+# Input: careers_url = "https://jobs.lever.co/netflix"
+# Expected: platform="lever", slug="netflix",
+#   confidence=1.0
+
+# Test 3: Workday detection (no slug)
+# Input: careers_url = "https://amazon.wd5.myworkdayjobs.com"
+# Expected: platform="workday", slug=None,
+#   confidence=0.85 (URL pattern match, no API)
+
+# Test 4: HTML signal detection
+# Input: page HTML contains "greenhouse.io" string
+#   but careers URL is "careers.company.com"
+# Expected: platform="greenhouse",
+#   confidence between 0.4 and 0.8
+
+# Test 5: No ATS detected
+# Input: company using completely custom portal
+#   with no known ATS signals
+# Expected: platform="unknown", confidence=0.0
+
+# Test 6: JSON-LD fallback
+# Input: custom portal but page contains
+#   <script type="application/ld+json">
+#   {"@type": "JobPosting", ...}
+# Expected: platform="json_ld_only", confidence=0.7
+
+# Test 7: Redirect handling
+# Input: careers URL 301-redirects to Greenhouse board
+# Expected: follows redirect, detects greenhouse,
+#   extracts slug from final URL
+
+# Test 8: Timeout handling
+# Input: careers page takes 15+ seconds to respond
+# Expected: returns unknown with error message,
+#   does not hang indefinitely
+
+SECTION 2: GREENHOUSE CONNECTOR
+2.1 What This Is
+The Greenhouse connector fetches job listings from Greenhouse's public job board API. It is the highest-volume connector in ATLAS, covering the majority of US tech companies and a significant portion of Indian and global tech companies. The Greenhouse API is public, requires no authentication, and is explicitly designed for external consumption.
+2.2 Acceptance Criteria
+
+Fetches all jobs for a given company slug including full descriptions
+Handles companies with 0 jobs gracefully — returns empty list, no error
+Handles companies with invalid slugs — returns empty list, logs 404
+Paginates automatically — some companies have 500+ job listings
+Extracts department, office location, and job type from Greenhouse metadata
+Correctly identifies remote jobs from Greenhouse office data
+Normalizes employment type to ATLAS canonical values
+Extracts salary data when present in metadata
+Respects 5 requests per second rate limit
+Retries on 429 and 5xx with exponential backoff
+Returns valid NormalizedJob for every successfully fetched listing
+Processes 200 company slugs concurrently with semaphore limit of 10
+
+2.3 Greenhouse API Reference
+Base URL: https://boards-api.greenhouse.io/v1/boards/{slug}/jobs
+Method: GET
+Auth: None required
+Rate limit: No official limit — use 5 rps as safe default
+Pagination: ?page={n} not supported — returns all jobs in one call
+Content param: ?content=true — includes full job description
+Response format: {
+  "jobs": [
+    {
+      "id": 4019724007,
+      "title": "Software Engineer, ML",
+      "updated_at": "2026-06-01T14:23:11-04:00",
+      "location": {
+        "name": "San Francisco, CA or Remote"
+      },
+      "departments": [
+        { "id": 4004, "name": "Engineering" }
+      ],
+      "offices": [
+        { "id": 1234, "name": "San Francisco" }
+      ],
+      "metadata": [
+        {
+          "id": 999,
+          "name": "Employment Type",
+          "value": "Full-time",
+          "value_type": "single_select"
+        }
+      ],
+      "content": "<p>We are looking for...</p>",
+      "absolute_url": "https://boards.greenhouse.io/company/jobs/4019724007"
+    }
+  ]
+}
+2.4 Implementation
+python# backend/app/connectors/greenhouse.py
+
+import asyncio
+import re
+from datetime import datetime
+from bs4 import BeautifulSoup
+import httpx
+
+from .base import (
+    BaseConnector, ConnectorCapability,
+    ComplianceClassification, ConnectorHealth,
+    NormalizedJob
+)
+
+class GreenhouseConnector(BaseConnector):
+
+    connector_name = "greenhouse"
+    connector_version = "1.2.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.DATE_FILTER,
+        ConnectorCapability.REMOTE_FLAG,
+    ]
+
+    compliance = ComplianceClassification.UNRESTRICTED
+
+    rate_limit_per_second = 5.0
+    rate_limit_per_day = None
+    # No daily cap on Greenhouse
+
+    supports_regions = ["global"]
+    # Greenhouse companies post globally
+
+    requires_api_key = False
+    supports_pagination = False
+    # Greenhouse returns all jobs in one call
+    max_results_per_call = 9999
+    # Effectively unlimited
+
+    BASE_URL = (
+        "https://boards-api.greenhouse.io"
+        "/v1/boards/{slug}/jobs"
+    )
+
+    # Semaphore: max 10 concurrent company fetches
+    _semaphore = asyncio.Semaphore(10)
+    _rate_limiter = asyncio.Semaphore(5)
+    # 5 per second enforced via semaphore + sleep
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+        """
+        Fetches all jobs for one company from Greenhouse.
+        Returns normalized jobs or empty list on any failure.
+        """
+        slug = ats_connection.get("slug")
+        if not slug:
+            logger.warning(
+                f"Greenhouse connector: no slug for "
+                f"{company['canonicalName']}"
+            )
+            return []
+
+        return await self.fetch_with_retry(
+            lambda: self._fetch_slug(
+                slug,
+                company["canonicalId"],
+                company["canonicalName"],
+            )
+        )
+
+    async def _fetch_slug(
+        self,
+        slug: str,
+        canonical_id: str,
+        company_name: str,
+    ) -> list[NormalizedJob]:
+
+        async with self._semaphore:
+            # Rate limit: 5 rps = 200ms between calls
+            async with self._rate_limiter:
+                await asyncio.sleep(0.2)
+
+                url = self.BASE_URL.format(slug=slug)
+                params = {"content": "true"}
+
+                async with httpx.AsyncClient(
+                    timeout=15.0
+                ) as client:
+                    try:
+                        resp = await client.get(
+                            url, params=params
+                        )
+                    except httpx.TimeoutException:
+                        logger.warning(
+                            f"Greenhouse timeout: {slug}"
+                        )
+                        return []
+                    except httpx.NetworkError as e:
+                        logger.error(
+                            f"Greenhouse network error "
+                            f"{slug}: {e}"
+                        )
+                        return []
+
+                if resp.status_code == 404:
+                    logger.info(
+                        f"Greenhouse 404: slug '{slug}' "
+                        f"not found. Company may have "
+                        f"changed ATS."
+                    )
+                    return []
+                    # Don't raise — return empty
+
+                if resp.status_code == 429:
+                    raise RateLimitError(
+                        "Greenhouse rate limit hit"
+                    )
+
+                if resp.status_code != 200:
+                    logger.error(
+                        f"Greenhouse {resp.status_code} "
+                        f"for slug: {slug}"
+                    )
+                    return []
+
+                try:
+                    data = resp.json()
+                except Exception:
+                    logger.error(
+                        f"Greenhouse: invalid JSON "
+                        f"from slug {slug}"
+                    )
+                    return []
+
+                raw_jobs = data.get("jobs", [])
+                if not raw_jobs:
+                    return []
+
+                return [
+                    job for job in (
+                        self._normalize_job(
+                            raw_job, canonical_id,
+                            company_name, slug
+                        )
+                        for raw_job in raw_jobs
+                    )
+                    if job is not None
+                ]
+
+    def _normalize_job(
+        self,
+        raw: dict,
+        canonical_id: str,
+        company_name: str,
+        slug: str,
+    ) -> Optional[NormalizedJob]:
+        """
+        Converts Greenhouse raw job to NormalizedJob.
+        Returns None if required fields are missing.
+        """
+
+        # Required fields check
+        if not raw.get("id") or not raw.get("title"):
+            return None
+
+        # Extract location
+        location_raw = (
+            raw.get("location", {}).get("name", "") or
+            self._extract_offices(raw.get("offices", []))
+        )
+
+        city, country = self._parse_location(location_raw)
+        is_remote = self._is_remote(location_raw, raw)
+
+        # Extract description
+        content_html = raw.get("content", "")
+        description = self._clean_html(content_html)
+
+        # Employment type from metadata
+        employment_type = self._extract_employment_type(
+            raw.get("metadata", [])
+        )
+
+        # Salary from metadata (rare but present sometimes)
+        salary_min, salary_max, salary_currency = (
+            self._extract_salary(raw.get("metadata", []))
+        )
+
+        # Date parsing
+        date_posted = self._parse_date(
+            raw.get("updated_at") or
+            raw.get("created_at")
+        )
+
+        return NormalizedJob(
+            external_id=f"greenhouse_{raw['id']}",
+            title=raw["title"].strip(),
+            company_canonical_id=canonical_id,
+            url=(
+                raw.get("absolute_url") or
+                f"https://boards.greenhouse.io"
+                f"/{slug}/jobs/{raw['id']}"
+            ),
+            source="greenhouse",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=description,
+            description_language=None,
+            # Detected later in language pipeline
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=None,
+            # Greenhouse doesn't expose closing dates
+            salary_min=salary_min,
+            salary_max=salary_max,
+            salary_currency=salary_currency,
+            has_full_description=len(description) > 100,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            # Greenhouse descriptions are English
+            # (language detection runs separately)
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _extract_offices(
+        self,
+        offices: list
+    ) -> str:
+        if not offices:
+            return ""
+        return ", ".join(
+            o.get("name", "") for o in offices
+            if o.get("name")
+        )
+
+    def _parse_location(
+        self,
+        location_raw: str
+    ) -> tuple[Optional[str], Optional[str]]:
+        """
+        Extracts city and country from raw location string.
+        Handles common formats:
+        "San Francisco, CA" → ("San Francisco", "US")
+        "London, United Kingdom" → ("London", "GB")
+        "Remote" → (None, None)
+        "Bengaluru, India" → ("Bengaluru", "IN")
+        """
+        if not location_raw:
+            return None, None
+
+        # Country name to ISO code mapping
+        COUNTRY_MAP = {
+            "united states": "US",
+            "usa": "US",
+            "u.s.": "US",
+            "united kingdom": "GB",
+            "uk": "GB",
+            "england": "GB",
+            "india": "IN",
+            "canada": "CA",
+            "australia": "AU",
+            "germany": "DE",
+            "singapore": "SG",
+            "ireland": "IE",
+            "netherlands": "NL",
+            "france": "FR",
+            "spain": "ES",
+            "sweden": "SE",
+            "denmark": "DK",
+            "israel": "IL",
+            "japan": "JP",
+            "brazil": "BR",
+            "mexico": "MX",
+            "portugal": "PT",
+            "south korea": "KR",
+            "korea": "KR",
+            "switzerland": "CH",
+            "china": "CN",
+            "poland": "PL",
+            "ukraine": "UA",
+            "taiwan": "TW",
+            "uae": "AE",
+            "united arab emirates": "AE",
+        }
+
+        # US state abbreviations
+        US_STATES = {
+            "AL", "AK", "AZ", "AR", "CA", "CO", "CT",
+            "DE", "FL", "GA", "HI", "ID", "IL", "IN",
+            "IA", "KS", "KY", "LA", "ME", "MD", "MA",
+            "MI", "MN", "MS", "MO", "MT", "NE", "NV",
+            "NH", "NJ", "NM", "NY", "NC", "ND", "OH",
+            "OK", "OR", "PA", "RI", "SC", "SD", "TN",
+            "TX", "UT", "VT", "VA", "WA", "WV", "WI",
+            "WY", "DC",
+        }
+
+        loc = location_raw.strip()
+        loc_lower = loc.lower()
+
+        # Check for explicit country name
+        for country_name, iso_code in COUNTRY_MAP.items():
+            if country_name in loc_lower:
+                # Extract city if present
+                parts = [p.strip() for p in loc.split(",")]
+                city = parts[0] if len(parts) > 1 else None
+                if city and city.lower() == "remote":
+                    city = None
+                return city, iso_code
+
+        # Check for US state abbreviation
+        # Pattern: "City, ST" where ST is US state
+        parts = [p.strip() for p in loc.split(",")]
+        if len(parts) >= 2:
+            potential_state = parts[-1].strip().upper()
+            if potential_state in US_STATES:
+                city = parts[0] if parts[0] else None
+                return city, "US"
+
+        # Unknown location
+        return loc if loc else None, None
+
+    def _is_remote(
+        self,
+        location_raw: str,
+        raw: dict
+    ) -> bool:
+        """
+        Determines if a job is remote.
+        Checks location string and Greenhouse metadata.
+        """
+        remote_keywords = [
+            "remote", "work from home", "wfh",
+            "distributed", "anywhere", "virtual",
+            "telecommute", "telework",
+        ]
+
+        loc_lower = location_raw.lower()
+        if any(kw in loc_lower for kw in remote_keywords):
+            return True
+
+        # Check metadata for remote flag
+        for meta in raw.get("metadata", []):
+            if "remote" in meta.get("name", "").lower():
+                value = str(
+                    meta.get("value", "")
+                ).lower()
+                if value in ["yes", "true", "remote"]:
+                    return True
+
+        return False
+
+    def _extract_employment_type(
+        self,
+        metadata: list
+    ) -> Optional[str]:
+        """
+        Maps Greenhouse employment type metadata to
+        ATLAS canonical values.
+        """
+        type_map = {
+            "full-time": "full_time",
+            "full time": "full_time",
+            "part-time": "part_time",
+            "part time": "part_time",
+            "internship": "internship",
+            "intern": "internship",
+            "contract": "contract",
+            "contractor": "contract",
+            "freelance": "contract",
+            "temporary": "contract",
+        }
+
+        for meta in metadata:
+            name = meta.get("name", "").lower()
+            value = str(meta.get("value", "")).lower()
+
+            if "employment" in name or "type" in name:
+                for key, canonical in type_map.items():
+                    if key in value:
+                        return canonical
+
+        return "full_time"
+        # Default assumption for Greenhouse
+
+    def _extract_salary(
+        self,
+        metadata: list
+    ) -> tuple[Optional[float], Optional[float], Optional[str]]:
+        """
+        Extracts salary range from metadata.
+        Returns (min, max, currency).
+        Greenhouse rarely includes salary but some
+        companies add it via custom metadata fields.
+        """
+        for meta in metadata:
+            name = meta.get("name", "").lower()
+            value = str(meta.get("value", ""))
+
+            if any(
+                kw in name
+                for kw in ["salary", "compensation", "pay"]
+            ):
+                # Try to parse "$80,000 - $120,000"
+                numbers = re.findall(
+                    r'[\$£€]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)',
+                    value
+                )
+                if len(numbers) >= 2:
+                    try:
+                        min_val = float(
+                            numbers[0].replace(",", "")
+                        )
+                        max_val = float(
+                            numbers[1].replace(",", "")
+                        )
+                        currency = "USD"
+                        if "£" in value:
+                            currency = "GBP"
+                        elif "€" in value:
+                            currency = "EUR"
+                        return min_val, max_val, currency
+                    except:
+                        pass
+
+        return None, None, None
+
+    def _clean_html(self, html: str) -> str:
+        """
+        Strips HTML tags from job description.
+        Preserves structure as plain text.
+        """
+        if not html:
+            return ""
+
+        soup = BeautifulSoup(html, "html.parser")
+
+        # Convert common block elements to newlines
+        for tag in soup.find_all(
+            ["p", "li", "h1", "h2", "h3", "h4", "br"]
+        ):
+            tag.insert_before("\n")
+            tag.insert_after("\n")
+
+        text = soup.get_text()
+
+        # Clean up excessive whitespace
+        lines = [
+            line.strip()
+            for line in text.splitlines()
+        ]
+        lines = [line for line in lines if line]
+        return "\n".join(lines)
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(
+                date_str.replace("Z", "+00:00")
+            )
+            return dt.timestamp()
+        except:
+            return None
+
+    async def health_check(self) -> ConnectorHealth:
+        """
+        Probes Greenhouse API with a known stable company.
+        Uses Anthropic's board as the health check target.
+        """
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0
+            ) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug="anthropic")
+                )
+                latency = (time.time() - start) * 1000
+
+                if resp.status_code == 200:
+                    return ConnectorHealth(
+                        status="healthy",
+                        response_time_ms=latency,
+                        last_successful_call=time.time(),
+                        success_rate_last_100=(
+                            self._success_tracker.rate()
+                        ),
+                    )
+                else:
+                    return ConnectorHealth(
+                        status="degraded",
+                        response_time_ms=latency,
+                        last_successful_call=None,
+                        success_rate_last_100=(
+                            self._success_tracker.rate()
+                        ),
+                        error_message=(
+                            f"HTTP {resp.status_code}"
+                        ),
+                    )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=(
+                    self._success_tracker.rate()
+                ),
+                error_message=str(e),
+            )
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        """
+        Checks if a Greenhouse slug is valid.
+        Returns (is_valid, job_count).
+        Used by discovery validation layer.
+        """
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0
+            ) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug=slug),
+                    params={"content": "false"}
+                    # Don't fetch descriptions during validation
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    count = len(data.get("jobs", []))
+                    return True, count
+                return False, 0
+        except:
+            return False, 0
+2.5 Test Cases
+python# tests/connectors/test_greenhouse.py
+
+# Test 1: Valid slug returns jobs
+# Input: slug="anthropic"
+# Expected: list of NormalizedJob, len > 0,
+#   all jobs have external_id starting "greenhouse_"
+
+# Test 2: Invalid slug returns empty list
+# Input: slug="thiscompanydoesnotexist99999"
+# Expected: [], no exception raised
+
+# Test 3: Remote job detection
+# Input: raw job with location.name = "Remote"
+# Expected: is_remote = True
+
+# Test 4: US location parsing
+# Input: location.name = "San Francisco, CA"
+# Expected: location_city = "San Francisco",
+#   location_country = "US"
+
+# Test 5: India location parsing
+# Input: location.name = "Bengaluru, India"
+# Expected: location_city = "Bengaluru",
+#   location_country = "IN"
+
+# Test 6: HTML description cleaning
+# Input: content = "<p>We're looking for a <b>senior</b>
+#   engineer</p><ul><li>Python</li><li>AWS</li></ul>"
+# Expected: description_raw contains plain text,
+#   no HTML tags, preserves structure
+
+# Test 7: Employment type extraction
+# Input: metadata = [{name: "Employment Type",
+#   value: "Internship"}]
+# Expected: employment_type = "internship"
+
+# Test 8: Rate limit handling
+# Input: mock server returns 429 on first call,
+#   200 on second
+# Expected: connector retries, returns jobs
+
+# Test 9: Concurrent slug fetching
+# Input: 20 slugs submitted concurrently
+# Expected: all 20 fetched, semaphore limits
+#   concurrent calls to 10
+
+SECTION 3: LEVER CONNECTOR
+3.1 What This Is
+The Lever connector fetches job postings from Lever's public postings API. Lever is used heavily by mid-size US tech companies, several UK tech companies, and a significant number of Indian fintech companies including Groww and CRED.
+3.2 Key Differences From Greenhouse
+Lever differences:
+- Returns array directly (not wrapped in object)
+- URL: /v0/postings/{slug}?mode=json
+- Includes categories object with team, location, commitment
+- commitment field maps to employment type
+- Has explicit "remote" boolean field
+- Returns markdown/HTML mix in description lists
+- Some companies have thousands of postings
+  requiring pagination via ?skip={n}&limit={n}
+- Lever has ?skip= pagination, unlike Greenhouse
+3.3 Lever API Reference
+Base URL: https://api.lever.co/v0/postings/{slug}
+Method: GET
+Auth: None
+Params:
+  mode=json       (required for JSON response)
+  skip=0          (pagination offset)
+  limit=250       (results per page, max 250)
+  team={name}     (optional filter)
+Response: Array of posting objects
+[
+  {
+    "id": "d3f9e2a1-...",
+    "text": "Senior Software Engineer",
+    "createdAt": 1685628000000,
+    "updatedAt": 1686000000000,
+    "hostedUrl": "https://jobs.lever.co/netflix/d3f9e2a1",
+    "applyUrl": "https://jobs.lever.co/netflix/d3f9e2a1/apply",
+    "categories": {
+      "commitment": "Full-time",
+      "department": "Engineering",
+      "location": "Los Gatos, CA or Remote",
+      "team": "Platform Engineering"
+    },
+    "description": "<div>Job description HTML...</div>",
+    "descriptionPlain": "Job description plain text...",
+    "lists": [
+      {
+        "text": "What you'll do",
+        "content": "<li>Design systems</li><li>Write code</li>"
+      }
+    ],
+    "additional": "Additional info HTML",
+    "additionalPlain": "Additional info plain text"
+  }
+]
+3.4 Implementation
+python# backend/app/connectors/lever.py
+
+class LeverConnector(BaseConnector):
+
+    connector_name = "lever"
+    connector_version = "1.1.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.REMOTE_FLAG,
+        ConnectorCapability.PAGINATION,
+    ]
+
+    compliance = ComplianceClassification.UNRESTRICTED
+    rate_limit_per_second = 5.0
+    rate_limit_per_day = None
+    supports_regions = ["global"]
+    requires_api_key = False
+    supports_pagination = True
+    max_results_per_call = 250
+
+    BASE_URL = (
+        "https://api.lever.co/v0/postings/{slug}"
+    )
+
+    _semaphore = asyncio.Semaphore(10)
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+
+        slug = ats_connection.get("slug")
+        if not slug:
+            return []
+
+        return await self.fetch_with_retry(
+            lambda: self._fetch_all_pages(
+                slug,
+                company["canonicalId"],
+                company["canonicalName"],
+            )
+        )
+
+    async def _fetch_all_pages(
+        self,
+        slug: str,
+        canonical_id: str,
+        company_name: str,
+    ) -> list[NormalizedJob]:
+        """
+        Fetches all pages of Lever postings.
+        Lever paginates with ?skip= and ?limit=
+        Unlike Greenhouse which returns everything at once.
+        """
+        all_jobs = []
+        skip = 0
+        limit = 250
+        # Maximum Lever allows per call
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            while True:
+                async with self._semaphore:
+                    await asyncio.sleep(0.2)
+                    # 5 rps rate limit
+
+                    try:
+                        resp = await client.get(
+                            self.BASE_URL.format(slug=slug),
+                            params={
+                                "mode": "json",
+                                "skip": skip,
+                                "limit": limit,
+                            }
+                        )
+                    except Exception as e:
+                        logger.error(
+                            f"Lever fetch error {slug}: {e}"
+                        )
+                        break
+
+                    if resp.status_code == 404:
+                        logger.info(
+                            f"Lever 404: slug '{slug}'"
+                        )
+                        break
+
+                    if resp.status_code == 429:
+                        raise RateLimitError(
+                            "Lever rate limit"
+                        )
+
+                    if resp.status_code != 200:
+                        logger.error(
+                            f"Lever {resp.status_code} "
+                            f"for {slug}"
+                        )
+                        break
+
+                    try:
+                        page_jobs = resp.json()
+                    except Exception:
+                        break
+
+                    if not page_jobs:
+                        # Empty page = end of results
+                        break
+
+                    normalized = [
+                        job for job in (
+                            self._normalize_job(
+                                raw, canonical_id,
+                                company_name
+                            )
+                            for raw in page_jobs
+                        )
+                        if job is not None
+                    ]
+                    all_jobs.extend(normalized)
+
+                    if len(page_jobs) < limit:
+                        # Last page — fewer results than limit
+                        break
+
+                    skip += limit
+                    # Next page
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+        canonical_id: str,
+        company_name: str,
+    ) -> Optional[NormalizedJob]:
+
+        if not raw.get("id") or not raw.get("text"):
+            return None
+
+        categories = raw.get("categories", {})
+        location_raw = categories.get("location", "")
+        city, country = self._parse_location(location_raw)
+
+        # Lever has explicit remote in some setups
+        is_remote = self._is_remote(location_raw, raw)
+
+        # Build full description from all Lever fields
+        description = self._build_description(raw)
+
+        employment_type = self._map_commitment(
+            categories.get("commitment", "")
+        )
+
+        # Lever timestamps are milliseconds
+        created_ms = raw.get("createdAt") or 0
+        date_posted = (
+            created_ms / 1000 if created_ms else None
+        )
+
+        return NormalizedJob(
+            external_id=f"lever_{raw['id']}",
+            title=raw["text"].strip(),
+            company_canonical_id=canonical_id,
+            url=(
+                raw.get("hostedUrl") or
+                raw.get("applyUrl") or ""
+            ),
+            source="lever",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=description,
+            description_language=None,
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            # Lever rarely includes salary in API
+            has_full_description=len(description) > 100,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _build_description(self, raw: dict) -> str:
+        """
+        Lever stores description across multiple fields.
+        Combines them into one coherent description.
+        """
+        parts = []
+
+        # Main description
+        # Prefer plain text over HTML
+        desc = (
+            raw.get("descriptionPlain") or
+            self._clean_html(
+                raw.get("description", "")
+            )
+        )
+        if desc:
+            parts.append(desc)
+
+        # Structured lists (requirements, responsibilities)
+        for lst in raw.get("lists", []):
+            header = lst.get("text", "")
+            content_html = lst.get("content", "")
+            content = self._clean_html(content_html)
+            if header:
+                parts.append(f"\n{header}:")
+            if content:
+                parts.append(content)
+
+        # Additional info
+        additional = (
+            raw.get("additionalPlain") or
+            self._clean_html(
+                raw.get("additional", "")
+            )
+        )
+        if additional:
+            parts.append(additional)
+
+        return "\n".join(parts).strip()
+
+    def _map_commitment(
+        self,
+        commitment: str
+    ) -> Optional[str]:
+        """
+        Maps Lever commitment field to ATLAS
+        canonical employment type.
+        """
+        if not commitment:
+            return "full_time"
+
+        c = commitment.lower()
+        if "intern" in c:
+            return "internship"
+        if "part" in c:
+            return "part_time"
+        if "contract" in c or "freelance" in c:
+            return "contract"
+        if "full" in c:
+            return "full_time"
+        return "full_time"
+        # Safe default
+
+    def _is_remote(
+        self,
+        location_raw: str,
+        raw: dict
+    ) -> bool:
+        remote_keywords = [
+            "remote", "work from home",
+            "distributed", "anywhere",
+        ]
+        loc_lower = location_raw.lower()
+        return any(kw in loc_lower for kw in remote_keywords)
+
+    def _clean_html(self, html: str) -> str:
+        if not html:
+            return ""
+        soup = BeautifulSoup(html, "html.parser")
+        for tag in soup.find_all(
+            ["li", "p", "br", "h2", "h3"]
+        ):
+            tag.insert_before("\n")
+        return soup.get_text().strip()
+
+    def _parse_location(
+        self,
+        location_raw: str
+    ) -> tuple[Optional[str], Optional[str]]:
+        # Reuses same logic as Greenhouse connector
+        # Extracted to shared utility in production
+        return parse_location_string(location_raw)
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug="netflix"),
+                    params={"mode": "json", "limit": 1}
+                )
+                latency = (time.time() - start) * 1000
+                status = (
+                    "healthy"
+                    if resp.status_code == 200
+                    else "degraded"
+                )
+                return ConnectorHealth(
+                    status=status,
+                    response_time_ms=latency,
+                    last_successful_call=(
+                        time.time()
+                        if status == "healthy"
+                        else None
+                    ),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug=slug),
+                    params={"mode": "json", "limit": 1}
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    # Get full count via separate call
+                    return True, len(data)
+                return False, 0
+        except:
+            return False, 0
+
+SECTION 4: ASHBY CONNECTOR
+4.1 What This Is
+Ashby is the fastest-growing ATS among well-funded US startups from 2023-2025. Linear, Vercel, Cursor, Perplexity, ElevenLabs, and hundreds of YC companies use Ashby. It has a clean, well-documented public API and is the highest-signal source for cutting-edge startup jobs.
+4.2 Ashby API Reference
+Base URL: https://api.ashbyhq.com/posting-api/job-board/{slug}
+Method: GET
+Auth: None
+Pagination: None — returns all jobs
+Response: {
+  "jobPostings": [
+    {
+      "id": "abc123",
+      "title": "Software Engineer",
+      "teamName": "Engineering",
+      "locationName": "San Francisco, CA",
+      "isRemote": true,
+      "publishedAt": "2026-05-15T00:00:00.000Z",
+      "expiresAt": null,
+      "descriptionHtml": "<div>...</div>",
+      "descriptionPlain": "...",
+      "employmentType": "FullTime",
+      "applyUrl": "https://jobs.ashbyhq.com/linear/abc123",
+      "compensation": {
+        "summaryComponents": [
+          {
+            "label": "Base Salary",
+            "currencyCode": "USD",
+            "minValue": 150000,
+            "maxValue": 200000
+          }
+        ]
+      }
+    }
+  ]
+}
+4.3 Implementation
+python# backend/app/connectors/ashby.py
+
+class AshbyConnector(BaseConnector):
+
+    connector_name = "ashby"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.REMOTE_FLAG,
+        ConnectorCapability.SALARY_DATA,
+        # Ashby includes salary more than most ATS
+        ConnectorCapability.DATE_FILTER,
+    ]
+
+    compliance = ComplianceClassification.UNRESTRICTED
+    rate_limit_per_second = 3.0
+    # More conservative than Greenhouse
+    supports_regions = ["global"]
+    requires_api_key = False
+    supports_pagination = False
+    max_results_per_call = 9999
+
+    BASE_URL = (
+        "https://api.ashbyhq.com/posting-api"
+        "/job-board/{slug}"
+    )
+
+    EMPLOYMENT_TYPE_MAP = {
+        "FullTime": "full_time",
+        "PartTime": "part_time",
+        "Intern": "internship",
+        "Internship": "internship",
+        "Contract": "contract",
+        "Contractor": "contract",
+        "Temporary": "contract",
+    }
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+
+        slug = ats_connection.get("slug")
+        if not slug:
+            return []
+
+        return await self.fetch_with_retry(
+            lambda: self._fetch_slug(
+                slug,
+                company["canonicalId"],
+            )
+        )
+
+    async def _fetch_slug(
+        self,
+        slug: str,
+        canonical_id: str,
+    ) -> list[NormalizedJob]:
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            await asyncio.sleep(1 / self.rate_limit_per_second)
+
+            try:
+                resp = await client.get(
+                    self.BASE_URL.format(slug=slug)
+                )
+            except Exception as e:
+                logger.error(f"Ashby error {slug}: {e}")
+                return []
+
+            if resp.status_code == 404:
+                return []
+
+            if resp.status_code == 429:
+                raise RateLimitError("Ashby rate limit")
+
+            if resp.status_code != 200:
+                logger.error(
+                    f"Ashby {resp.status_code} for {slug}"
+                )
+                return []
+
+            try:
+                data = resp.json()
+            except Exception:
+                return []
+
+            postings = data.get("jobPostings", [])
+            return [
+                job for job in (
+                    self._normalize_posting(p, canonical_id)
+                    for p in postings
+                )
+                if job is not None
+            ]
+
+    def _normalize_posting(
+        self,
+        raw: dict,
+        canonical_id: str,
+    ) -> Optional[NormalizedJob]:
+
+        if not raw.get("id") or not raw.get("title"):
+            return None
+
+        location_raw = raw.get("locationName", "")
+        city, country = parse_location_string(location_raw)
+        is_remote = raw.get("isRemote", False)
+
+        # If isRemote but no location, set helpful label
+        if is_remote and not location_raw:
+            location_raw = "Remote"
+
+        description = (
+            raw.get("descriptionPlain") or
+            self._clean_html(
+                raw.get("descriptionHtml", "")
+            )
+        )
+
+        employment_type = self.EMPLOYMENT_TYPE_MAP.get(
+            raw.get("employmentType", ""),
+            "full_time"
+        )
+
+        # Ashby includes salary in compensation field
+        salary_min, salary_max, salary_currency = (
+            self._extract_salary(
+                raw.get("compensation", {})
+            )
+        )
+
+        date_posted = self._parse_iso_date(
+            raw.get("publishedAt")
+        )
+        date_closes = self._parse_iso_date(
+            raw.get("expiresAt")
+        )
+
+        return NormalizedJob(
+            external_id=f"ashby_{raw['id']}",
+            title=raw["title"].strip(),
+            company_canonical_id=canonical_id,
+            url=raw.get("applyUrl", ""),
+            source="ashby",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=description,
+            description_language=None,
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=date_closes,
+            salary_min=salary_min,
+            salary_max=salary_max,
+            salary_currency=salary_currency,
+            has_full_description=len(description) > 100,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _extract_salary(
+        self,
+        compensation: dict
+    ) -> tuple[Optional[float], Optional[float], Optional[str]]:
+        """
+        Ashby has structured salary data.
+        Much cleaner than Greenhouse metadata approach.
+        """
+        if not compensation:
+            return None, None, None
+
+        components = compensation.get(
+            "summaryComponents", []
+        )
+        for component in components:
+            label = component.get("label", "").lower()
+            if "base" in label or "salary" in label:
+                return (
+                    component.get("minValue"),
+                    component.get("maxValue"),
+                    component.get("currencyCode", "USD"),
+                )
+
+        # No base salary found — try first component
+        if components:
+            first = components[0]
+            return (
+                first.get("minValue"),
+                first.get("maxValue"),
+                first.get("currencyCode", "USD"),
+            )
+
+        return None, None, None
+
+    def _clean_html(self, html: str) -> str:
+        if not html:
+            return ""
+        soup = BeautifulSoup(html, "html.parser")
+        for tag in soup.find_all(
+            ["li", "p", "br", "h2", "h3", "h4"]
+        ):
+            tag.insert_before("\n")
+        return soup.get_text().strip()
+
+    def _parse_iso_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(
+                date_str.replace("Z", "+00:00")
+            )
+            return dt.timestamp()
+        except:
+            return None
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug="linear")
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug=slug)
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return True, len(
+                        data.get("jobPostings", [])
+                    )
+                return False, 0
+        except:
+            return False, 0
+
+SECTION 5: FRESHTEAM CONNECTOR
+5.1 What This Is
+Freshteam is Freshworks' HR platform used heavily by Indian D2C brands and mid-size Indian companies. It provides a public JSON API at {company}.freshteam.com/api/job_postings. This is the primary connector for Indian companies outside the Greenhouse/Lever/Ashby ecosystem.
+5.2 Acceptance Criteria
+
+Fetches from {slug}.freshteam.com/api/job_postings subdomain format
+Handles subdomain variations gracefully
+Returns empty list on 404 without logging as error
+Extracts department, location, and employment type from Freshteam schema
+Handles authentication-required responses — some Freshteam boards are private
+Paginates if required
+Correctly identifies Indian locations
+
+5.3 Freshteam API Reference
+Base URL: https://{slug}.freshteam.com/api/job_postings
+Method: GET
+Auth: None for public boards
+Response: Array of job objects
+[
+  {
+    "id": 12345,
+    "title": "Software Development Engineer",
+    "description": "<p>...</p>",
+    "branch": {
+      "id": 1,
+      "name": "Bengaluru Office",
+      "city": "Bengaluru",
+      "country_code": "IN"
+    },
+    "department": {
+      "id": 2,
+      "name": "Engineering"
+    },
+    "job_type": "full_time",
+    "remote": false,
+    "updated_at": "2026-05-20T10:00:00+05:30"
+  }
+]
+5.4 Implementation
+python# backend/app/connectors/freshteam.py
+
+class FreshteamConnector(BaseConnector):
+
+    connector_name = "freshteam"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.REMOTE_FLAG,
+        ConnectorCapability.LOCATION_FILTER,
+    ]
+
+    compliance = ComplianceClassification.UNRESTRICTED
+    rate_limit_per_second = 2.0
+    # More conservative — Freshteam is less tested
+    supports_regions = ["IN", "global"]
+    requires_api_key = False
+    supports_pagination = True
+    max_results_per_call = 100
+
+    BASE_URL = (
+        "https://{slug}.freshteam.com/api/job_postings"
+    )
+
+    JOB_TYPE_MAP = {
+        "full_time": "full_time",
+        "part_time": "part_time",
+        "internship": "internship",
+        "contract": "contract",
+        "freelance": "contract",
+        "temporary": "contract",
+    }
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+
+        slug = ats_connection.get("slug")
+        if not slug:
+            return []
+
+        return await self.fetch_with_retry(
+            lambda: self._fetch_all_pages(
+                slug, company["canonicalId"]
+            )
+        )
+
+    async def _fetch_all_pages(
+        self,
+        slug: str,
+        canonical_id: str,
+    ) -> list[NormalizedJob]:
+
+        all_jobs = []
+        page = 1
+
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            headers={"Accept": "application/json"},
+        ) as client:
+
+            while True:
+                await asyncio.sleep(
+                    1 / self.rate_limit_per_second
+                )
+
+                try:
+                    resp = await client.get(
+                        self.BASE_URL.format(slug=slug),
+                        params={
+                            "sort": "updated_at",
+                            "sort_type": "desc",
+                            "page": page,
+                        }
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Freshteam error {slug}: {e}"
+                    )
+                    break
+
+                if resp.status_code == 404:
+                    # This slug doesn't have a Freshteam board
+                    break
+
+                if resp.status_code == 401:
+                    # Board is private — not public
+                    logger.info(
+                        f"Freshteam {slug}: private board"
+                    )
+                    break
+
+                if resp.status_code != 200:
+                    logger.warning(
+                        f"Freshteam {resp.status_code} "
+                        f"for {slug}"
+                    )
+                    break
+
+                # Check content type — some errors
+                # return HTML even with 200 status
+                content_type = resp.headers.get(
+                    "content-type", ""
+                )
+                if "application/json" not in content_type:
+                    logger.warning(
+                        f"Freshteam {slug}: non-JSON "
+                        f"response (possible auth wall)"
+                    )
+                    break
+
+                try:
+                    page_jobs = resp.json()
+                except Exception:
+                    break
+
+                if not page_jobs:
+                    break
+
+                normalized = [
+                    job for job in (
+                        self._normalize_job(
+                            raw, canonical_id
+                        )
+                        for raw in page_jobs
+                    )
+                    if job is not None
+                ]
+                all_jobs.extend(normalized)
+
+                if len(page_jobs) < self.max_results_per_call:
+                    break
+
+                page += 1
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+        canonical_id: str,
+    ) -> Optional[NormalizedJob]:
+
+        if not raw.get("id") or not raw.get("title"):
+            return None
+
+        branch = raw.get("branch") or {}
+        city = branch.get("city")
+        country_code = branch.get("country_code")
+
+        # Freshteam uses country codes directly
+        # Map to ISO 3166-1 alpha-2
+        country = self._normalize_country_code(
+            country_code
+        )
+
+        location_raw = ", ".join(filter(None, [
+            city,
+            branch.get("state"),
+            branch.get("country"),
+        ]))
+
+        is_remote = raw.get("remote", False)
+
+        description = self._clean_html(
+            raw.get("description", "")
+        )
+
+        employment_type = self.JOB_TYPE_MAP.get(
+            raw.get("job_type", ""),
+            "full_time"
+        )
+
+        date_posted = self._parse_date(
+            raw.get("updated_at")
+        )
+
+        return NormalizedJob(
+            external_id=f"freshteam_{raw['id']}",
+            title=raw["title"].strip(),
+            company_canonical_id=canonical_id,
+            url=(
+                f"https://{canonical_id}.freshteam.com"
+                f"/jobs/{raw['id']}"
+            ),
+            # Freshteam doesn't always return direct URLs
+            source="freshteam",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=description,
+            description_language=None,
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=len(description) > 50,
+            description_word_count=len(description.split()),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _normalize_country_code(
+        self,
+        code: Optional[str]
+    ) -> Optional[str]:
+        if not code:
+            return None
+        # Freshteam uses alpha-2 already for most countries
+        # but some use full names
+        full_name_map = {
+            "India": "IN",
+            "United States": "US",
+            "Singapore": "SG",
+        }
+        return full_name_map.get(code, code.upper()[:2])
+
+    def _clean_html(self, html: str) -> str:
+        if not html:
+            return ""
+        soup = BeautifulSoup(html, "html.parser")
+        return soup.get_text(separator="\n").strip()
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(date_str)
+            return dt.timestamp()
+        except:
+            return None
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug="swiggy"),
+                    headers={"Accept": "application/json"}
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(slug=slug),
+                    headers={"Accept": "application/json"}
+                )
+                if (resp.status_code == 200 and
+                        "application/json" in
+                        resp.headers.get("content-type", "")):
+                    return True, len(resp.json() or [])
+                return False, 0
+        except:
+            return False, 0
+
+SECTION 6: DARWINBOX CONNECTOR
+6.1 What This Is
+Darwinbox is the dominant HR platform for mid-to-large Indian companies (35-40% market share). It has no public API but many Darwinbox-powered career pages expose a JSON endpoint when probed with the correct headers. This connector implements partial access — it retrieves what is accessible without authentication.
+6.2 The Partial Access Reality
+Darwinbox access reality:
+─────────────────────────────────────────────────────
+Endpoint: https://{company}.darwinbox.in/ms/candidate/careers/
+Headers:  Accept: application/json
+          X-Requested-With: XMLHttpRequest
+
+Result A: Returns JSON (company has public board)
+  → Parse and normalize normally
+  → Confidence: HIGH — this works
+
+Result B: Returns HTML (JSON not exposed)
+  → Check for JSON-LD in HTML response
+  → Extract structured data if present
+  → Confidence: MEDIUM
+
+Result C: Returns 401/403 (authentication required)
+  → Company's board is private
+  → Log as "darwinbox_private"
+  → Skip — don't retry excessively
+
+Result D: Returns 404 (not using this Darwinbox URL)
+  → Try alternate URL patterns
+  → If all fail, mark as "ats_detection_needed"
+6.3 Implementation
+python# backend/app/connectors/darwinbox.py
+
+class DarwinboxConnector(BaseConnector):
+
+    connector_name = "darwinbox"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.LOCATION_FILTER,
+    ]
+
+    compliance = ComplianceClassification.RATE_LIMITED
+    rate_limit_per_second = 1.0
+    # Conservative — Darwinbox is sensitive to rapid requests
+    supports_regions = ["IN"]
+    requires_api_key = False
+    supports_pagination = False
+    max_results_per_call = 500
+
+    # URL patterns to try for each company
+    URL_PATTERNS = [
+        "https://{slug}.darwinbox.in/ms/candidate/careers/",
+        "https://{slug}.darwinbox.com/ms/candidate/careers/",
+        "https://hire.{slug}.com/ms/candidate/careers/",
+    ]
+
+    HEADERS = {
+        "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+        "User-Agent": (
+            "ATLASBot/1.0 "
+            "(+https://atlasjobs.com/bot)"
+        ),
+    }
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+
+        base_url = ats_connection.get("baseUrl")
+        slug = ats_connection.get("slug")
+
+        if not base_url and not slug:
+            return []
+
+        if base_url:
+            # Direct URL from registry
+            return await self._fetch_url(
+                base_url, company["canonicalId"]
+            )
+
+        # Try URL patterns from slug
+        for pattern in self.URL_PATTERNS:
+            url = pattern.format(slug=slug)
+            result = await self._fetch_url(
+                url, company["canonicalId"]
+            )
+            if result:
+                # Update registry with working URL
+                await self._record_working_url(
+                    company["canonicalId"], url
+                )
+                return result
+
+        return []
+
+    async def _fetch_url(
+        self,
+        url: str,
+        canonical_id: str,
+    ) -> list[NormalizedJob]:
+
+        await asyncio.sleep(
+            1 / self.rate_limit_per_second
+        )
+
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=True,
+        ) as client:
+            try:
+                resp = await client.get(
+                    url,
+                    headers=self.HEADERS
+                )
+            except Exception as e:
+                logger.debug(
+                    f"Darwinbox URL failed {url}: {e}"
+                )
+                return []
+
+            if resp.status_code in [401, 403]:
+                logger.info(
+                    f"Darwinbox: private board at {url}"
+                )
+                return []
+
+            if resp.status_code == 404:
+                return []
+
+            if resp.status_code != 200:
+                return []
+
+            content_type = resp.headers.get(
+                "content-type", ""
+            )
+
+            if "application/json" in content_type:
+                return self._parse_json_response(
+                    resp.json(), canonical_id, url
+                )
+
+            # Got HTML instead of JSON
+            # Try JSON-LD extraction
+            if "text/html" in content_type:
+                return self._parse_html_response(
+                    resp.text, canonical_id, url
+                )
+
+            return []
+
+    def _parse_json_response(
+        self,
+        data: dict | list,
+        canonical_id: str,
+        source_url: str,
+    ) -> list[NormalizedJob]:
+        """
+        Parses Darwinbox JSON response.
+        Darwinbox JSON structure varies between companies —
+        it's not fully standardized like Greenhouse.
+        Try multiple known structures.
+        """
+        jobs = []
+
+        # Structure A: {"openings": [...]}
+        if isinstance(data, dict):
+            openings = (
+                data.get("openings") or
+                data.get("jobs") or
+                data.get("positions") or
+                data.get("data") or
+                []
+            )
+        elif isinstance(data, list):
+            openings = data
+        else:
+            return []
+
+        for raw in openings:
+            if not isinstance(raw, dict):
+                continue
+            job = self._normalize_darwinbox_job(
+                raw, canonical_id, source_url
+            )
+            if job:
+                jobs.append(job)
+
+        return jobs
+
+    def _normalize_darwinbox_job(
+        self,
+        raw: dict,
+        canonical_id: str,
+        source_url: str,
+    ) -> Optional[NormalizedJob]:
+
+        # Darwinbox field names vary — try multiple keys
+        title = (
+            raw.get("designation") or
+            raw.get("job_title") or
+            raw.get("title") or
+            raw.get("position")
+        )
+
+        if not title:
+            return None
+
+        job_id = (
+            raw.get("id") or
+            raw.get("job_id") or
+            raw.get("opening_id") or
+            str(hash(title + str(raw)))
+        )
+
+        location_city = (
+            raw.get("city") or
+            raw.get("location") or
+            raw.get("work_location")
+        )
+
+        description = (
+            raw.get("description") or
+            raw.get("job_description") or
+            raw.get("about_role") or
+            ""
+        )
+
+        if description:
+            description = self._clean_html(description)
+
+        return NormalizedJob(
+            external_id=f"darwinbox_{canonical_id}_{job_id}",
+            title=str(title).strip(),
+            company_canonical_id=canonical_id,
+            url=source_url,
+            # Darwinbox rarely provides direct job URLs
+            source="darwinbox",
+            location_raw=str(location_city or "India"),
+            location_city=str(location_city)
+                if location_city else None,
+            location_country="IN",
+            # Darwinbox is India-primary
+            is_remote=self._check_remote(
+                location_city, description
+            ),
+            description_raw=description,
+            description_language=None,
+            employment_type=self._extract_job_type(raw),
+            date_posted=None,
+            # Darwinbox rarely exposes date in API
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=len(description) > 50,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _parse_html_response(
+        self,
+        html: str,
+        canonical_id: str,
+        source_url: str,
+    ) -> list[NormalizedJob]:
+        """
+        Falls back to JSON-LD extraction when
+        Darwinbox returns HTML instead of JSON.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        jobs = []
+
+        scripts = soup.find_all(
+            "script",
+            type="application/ld+json"
+        )
+
+        for script in scripts:
+            try:
+                data = json.loads(script.string or "")
+                schemas = (
+                    data if isinstance(data, list)
+                    else [data]
+                )
+                for schema in schemas:
+                    if schema.get("@type") == "JobPosting":
+                        job = self._normalize_json_ld_job(
+                            schema,
+                            canonical_id,
+                            source_url
+                        )
+                        if job:
+                            jobs.append(job)
+            except:
+                continue
+
+        return jobs
+
+    def _normalize_json_ld_job(
+        self,
+        schema: dict,
+        canonical_id: str,
+        source_url: str,
+    ) -> Optional[NormalizedJob]:
+
+        title = schema.get("title")
+        if not title:
+            return None
+
+        description = schema.get("description", "")
+        location_data = schema.get("jobLocation", {})
+        if isinstance(location_data, list):
+            location_data = (
+                location_data[0] if location_data else {}
+            )
+
+        address = location_data.get("address", {})
+        city = (
+            address.get("addressLocality") if
+            isinstance(address, dict) else None
+        )
+        country_name = (
+            address.get("addressCountry") if
+            isinstance(address, dict) else None
+        )
+
+        return NormalizedJob(
+            external_id=(
+                f"darwinbox_jsonld_{canonical_id}"
+                f"_{hash(title + source_url)}"
+            ),
+            title=title.strip(),
+            company_canonical_id=canonical_id,
+            url=schema.get("url", source_url),
+            source="darwinbox",
+            location_raw=city or "India",
+            location_city=city,
+            location_country="IN",
+            is_remote="remote" in description.lower(),
+            description_raw=self._clean_html(description),
+            description_language=None,
+            employment_type=self._map_employment_type(
+                schema.get("employmentType", "")
+            ),
+            date_posted=None,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=len(description) > 50,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _check_remote(
+        self,
+        location: Optional[str],
+        description: str
+    ) -> bool:
+        text = f"{location} {description}".lower()
+        return any(
+            kw in text
+            for kw in ["remote", "work from home", "wfh"]
+        )
+
+    def _extract_job_type(self, raw: dict) -> str:
+        type_val = (
+            str(raw.get("job_type", "")).lower() or
+            str(raw.get("employment_type", "")).lower()
+        )
+        if "intern" in type_val:
+            return "internship"
+        if "contract" in type_val:
+            return "contract"
+        if "part" in type_val:
+            return "part_time"
+        return "full_time"
+
+    def _map_employment_type(
+        self,
+        raw_type: str
+    ) -> str:
+        t = raw_type.upper()
+        if "INTERN" in t:
+            return "internship"
+        if "PART" in t:
+            return "part_time"
+        if "CONTRACT" in t or "TEMP" in t:
+            return "contract"
+        return "full_time"
+
+    def _clean_html(self, html: str) -> str:
+        if not html:
+            return ""
+        soup = BeautifulSoup(html, "html.parser")
+        return soup.get_text(separator="\n").strip()
+
+    async def _record_working_url(
+        self,
+        canonical_id: str,
+        working_url: str
+    ):
+        """Updates registry with working Darwinbox URL"""
+        try:
+            await convex_client.mutation(
+                "company_registry:updateAtsConnectionUrl",
+                {
+                    "canonicalId": canonical_id,
+                    "platform": "darwinbox",
+                    "baseUrl": working_url,
+                }
+            )
+        except Exception as e:
+            logger.error(
+                f"Failed to update Darwinbox URL: {e}"
+            )
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    "https://zepto.darwinbox.in"
+                    "/ms/candidate/careers/",
+                    headers=self.HEADERS,
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code in [200, 401]
+                        else "degraded"
+                    ),
+                    # 401 = board exists but private
+                    # That's still a healthy connector
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        for pattern in self.URL_PATTERNS:
+            url = pattern.format(slug=slug)
+            try:
+                async with httpx.AsyncClient(
+                    timeout=8.0
+                ) as client:
+                    resp = await client.get(
+                        url, headers=self.HEADERS
+                    )
+                    if resp.status_code == 200:
+                        if "application/json" in resp.headers.get(
+                            "content-type", ""
+                        ):
+                            data = resp.json()
+                            count = len(
+                                data.get("openings") or
+                                data.get("jobs") or
+                                (data if isinstance(data, list) else [])
+                            )
+                            return True, count
+                        return True, 0
+                        # HTML response — valid but no count
+            except:
+                continue
+        return False, 0
+
+SECTION 7: ADZUNA MULTI-COUNTRY CONNECTOR
+7.1 What This Is
+Adzuna is a job aggregator with a clean public API covering 12+ countries. One connector, one API integration, covers the UK, Australia, Canada, Germany, France, Spain, and more. This is the highest ROI integration for non-US market coverage.
+7.2 Adzuna API Reference
+Base URL: https://api.adzuna.com/v1/api/jobs/{country}/search/{page}
+Auth: API key (free registration at developer.adzuna.com)
+Free tier: 250 calls/month
+Country codes: us, gb, au, ca, de, fr, es, in, nl, sg, nz, za
+Params:
+  app_id: your app id
+  app_key: your api key
+  results_per_page: 50 (max 50)
+  what: keyword search
+  where: location filter
+  category: "it-jobs"
+  sort_by: "date"
+  max_days_old: 30
+Response: {
+  "count": 12405,
+  "mean": 55000,
+  "results": [
+    {
+      "id": "12345",
+      "title": "Software Engineer",
+      "description": "...",
+      "redirect_url": "https://adzuna.com/...",
+      "created": "2026-05-01T12:00:00Z",
+      "company": { "display_name": "TechCorp" },
+      "location": {
+        "display_name": "London",
+        "area": ["UK", "London"]
+      },
+      "salary_min": 60000,
+      "salary_max": 90000,
+      "contract_type": "permanent"
+    }
+  ]
+}
+7.3 Implementation
+python# backend/app/connectors/adzuna.py
+
+class AdzunaConnector(BaseConnector):
+    """
+    Multi-country job aggregator connector.
+    Configured at class level for the country
+    it covers. Instantiate separately per country.
+    Or use AdzunaMultiCountry which wraps all.
+    """
+
+    connector_name = "adzuna"
+    connector_version = "1.1.0"
+
+    capabilities = [
+        ConnectorCapability.KEYWORD_SEARCH,
+        ConnectorCapability.LOCATION_FILTER,
+        ConnectorCapability.DATE_FILTER,
+        ConnectorCapability.SALARY_DATA,
+        ConnectorCapability.PAGINATION,
+        ConnectorCapability.BATCH_COMPANIES,
+        # Adzuna fetches across companies via keywords
+    ]
+
+    compliance = ComplianceClassification.REGISTERED_ACCESS
+    rate_limit_per_second = 1.0
+    rate_limit_per_day = 250
+    # Free tier limit
+    supports_regions = [
+        "US", "GB", "AU", "CA", "DE",
+        "FR", "ES", "IN", "NL", "SG",
+    ]
+    requires_api_key = True
+    supports_pagination = True
+    max_results_per_call = 50
+
+    BASE_URL = (
+        "https://api.adzuna.com/v1/api/jobs"
+        "/{country}/search/{page}"
+    )
+
+    # Targeted queries for each user type
+    TECH_QUERIES = [
+        "software engineer internship",
+        "software engineer new grad",
+        "machine learning engineer",
+        "data scientist entry level",
+        "backend engineer",
+        "frontend engineer",
+        "devops engineer",
+        "cloud engineer",
+        "full stack developer",
+        "mobile developer",
+        "cybersecurity analyst",
+        "data engineer",
+        "ai engineer",
+        "product engineer",
+    ]
+
+    COUNTRIES_CONFIG = {
+        "GB": {
+            "adzuna_code": "gb",
+            "category": "it-jobs",
+            "currency": "GBP",
+        },
+        "AU": {
+            "adzuna_code": "au",
+            "category": "it-jobs",
+            "currency": "AUD",
+        },
+        "CA": {
+            "adzuna_code": "ca",
+            "category": "it-jobs",
+            "currency": "CAD",
+        },
+        "DE": {
+            "adzuna_code": "de",
+            "category": "it-jobs",
+            "currency": "EUR",
+            "extra_queries": [
+                "Softwareentwickler",
+                "Backend Entwickler",
+                "Data Scientist",
+                "DevOps Engineer",
+            ],
+        },
+        "FR": {
+            "adzuna_code": "fr",
+            "category": "it-jobs",
+            "currency": "EUR",
+            "extra_queries": [
+                "développeur logiciel",
+                "ingénieur données",
+            ],
+        },
+        "NL": {
+            "adzuna_code": "nl",
+            "category": "it-jobs",
+            "currency": "EUR",
+        },
+    }
+
+    def __init__(
+        self,
+        app_id: str,
+        app_key: str,
+        quota_tracker: "QuotaTracker",
+    ):
+        self.app_id = app_id
+        self.app_key = app_key
+        self.quota_tracker = quota_tracker
+
+    async def fetch_for_country(
+        self,
+        country_code: str,
+        max_jobs: int = 500,
+    ) -> list[NormalizedJob]:
+        """
+        Fetches tech jobs for a specific country.
+        Runs all queries and deduplicates by job ID.
+        """
+        if not self.quota_tracker.has_quota():
+            logger.warning(
+                "Adzuna daily quota exhausted. "
+                "Skipping fetch."
+            )
+            return []
+
+        config = self.COUNTRIES_CONFIG.get(country_code)
+        if not config:
+            logger.error(
+                f"Adzuna: no config for country "
+                f"{country_code}"
+            )
+            return []
+
+        adzuna_code = config["adzuna_code"]
+        queries = self.TECH_QUERIES + config.get(
+            "extra_queries", []
+        )
+
+        all_jobs = {}
+        # Use dict for deduplication by ID
+
+        for query in queries:
+            if not self.quota_tracker.has_quota():
+                break
+
+            page_jobs = await self._fetch_query(
+                adzuna_code,
+                query,
+                config["currency"],
+            )
+
+            for job in page_jobs:
+                if job.external_id not in all_jobs:
+                    all_jobs[job.external_id] = job
+
+            if len(all_jobs) >= max_jobs:
+                break
+
+        return list(all_jobs.values())[:max_jobs]
+
+    async def _fetch_query(
+        self,
+        country_code: str,
+        query: str,
+        currency: str,
+        max_pages: int = 5,
+    ) -> list[NormalizedJob]:
+        """
+        Fetches multiple pages for one query.
+        Stops when results dry up.
+        """
+        all_jobs = []
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for page in range(1, max_pages + 1):
+                if not self.quota_tracker.has_quota():
+                    break
+
+                await asyncio.sleep(
+                    1 / self.rate_limit_per_second
+                )
+
+                try:
+                    resp = await client.get(
+                        self.BASE_URL.format(
+                            country=country_code,
+                            page=page,
+                        ),
+                        params={
+                            "app_id": self.app_id,
+                            "app_key": self.app_key,
+                            "results_per_page": (
+                                self.max_results_per_call
+                            ),
+                            "what": query,
+                            "category": "it-jobs",
+                            "sort_by": "date",
+                            "max_days_old": 30,
+                        }
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Adzuna error {country_code}"
+                        f" q={query}: {e}"
+                    )
+                    break
+
+                self.quota_tracker.record_call()
+
+                if resp.status_code == 401:
+                    logger.error(
+                        "Adzuna: invalid API key"
+                    )
+                    return all_jobs
+
+                if resp.status_code == 429:
+                    logger.warning(
+                        "Adzuna: rate limited"
+                    )
+                    await asyncio.sleep(60)
+                    continue
+
+                if resp.status_code != 200:
+                    break
+
+                try:
+                    data = resp.json()
+                except Exception:
+                    break
+
+                results = data.get("results", [])
+                if not results:
+                    break
+
+                normalized = [
+                    job for job in (
+                        self._normalize_job(
+                            r, country_code, currency
+                        )
+                        for r in results
+                    )
+                    if job is not None
+                ]
+                all_jobs.extend(normalized)
+
+                if len(results) < self.max_results_per_call:
+                    break
+                # Last page
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+        country_code: str,
+        currency: str,
+    ) -> Optional[NormalizedJob]:
+
+        if not raw.get("id") or not raw.get("title"):
+            return None
+
+        location_data = raw.get("location", {})
+        location_raw = location_data.get(
+            "display_name", ""
+        )
+        area = location_data.get("area", [])
+
+        # Adzuna area is [country, region, city]
+        city = area[-1] if area else None
+        # Most specific location
+
+        description = raw.get("description", "")
+        salary_min = raw.get("salary_min")
+        salary_max = raw.get("salary_max")
+
+        employment_type = self._map_contract_type(
+            raw.get("contract_type", "")
+        )
+
+        company_name = (
+            raw.get("company", {}).get("display_name")
+        )
+
+        return NormalizedJob(
+            external_id=f"adzuna_{raw['id']}",
+            title=raw["title"].strip(),
+            company_canonical_id=(
+                self._lookup_company_id(company_name)
+                or f"unknown_{company_name}"
+            ),
+            url=raw.get("redirect_url", ""),
+            source="adzuna",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country_code,
+            is_remote=(
+                "remote" in
+                raw.get("title", "").lower() or
+                "remote" in location_raw.lower()
+            ),
+            description_raw=description,
+            description_language=None,
+            employment_type=employment_type,
+            date_posted=self._parse_date(
+                raw.get("created")
+            ),
+            date_closes=None,
+            salary_min=float(salary_min)
+                if salary_min else None,
+            salary_max=float(salary_max)
+                if salary_max else None,
+            salary_currency=currency,
+            has_full_description=len(description) > 50,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=(
+                country_code in ["DE", "FR", "ES", "NL"]
+            ),
+            # Flag for translation pipeline
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _map_contract_type(
+        self,
+        contract_type: str
+    ) -> str:
+        ct = contract_type.lower()
+        if "intern" in ct:
+            return "internship"
+        if "part" in ct:
+            return "part_time"
+        if "contract" in ct or "temporary" in ct:
+            return "contract"
+        return "full_time"
+
+    def _lookup_company_id(
+        self,
+        company_name: Optional[str]
+    ) -> Optional[str]:
+        """
+        Tries to match Adzuna company name to
+        ATLAS company registry canonical ID.
+        Returns None if no match — job will be
+        stored with unknown company reference.
+        """
+        if not company_name:
+            return None
+        # Registry lookup by normalized name
+        # Implemented in production as async call
+        # to Convex company_registry
+        return None
+        # Placeholder — implemented in Part 3
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(
+                date_str.replace("Z", "+00:00")
+            )
+            return dt.timestamp()
+        except:
+            return None
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL.format(
+                        country="gb", page=1
+                    ),
+                    params={
+                        "app_id": self.app_id,
+                        "app_key": self.app_key,
+                        "results_per_page": 1,
+                        "what": "software engineer",
+                        "max_days_old": 1,
+                    }
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+        # Adzuna is keyword-based not company-based
+        # This method is not the primary interface
+        # Use fetch_for_country() instead
+        return []
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        # Adzuna doesn't use company slugs
+        return False, 0
+
+SECTION 8: MYCAREERSFUTURE CONNECTOR (SINGAPORE)
+8.1 What This Is
+MyCareersFuture is Singapore's official government employment portal. Every Singapore-registered company hiring on an employment pass basis must post jobs here. This is the single highest-value Singapore data source — completely free, government-run, zero ToS concerns, and covers MNC regional offices that no other connector reaches.
+8.2 API Reference
+Base URL: https://api.mycareersfuture.gov.sg/v2/search
+Auth: None required
+Response: {
+  "total": 4231,
+  "results": [
+    {
+      "uuid": "abc-123",
+      "title": "Software Engineer",
+      "description": "...",
+      "salary": {
+        "minimum": 5000,
+        "maximum": 8000,
+        "type": "Monthly"
+      },
+      "metadata": {
+        "createdAt": "2026-05-01",
+        "expiresAt": "2026-06-01"
+      },
+      "postedCompany": {
+        "name": "Grab Holdings",
+        "uen": "201732530E"
+      },
+      "categories": ["Information Technology"],
+      "positionLevels": ["Professional"],
+      "employmentTypes": ["Full Time"],
+      "workplaceType": "Hybrid",
+      "address": {
+        "streetName": "One-North Gateway",
+        "postalCode": "138543"
+      }
+    }
+  ]
+}
+8.3 Implementation
+python# backend/app/connectors/my_careers_future.py
+
+class MyCareersFutureConnector(BaseConnector):
+
+    connector_name = "my_careers_future"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.KEYWORD_SEARCH,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.SALARY_DATA,
+        ConnectorCapability.REMOTE_FLAG,
+        ConnectorCapability.PAGINATION,
+        ConnectorCapability.DATE_FILTER,
+    ]
+
+    compliance = ComplianceClassification.GOVERNMENT_OPEN_DATA
+    rate_limit_per_second = 2.0
+    supports_regions = ["SG"]
+    requires_api_key = False
+    supports_pagination = True
+    max_results_per_call = 100
+
+    BASE_URL = (
+        "https://api.mycareersfuture.gov.sg/v2/search"
+    )
+
+    TECH_SEARCHES = [
+        "software engineer",
+        "software developer",
+        "data scientist",
+        "machine learning",
+        "artificial intelligence",
+        "cloud engineer",
+        "devops",
+        "cybersecurity",
+        "product manager technology",
+        "data engineer",
+        "backend developer",
+        "frontend developer",
+        "mobile developer",
+        "full stack developer",
+        "site reliability engineer",
+    ]
+
+    async def fetch_all_tech_jobs(
+        self,
+        max_jobs: int = 3000,
+        max_days_old: int = 30,
+    ) -> list[NormalizedJob]:
+        """
+        Primary method for MyCareersFuture.
+        Fetches tech jobs across all search terms.
+        """
+        all_jobs = {}
+        # Dict for deduplication by uuid
+
+        for search_term in self.TECH_SEARCHES:
+            if len(all_jobs) >= max_jobs:
+                break
+
+            jobs = await self._fetch_search(
+                search_term, max_days_old
+            )
+
+            for job in jobs:
+                if job.external_id not in all_jobs:
+                    all_jobs[job.external_id] = job
+
+        return list(all_jobs.values())
+
+    async def _fetch_search(
+        self,
+        search_term: str,
+        max_days_old: int,
+    ) -> list[NormalizedJob]:
+
+        all_jobs = []
+        page = 0
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            while True:
+                await asyncio.sleep(
+                    1 / self.rate_limit_per_second
+                )
+
+                try:
+                    resp = await client.get(
+                        self.BASE_URL,
+                        params={
+                            "search": search_term,
+                            "limit": self.max_results_per_call,
+                            "page": page,
+                            "sortBy": "new_posting_date",
+                        }
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"MyCareersFuture error: {e}"
+                    )
+                    break
+
+                if resp.status_code != 200:
+                    break
+
+                try:
+                    data = resp.json()
+                except Exception:
+                    break
+
+                results = data.get("results", [])
+                if not results:
+                    break
+
+                normalized = [
+                    job for job in (
+                        self._normalize_job(r)
+                        for r in results
+                    )
+                    if job is not None
+                ]
+                all_jobs.extend(normalized)
+
+                total = data.get("total", 0)
+                fetched_so_far = (
+                    (page + 1) *
+                    self.max_results_per_call
+                )
+
+                if (fetched_so_far >= total or
+                        len(results) < self.max_results_per_call):
+                    break
+
+                page += 1
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+    ) -> Optional[NormalizedJob]:
+
+        uuid = raw.get("uuid")
+        title = raw.get("title")
+
+        if not uuid or not title:
+            return None
+
+        company_data = raw.get("postedCompany", {})
+        company_name = company_data.get("name", "")
+
+        salary_data = raw.get("salary", {})
+        salary_min = salary_data.get("minimum")
+        salary_max = salary_data.get("maximum")
+        salary_type = salary_data.get("type", "Monthly")
+
+        # Convert monthly to annual for consistency
+        if salary_type == "Monthly" and salary_min:
+            salary_min = salary_min * 12
+            salary_max = (salary_max * 12
+                if salary_max else None)
+
+        employment_types = raw.get("employmentTypes", [])
+        employment_type = self._map_employment_type(
+            employment_types[0] if employment_types else ""
+        )
+
+        workplace_type = raw.get("workplaceType", "")
+        is_remote = "remote" in workplace_type.lower()
+
+        metadata = raw.get("metadata", {})
+        date_posted = self._parse_date(
+            metadata.get("createdAt")
+        )
+        date_closes = self._parse_date(
+            metadata.get("expiresAt")
+        )
+
+        description = raw.get("description", "")
+
+        return NormalizedJob(
+            external_id=f"mcf_{uuid}",
+            title=title.strip(),
+            company_canonical_id=(
+                self._lookup_company_id(company_name)
+                or f"mcf_unknown_{company_name}"
+            ),
+            url=(
+                f"https://www.mycareersfuture.gov.sg"
+                f"/job/{uuid}"
+            ),
+            source="my_careers_future",
+            location_raw="Singapore",
+            location_city="Singapore",
+            location_country="SG",
+            is_remote=is_remote,
+            description_raw=description,
+            description_language="en",
+            # MCF is English-primary
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=date_closes,
+            salary_min=float(salary_min)
+                if salary_min else None,
+            salary_max=float(salary_max)
+                if salary_max else None,
+            salary_currency="SGD",
+            has_full_description=len(description) > 50,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _map_employment_type(self, raw: str) -> str:
+        r = raw.lower()
+        if "intern" in r:
+            return "internship"
+        if "part" in r:
+            return "part_time"
+        if "contract" in r or "temp" in r:
+            return "contract"
+        return "full_time"
+
+    def _lookup_company_id(
+        self,
+        company_name: str
+    ) -> Optional[str]:
+        return None
+        # Implemented in Part 3
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(date_str)
+            return dt.timestamp()
+        except:
+            return None
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+        # MCF is search-based not company-slug-based
+        # Run via fetch_all_tech_jobs()
+        return []
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        return False, 0
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    self.BASE_URL,
+                    params={
+                        "search": "software engineer",
+                        "limit": 1,
+                    }
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+SECTION 9: BUNDESAGENTUR CONNECTOR (GERMANY)
+9.1 What This Is
+The German Federal Employment Agency (Bundesagentur für Arbeit) provides an official public API covering all German-registered companies. This is government open data with published OAuth credentials for integration use. The connector includes translation flagging for German-language listings.
+9.2 Implementation
+python# backend/app/connectors/bundesagentur.py
+
+class BundesagenturConnector(BaseConnector):
+
+    connector_name = "bundesagentur"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.KEYWORD_SEARCH,
+        ConnectorCapability.LOCATION_FILTER,
+        ConnectorCapability.PAGINATION,
+        ConnectorCapability.DATE_FILTER,
+    ]
+
+    compliance = ComplianceClassification.GOVERNMENT_OPEN_DATA
+    rate_limit_per_second = 1.0
+    supports_regions = ["DE"]
+    requires_api_key = False
+    # Uses public OAuth client credentials
+    supports_pagination = True
+    max_results_per_call = 100
+
+    TOKEN_URL = (
+        "https://rest.arbeitsagentur.de/oauth/token"
+    )
+    BASE_URL = (
+        "https://rest.arbeitsagentur.de/jobboerse"
+        "/jobsuche-service/pc/v4/jobs"
+    )
+
+    # Published public credentials for this API
+    # These are intentionally public — Bundesagentur
+    # published them for integration purposes
+    PUBLIC_CLIENT_ID = "jobboerse-jobsuche"
+    PUBLIC_CLIENT_SECRET = (
+        "dd1b2ea6-b2ef-4f42-bd87-efa84f2b4be1"
+    )
+
+    # German tech job search terms
+    # Mix of German and English because German tech
+    # companies increasingly post in both languages
+    SEARCH_TERMS = [
+        "Softwareentwickler",
+        "Software Engineer",
+        "Backend Entwickler",
+        "Backend Developer",
+        "Frontend Entwickler",
+        "Frontend Developer",
+        "Data Scientist",
+        "Machine Learning",
+        "DevOps Engineer",
+        "Cloud Architect",
+        "Fullstack Developer",
+        "iOS Entwickler",
+        "Android Entwickler",
+        "Cybersecurity",
+        "Datenbankentwickler",
+        "Python Entwickler",
+        "Java Entwickler",
+        "Kotlin Developer",
+        "TypeScript Developer",
+    ]
+
+    _token: Optional[str] = None
+    _token_expires_at: float = 0
+
+    async def _get_token(self) -> Optional[str]:
+        """
+        Gets OAuth access token.
+        Caches and refreshes automatically.
+        Bundesagentur tokens expire after 1 hour.
+        """
+        if (self._token and
+                time.time() < self._token_expires_at - 60):
+            return self._token
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as c:
+                resp = await c.post(
+                    self.TOKEN_URL,
+                    data={
+                        "grant_type": "client_credentials",
+                        "client_id": self.PUBLIC_CLIENT_ID,
+                        "client_secret": (
+                            self.PUBLIC_CLIENT_SECRET
+                        ),
+                    }
+                )
+                if resp.status_code == 200:
+                    token_data = resp.json()
+                    self._token = token_data.get(
+                        "access_token"
+                    )
+                    expires_in = token_data.get(
+                        "expires_in", 3600
+                    )
+                    self._token_expires_at = (
+                        time.time() + expires_in
+                    )
+                    return self._token
+        except Exception as e:
+            logger.error(
+                f"Bundesagentur token error: {e}"
+            )
+
+        return None
+
+    async def fetch_all_tech_jobs(
+        self,
+        max_jobs: int = 2000,
+    ) -> list[NormalizedJob]:
+
+        token = await self._get_token()
+        if not token:
+            logger.error(
+                "Bundesagentur: could not get token"
+            )
+            return []
+
+        all_jobs = {}
+
+        for term in self.SEARCH_TERMS:
+            if len(all_jobs) >= max_jobs:
+                break
+
+            jobs = await self._fetch_search(
+                term, token
+            )
+
+            for job in jobs:
+                if job.external_id not in all_jobs:
+                    all_jobs[job.external_id] = job
+
+        return list(all_jobs.values())
+
+    async def _fetch_search(
+        self,
+        search_term: str,
+        token: str,
+    ) -> list[NormalizedJob]:
+
+        all_jobs = []
+        page = 0
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            while True:
+                await asyncio.sleep(
+                    1 / self.rate_limit_per_second
+                )
+
+                try:
+                    resp = await client.get(
+                        self.BASE_URL,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "X-API-Key": token,
+                        },
+                        params={
+                            "was": search_term,
+                            # German "what" param
+                            "angebotsart": 1,
+                            # 1 = jobs (not training)
+                            "page": page,
+                            "size": self.max_results_per_call,
+                        }
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Bundesagentur error: {e}"
+                    )
+                    break
+
+                if resp.status_code == 401:
+                    # Token expired — refresh and retry
+                    token = await self._get_token()
+                    if not token:
+                        break
+                    continue
+
+                if resp.status_code != 200:
+                    break
+
+                try:
+                    data = resp.json()
+                except Exception:
+                    break
+
+                stellenangebote = data.get(
+                    "stellenangebote", []
+                )
+
+                if not stellenangebote:
+                    break
+
+                normalized = [
+                    job for job in (
+                        self._normalize_job(s)
+                        for s in stellenangebote
+                    )
+                    if job is not None
+                ]
+                all_jobs.extend(normalized)
+
+                # Check if more pages exist
+                max_ergebnisse = data.get(
+                    "maxErgebnisse", 0
+                )
+                fetched = (
+                    (page + 1) *
+                    self.max_results_per_call
+                )
+
+                if (fetched >= max_ergebnisse or
+                        len(stellenangebote) 
+                        self.max_results_per_call):
+                    break
+
+                page += 1
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+    ) -> Optional[NormalizedJob]:
+        """
+        Bundesagentur response fields are in German.
+        Key mappings:
+        - titel → title
+        - arbeitgeber → employer (company name)
+        - arbeitsort → work location
+        - eintrittsdatum → start date
+        - hashId → unique identifier
+        """
+        job_id = raw.get("hashId")
+        title = raw.get("titel")
+
+        if not job_id or not title:
+            return None
+
+        employer = raw.get("arbeitgeber", "")
+        arbeitsort = raw.get("arbeitsort", {})
+        city = arbeitsort.get("ort")
+        # German "ort" = city
+
+        location_raw = ", ".join(filter(None, [
+            city,
+            arbeitsort.get("region"),
+            "Germany",
+        ]))
+
+        # Bundesagentur descriptions are in German
+        # Flag for translation
+        description = raw.get(
+            "stellenbeschreibung",
+            # "job description" in German
+            raw.get("beruf", "")
+            # "occupation" fallback
+        )
+
+        is_remote = (
+            raw.get("homeOffice", False) or
+            "remote" in title.lower() or
+            "homeoffice" in title.lower()
+        )
+
+        return NormalizedJob(
+            external_id=f"bundesagentur_{job_id}",
+            title=title.strip(),
+            company_canonical_id=(
+                self._lookup_company_id(employer)
+                or f"ba_unknown_{employer}"
+            ),
+            url=(
+                f"https://www.arbeitsagentur.de/jobsuche"
+                f"/jobdetail/{job_id}"
+            ),
+            source="bundesagentur",
+            location_raw=location_raw,
+            location_city=city,
+            location_country="DE",
+            is_remote=is_remote,
+            description_raw=description,
+            description_language="de",
+            # Bundesagentur = German language
+            employment_type="full_time",
+            # Most Bundesagentur listings are full-time
+            date_posted=None,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=len(description) > 30,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=True,
+            # CRITICAL: Must translate before LLM extraction
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _lookup_company_id(
+        self,
+        company_name: str
+    ) -> Optional[str]:
+        return None
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+        return []
+        # Search-based, not company-slug-based
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        return False, 0
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        token = await self._get_token()
+        latency = (time.time() - start) * 1000
+
+        if not token:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=latency,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message="Token acquisition failed",
+            )
+
+        return ConnectorHealth(
+            status="healthy",
+            response_time_ms=latency,
+            last_successful_call=time.time(),
+            success_rate_last_100=(
+                self._success_tracker.rate()
+            ),
+        )
+
+SECTION 10: GOOGLE CAREERS CONNECTOR
+10.1 What This Is
+Google's careers API is a public JSON endpoint with no authentication. It covers all Google engineering roles globally. This is one of the highest-value custom portal integrations because Google does not use Greenhouse or Lever for their primary postings.
+10.2 Implementation
+python# backend/app/connectors/google_careers.py
+
+class GoogleCareersConnector(BaseConnector):
+
+    connector_name = "google_careers"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.KEYWORD_SEARCH,
+        ConnectorCapability.LOCATION_FILTER,
+        ConnectorCapability.PAGINATION,
+        ConnectorCapability.FULL_DESCRIPTION,
+    ]
+
+    compliance = ComplianceClassification.RATE_LIMITED
+    rate_limit_per_second = 0.3
+    # Very conservative — Google has DDoS protection
+    supports_regions = ["global"]
+    requires_api_key = False
+    supports_pagination = True
+    max_results_per_call = 100
+
+    BASE_URL = (
+        "https://careers.google.com/api/v3/search/"
+    )
+
+    GOOGLE_CANONICAL_ID = "comp_google_001"
+    # Pre-registered in company registry
+
+    TECH_QUERIES = [
+        {
+            "query": "software engineer",
+            "employment_type": ["FULL_TIME", "INTERN"]
+        },
+        {
+            "query": "software engineer intern",
+            "employment_type": ["INTERN"]
+        },
+        {
+            "query": "machine learning engineer",
+            "employment_type": ["FULL_TIME"]
+        },
+        {
+            "query": "data scientist",
+            "employment_type": ["FULL_TIME"]
+        },
+        {
+            "query": "devops site reliability",
+            "employment_type": ["FULL_TIME"]
+        },
+    ]
+
+    async def fetch_all_google_jobs(
+        self,
+        max_jobs: int = 1500,
+    ) -> list[NormalizedJob]:
+
+        all_jobs = {}
+
+        for query_config in self.TECH_QUERIES:
+            if len(all_jobs) >= max_jobs:
+                break
+
+            jobs = await self.fetch_with_retry(
+                lambda: self._fetch_query(query_config)
+            )
+
+            for job in jobs:
+                if job.external_id not in all_jobs:
+                    all_jobs[job.external_id] = job
+
+        return list(all_jobs.values())
+
+    async def _fetch_query(
+        self,
+        query_config: dict,
+        max_pages: int = 5,
+    ) -> list[NormalizedJob]:
+
+        all_jobs = []
+        page_token = None
+
+        async with httpx.AsyncClient(
+            timeout=20.0,
+            headers={
+                "User-Agent": (
+                    "ATLASBot/1.0 "
+                    "(+https://atlasjobs.com/bot)"
+                )
+            }
+        ) as client:
+
+            for _ in range(max_pages):
+                await asyncio.sleep(
+                    1 / self.rate_limit_per_second
+                )
+
+                params = {
+                    "q": query_config["query"],
+                    "hl": "en_US",
+                    "employment_type": ",".join(
+                        query_config.get(
+                            "employment_type",
+                            ["FULL_TIME"]
+                        )
+                    ),
+                    "num": self.max_results_per_call,
+                }
+
+                if page_token:
+                    params["page_token"] = page_token
+
+                try:
+                    resp = await client.get(
+                        self.BASE_URL,
+                        params=params,
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Google Careers error: {e}"
+                    )
+                    break
+
+                if resp.status_code == 429:
+                    logger.warning(
+                        "Google Careers rate limited"
+                    )
+                    await asyncio.sleep(30)
+                    continue
+
+                if resp.status_code != 200:
+                    break
+
+                try:
+                    data = resp.json()
+                except Exception:
+                    break
+
+                jobs_raw = data.get("jobs", [])
+                if not jobs_raw:
+                    break
+
+                normalized = [
+                    job for job in (
+                        self._normalize_job(r)
+                        for r in jobs_raw
+                    )
+                    if job is not None
+                ]
+                all_jobs.extend(normalized)
+
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+
+        return all_jobs
+
+    def _normalize_job(
+        self,
+        raw: dict,
+    ) -> Optional[NormalizedJob]:
+
+        job_id = raw.get("requisitionId")
+        title = raw.get("title")
+
+        if not job_id or not title:
+            return None
+
+        locations = raw.get("locations", [])
+        location_raw = ", ".join(locations) if locations else ""
+        city, country = parse_location_string(location_raw)
+
+        is_remote = any(
+            "remote" in loc.lower()
+            for loc in locations
+        )
+
+        description = raw.get("description", "")
+        responsibilities = "\n".join(
+            raw.get("responsibilities", [])
+        )
+        qualifications = "\n".join(
+            raw.get("minimumQualifications", []) +
+            raw.get("preferredQualifications", [])
+        )
+
+        full_description = "\n\n".join(filter(None, [
+            description,
+            "Responsibilities:\n" + responsibilities
+                if responsibilities else None,
+            "Qualifications:\n" + qualifications
+                if qualifications else None,
+        ]))
+
+        employment_types = raw.get("employmentTypes", [])
+        employment_type = "full_time"
+        if "INTERN" in employment_types:
+            employment_type = "internship"
+        elif "PART_TIME" in employment_types:
+            employment_type = "part_time"
+
+        date_posted = self._parse_date(
+            raw.get("publishTime")
+        )
+
+        return NormalizedJob(
+            external_id=f"google_{job_id}",
+            title=title.strip(),
+            company_canonical_id=self.GOOGLE_CANONICAL_ID,
+            url=(
+                f"https://careers.google.com/jobs/results"
+                f"/{job_id}"
+            ),
+            source="google_careers",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=full_description,
+            description_language="en",
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=(
+                len(full_description) > 100
+            ),
+            description_word_count=len(
+                full_description.split()
+            ),
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(
+                date_str.replace("Z", "+00:00")
+            )
+            return dt.timestamp()
+        except:
+            return None
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+        return await self.fetch_all_google_jobs()
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        return False, 0
+
+    async def health_check(self) -> ConnectorHealth:
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(
+                timeout=10.0,
+                headers={"User-Agent": "ATLASBot/1.0"}
+            ) as client:
+                resp = await client.get(
+                    self.BASE_URL,
+                    params={
+                        "q": "engineer",
+                        "num": 1,
+                        "hl": "en_US"
+                    }
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+SECTION 11: JSON-LD SCRAPER CONNECTOR
+11.1 What This Is
+The JSON-LD scraper extracts structured job data from company career pages that embed JobPosting schema markup. This is explicitly designed for machine consumption by companies for Google indexing. It covers companies that don't use any mainstream ATS — including Paytm, Infosys (partially), and thousands of mid-size companies globally.
+11.2 Implementation
+python# backend/app/connectors/json_ld_scraper.py
+
+class JsonLdScraperConnector(BaseConnector):
+
+    connector_name = "json_ld"
+    connector_version = "1.0.0"
+
+    capabilities = [
+        ConnectorCapability.SINGLE_COMPANY,
+        ConnectorCapability.FULL_DESCRIPTION,
+        ConnectorCapability.SALARY_DATA,
+        ConnectorCapability.DATE_FILTER,
+    ]
+
+    compliance = ComplianceClassification.UNRESTRICTED
+    # JSON-LD is explicitly published for machine reading
+    rate_limit_per_second = 0.5
+    # Slow — be respectful of company servers
+    supports_regions = ["global"]
+    requires_api_key = False
+    supports_pagination = False
+    max_results_per_call = 100
+
+    HEADERS = {
+        "User-Agent": (
+            "ATLASBot/1.0 "
+            "(+https://atlasjobs.com/bot; "
+            "reads publicly published job schema markup)"
+        ),
+        "Accept": "text/html,application/xhtml+xml",
+    }
+
+    async def fetch_for_company(
+        self,
+        company: dict,
+        ats_connection: dict,
+    ) -> list[NormalizedJob]:
+
+        base_url = ats_connection.get("baseUrl")
+        if not base_url:
+            return []
+
+        # Robots.txt check is mandatory for JSON-LD
+        if not await self._check_robots(base_url):
+            logger.info(
+                f"JSON-LD: robots.txt blocks "
+                f"{company['canonicalName']}"
+            )
+            return []
+
+        return await self.fetch_with_retry(
+            lambda: self._scrape_careers_page(
+                base_url,
+                company["canonicalId"],
+                company["canonicalName"],
+            )
+        )
+
+    async def _check_robots(
+        self,
+        url: str
+    ) -> bool:
+        """
+        Checks robots.txt before scraping.
+        Returns True if scraping is permitted.
+        """
+        try:
+            parsed = urlparse(url)
+            robots_url = (
+                f"{parsed.scheme}://{parsed.netloc}"
+                f"/robots.txt"
+            )
+
+            async with httpx.AsyncClient(
+                timeout=5.0
+            ) as client:
+                resp = await client.get(robots_url)
+                if resp.status_code == 200:
+                    rp = RobotFileParser()
+                    rp.parse(resp.text.splitlines())
+                    return rp.can_fetch(
+                        "ATLASBot", url
+                    )
+        except:
+            pass
+
+        return True
+        # If robots.txt unreachable, proceed conservatively
+
+    async def _scrape_careers_page(
+        self,
+        url: str,
+        canonical_id: str,
+        company_name: str,
+    ) -> list[NormalizedJob]:
+
+        await asyncio.sleep(
+            1 / self.rate_limit_per_second
+        )
+
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=True,
+        ) as client:
+            try:
+                resp = await client.get(
+                    url,
+                    headers=self.HEADERS,
+                )
+            except Exception as e:
+                logger.error(
+                    f"JSON-LD scrape error "
+                    f"{company_name}: {e}"
+                )
+                return []
+
+            if resp.status_code != 200:
+                return []
+
+            return self._extract_from_html(
+                resp.text,
+                canonical_id,
+                url,
+            )
+
+    def _extract_from_html(
+        self,
+        html: str,
+        canonical_id: str,
+        source_url: str,
+    ) -> list[NormalizedJob]:
+
+        soup = BeautifulSoup(html, "html.parser")
+        jobs = []
+
+        scripts = soup.find_all(
+            "script",
+            type="application/ld+json"
+        )
+
+        for script in scripts:
+            try:
+                raw_text = script.string
+                if not raw_text:
+                    continue
+
+                data = json.loads(raw_text)
+
+                # Handle single schema or array
+                schemas = (
+                    data if isinstance(data, list)
+                    else [data]
+                )
+
+                for schema in schemas:
+                    schema_type = schema.get("@type", "")
+
+                    if schema_type == "JobPosting":
+                        job = self._normalize_schema(
+                            schema,
+                            canonical_id,
+                            source_url,
+                        )
+                        if job:
+                            jobs.append(job)
+
+                    elif schema_type == "ItemList":
+                        # Some sites wrap jobs in ItemList
+                        for item in schema.get(
+                            "itemListElement", []
+                        ):
+                            if (isinstance(item, dict) and
+                                    item.get("@type") ==
+                                    "JobPosting"):
+                                job = self._normalize_schema(
+                                    item,
+                                    canonical_id,
+                                    source_url,
+                                )
+                                if job:
+                                    jobs.append(job)
+
+            except json.JSONDecodeError:
+                continue
+            except Exception as e:
+                logger.debug(
+                    f"JSON-LD parse error: {e}"
+                )
+                continue
+
+        return jobs
+
+    def _normalize_schema(
+        self,
+        schema: dict,
+        canonical_id: str,
+        source_url: str,
+    ) -> Optional[NormalizedJob]:
+
+        title = schema.get("title")
+        if not title:
+            return None
+
+        description = schema.get("description", "")
+        if description:
+            description = BeautifulSoup(
+                description, "html.parser"
+            ).get_text(separator="\n").strip()
+
+        # Location extraction
+        location_data = schema.get("jobLocation", {})
+        if isinstance(location_data, list):
+            location_data = (
+                location_data[0]
+                if location_data
+                else {}
+            )
+
+        address = location_data.get("address", {})
+        if isinstance(address, str):
+            location_raw = address
+            city = None
+            country = None
+        else:
+            city = address.get("addressLocality")
+            state = address.get("addressRegion")
+            country_name = address.get("addressCountry")
+            country = self._normalize_country(country_name)
+            location_raw = ", ".join(filter(None, [
+                city, state, country_name
+            ]))
+
+        # Salary
+        salary_min, salary_max, salary_currency = (
+            self._extract_salary(
+                schema.get("baseSalary", {})
+            )
+        )
+
+        # Employment type
+        emp_type_raw = schema.get("employmentType", "")
+        employment_type = self._map_employment_type(
+            emp_type_raw
+        )
+
+        # Dates
+        date_posted = self._parse_date(
+            schema.get("datePosted")
+        )
+        date_closes = self._parse_date(
+            schema.get("validThrough")
+        )
+
+        # URL
+        job_url = (
+            schema.get("url") or
+            schema.get("applyUrl") or
+            source_url
+        )
+
+        # Remote
+        remote_type = schema.get("jobLocationType", "")
+        is_remote = (
+            "TELECOMMUTE" in remote_type.upper() or
+            remote_type == "TELECOMMUTE" or
+            "remote" in location_raw.lower()
+        )
+
+        # Unique ID from URL or title hash
+        job_id = (
+            re.search(r'/(\d+)/?$', job_url)
+        )
+        external_id = (
+            f"json_ld_{job_id.group(1)}"
+            if job_id
+            else (
+                f"json_ld_{canonical_id}"
+                f"_{abs(hash(title + job_url))}"
+            )
+        )
+
+        if len(description) < 20:
+            return None
+        # Skip listings with no meaningful description
+
+        return NormalizedJob(
+            external_id=external_id,
+            title=title.strip(),
+            company_canonical_id=canonical_id,
+            url=job_url,
+            source="json_ld",
+            location_raw=location_raw,
+            location_city=city,
+            location_country=country,
+            is_remote=is_remote,
+            description_raw=description,
+            description_language=None,
+            # Language detection runs in pipeline
+            employment_type=employment_type,
+            date_posted=date_posted,
+            date_closes=date_closes,
+            salary_min=salary_min,
+            salary_max=salary_max,
+            salary_currency=salary_currency,
+            has_full_description=len(description) > 100,
+            description_word_count=len(
+                description.split()
+            ),
+            requires_translation=False,
+            # Language detection determines this
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+    def _extract_salary(
+        self,
+        salary_data: dict
+    ) -> tuple[Optional[float], Optional[float], Optional[str]]:
+
+        if not salary_data or not isinstance(
+            salary_data, dict
+        ):
+            return None, None, None
+
+        currency = salary_data.get("currency", "USD")
+
+        value = salary_data.get("value", {})
+        if isinstance(value, dict):
+            min_val = value.get("minValue")
+            max_val = value.get("maxValue")
+            single_val = value.get("value")
+
+            if min_val:
+                return (
+                    float(min_val),
+                    float(max_val) if max_val else None,
+                    currency,
+                )
+            elif single_val:
+                return float(single_val), None, currency
+
+        elif isinstance(value, (int, float)):
+            return float(value), None, currency
+
+        return None, None, None
+
+    def _map_employment_type(self, raw: str) -> str:
+        r = raw.upper()
+        if "INTERN" in r:
+            return "internship"
+        if "PART_TIME" in r or "PART-TIME" in r:
+            return "part_time"
+        if "CONTRACT" in r or "TEMP" in r:
+            return "contract"
+        return "full_time"
+
+    def _normalize_country(
+        self,
+        country: Optional[str]
+    ) -> Optional[str]:
+        if not country:
+            return None
+        # If already ISO code
+        if len(country) == 2:
+            return country.upper()
+        # Look up full name
+        return COUNTRY_NAME_TO_ISO.get(
+            country.lower(),
+            country[:2].upper()
+        )
+
+    def _parse_date(
+        self,
+        date_str: Optional[str]
+    ) -> Optional[float]:
+        if not date_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(date_str)
+            return dt.timestamp()
+        except:
+            return None
+
+    async def validate_company_slug(
+        self,
+        slug: str
+    ) -> tuple[bool, int]:
+        return False, 0
+
+    async def health_check(self) -> ConnectorHealth:
+        # Health check by testing against a known
+        # JSON-LD site
+        start = time.time()
+        try:
+            async with httpx.AsyncClient(
+                timeout=10.0
+            ) as client:
+                resp = await client.get(
+                    "https://www.paytm.com/careers",
+                    headers=self.HEADERS,
+                )
+                latency = (time.time() - start) * 1000
+                return ConnectorHealth(
+                    status=(
+                        "healthy"
+                        if resp.status_code == 200
+                        else "degraded"
+                    ),
+                    response_time_ms=latency,
+                    last_successful_call=time.time(),
+                    success_rate_last_100=(
+                        self._success_tracker.rate()
+                    ),
+                )
+        except Exception as e:
+            return ConnectorHealth(
+                status="down",
+                response_time_ms=None,
+                last_successful_call=None,
+                success_rate_last_100=None,
+                error_message=str(e),
+            )
+
+SECTION 12: BROWSER EXTENSION CONTRIBUTION ENDPOINT
+12.1 What This Is
+The browser extension captures job data from platforms ATLAS cannot access programmatically — LinkedIn, Workday, Indeed, and custom company portals. Users browse jobs normally, and the extension silently captures and contributes job data to ATLAS. This endpoint receives those contributions.
+12.2 Acceptance Criteria
+
+Endpoint accepts job contribution from authenticated extension users
+Rate limits: maximum 100 contributions per user per hour
+Validates that submitted data meets minimum quality threshold
+Never stores which user viewed which job — only the job data
+Deduplicates against existing database before inserting
+Contributions from LinkedIn are accepted but flagged for compliance review
+Endpoint returns success immediately — processing happens async
+Malformed or spam contributions are rejected with clear error messages
+Extension users get credit for contributions in their profile (gamification)
+
+12.3 FastAPI Endpoint Contract
+python# backend/app/routers/extension.py
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, validator
+
+router = APIRouter(prefix="/api/extension")
+
+class JobContribution(BaseModel):
+    """
+    Job data contributed by browser extension.
+    All fields optional except title and url.
+    """
+    title: str
+    url: str
+    # Required minimum
+
+    company_name: Optional[str] = None
+    description: Optional[str] = None
+    location_raw: Optional[str] = None
+    employment_type: Optional[str] = None
+    is_remote: Optional[bool] = None
+    date_posted: Optional[str] = None
+    salary_raw: Optional[str] = None
+
+    source_platform: str
+    # "linkedin" | "workday" | "indeed" |
+    # "glassdoor" | "company_page" | "unknown"
+
+    page_url: str
+    # Full URL where job was found
+
+    captured_at: float
+    # Unix timestamp of when extension captured this
+
+    @validator("title")
+    def title_not_empty(cls, v):
+        if len(v.strip()) < 3:
+            raise ValueError("Title too short")
+        return v.strip()
+
+    @validator("url")
+    def url_valid(cls, v):
+        if not v.startswith("http"):
+            raise ValueError("Invalid URL")
+        return v
+
+    @validator("description")
+    def description_minimum_length(cls, v):
+        if v and len(v) < 50:
+            raise ValueError(
+                "Description too short to be useful"
+            )
+        return v
+
+class ContributionResponse(BaseModel):
+    status: str
+    contribution_id: str
+    credits_awarded: int
+    duplicate: bool
+
+@router.post("/contribute", response_model=ContributionResponse)
+async def contribute_job(
+    contribution: JobContribution,
+    user_id: str = Depends(verify_clerk_token),
+):
+    """
+    Accepts job contribution from browser extension.
+    Processes asynchronously after immediate response.
+    """
+
+    # Rate limit check
+    recent_contributions = await get_user_contribution_count(
+        user_id, hours=1
+    )
+    if recent_contributions >= 100:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Contribution rate limit reached. "
+                "Maximum 100 contributions per hour."
+            )
+        )
+
+    # Quality check
+    quality_issues = _check_contribution_quality(
+        contribution
+    )
+    if quality_issues:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Contribution quality check failed",
+                "issues": quality_issues
+            }
+        )
+
+    # Compliance check
+    # LinkedIn contributions are flagged but accepted
+    compliance_flag = None
+    if contribution.source_platform == "linkedin":
+        compliance_flag = "linkedin_user_contributed"
+        # User-contributed from their own session
+        # This is legally distinct from scraping
+
+    # Generate contribution ID
+    contribution_id = generate_contribution_id()
+
+    # Check for duplicate
+    is_duplicate = await check_url_exists(
+        contribution.url
+    )
+
+    # Queue for async processing
+    # Response is immediate — processing is not blocking
+    await queue_contribution({
+        "id": contribution_id,
+        "userId": user_id,
+        # Only used for rate limiting and credits
+        # NOT stored with the job record
+        "jobData": {
+            "title": contribution.title,
+            "url": contribution.url,
+            "companyName": contribution.company_name,
+            "description": contribution.description,
+            "locationRaw": contribution.location_raw,
+            "employmentType": contribution.employment_type,
+            "isRemote": contribution.is_remote,
+            "sourcePlatform": contribution.source_platform,
+            "capturedAt": contribution.captured_at,
+            "complianceFlag": compliance_flag,
+        },
+        "isDuplicate": is_duplicate,
+        "queuedAt": time.time(),
+    })
+
+    # Award credits for non-duplicate contributions
+    credits = 0 if is_duplicate else _compute_credits(
+        contribution
+    )
+
+    if credits > 0:
+        await award_contribution_credits(
+            user_id, credits, contribution_id
+        )
+
+    return ContributionResponse(
+        status="queued",
+        contribution_id=contribution_id,
+        credits_awarded=credits,
+        duplicate=is_duplicate,
+    )
+
+def _check_contribution_quality(
+    contribution: JobContribution,
+) -> list[str]:
+    """
+    Returns list of quality issues.
+    Empty list = passes quality check.
+    """
+    issues = []
+
+    if len(contribution.title) < 5:
+        issues.append("Title too short")
+
+    if not contribution.url.startswith("http"):
+        issues.append("Invalid URL")
+
+    if contribution.description:
+        if len(contribution.description) < 50:
+            issues.append("Description too brief")
+
+    # Check for obvious spam patterns
+    spam_patterns = [
+        "click here", "make money fast",
+        "work from home unlimited",
+    ]
+    if any(
+        pattern in contribution.title.lower()
+        for pattern in spam_patterns
+    ):
+        issues.append("Title contains spam pattern")
+
+    # Check capture timestamp is recent
+    max_age_seconds = 86400
+    # 24 hours
+    age = time.time() - contribution.captured_at
+    if age > max_age_seconds:
+        issues.append("Contribution timestamp too old")
+
+    return issues
+
+def _compute_credits(
+    contribution: JobContribution
+) -> int:
+    """
+    Computes contribution credits.
+    Higher quality contributions earn more credits.
+    """
+    credits = 1
+    # Base credit for any valid contribution
+
+    if contribution.description and len(
+        contribution.description
+    ) > 200:
+        credits += 2
+        # Full description provided
+
+    if contribution.salary_raw:
+        credits += 1
+        # Salary data is valuable
+
+    if contribution.source_platform == "workday":
+        credits += 3
+        # Workday data is hardest to get
+        # Extra reward
+
+    if contribution.source_platform == "linkedin":
+        credits += 2
+        # LinkedIn data is valuable
+
+    return credits
+12.4 Async Processing Pipeline
+python# backend/app/extension/processor.py
+
+async def process_contribution(contribution: dict):
+    """
+    Processes a queued browser extension contribution.
+    Runs async after immediate HTTP response.
+    """
+
+    job_data = contribution["jobData"]
+
+    # Step 1: ATS detection from URL
+    ats_result = None
+    if job_data["sourcePlatform"] not in [
+        "linkedin", "indeed", "glassdoor"
+    ]:
+        detector = ATSDetector()
+        ats_result = await detector.detect(
+            job_data["url"],
+            job_data.get("companyName", ""),
+        )
+
+    # Step 2: Company registry lookup
+    company_id = await lookup_or_create_company(
+        job_data.get("companyName"),
+        job_data["url"],
+        ats_result,
+    )
+
+    # Step 3: Language detection
+    description = job_data.get("description", "")
+    language = "en"
+    if description:
+        processor = LanguageProcessor(cache={})
+        language = processor.detect_language(description)
+
+    # Step 4: Translation if needed
+    if language != "en" and description:
+        description, _, _ = (
+            await processor.process_job_description(
+                description,
+                job_data.get("title", ""),
+            )
+        )
+
+    # Step 5: Build normalized job
+    normalized = NormalizedJob(
+        external_id=(
+            f"extension_{contribution['id']}"
+        ),
+        title=job_data["title"],
+        company_canonical_id=company_id,
+        url=job_data["url"],
+        source=f"extension_{job_data['sourcePlatform']}",
+        location_raw=job_data.get("locationRaw", ""),
+        location_city=None,
+        location_country=None,
+        is_remote=job_data.get("isRemote", False),
+        description_raw=description,
+        description_language=language,
+        employment_type=(
+            job_data.get("employmentType") or
+            "full_time"
+        ),
+        date_posted=job_data.get("capturedAt"),
+        date_closes=None,
+        salary_min=None,
+        salary_max=None,
+        salary_currency=None,
+        has_full_description=len(description) > 100,
+        description_word_count=len(description.split()),
+        requires_translation=False,
+        # Already translated above
+        requires_lm_extraction=True,
+        is_duplicate_candidate=False,
+    )
+
+    # Step 6: Insert to database
+    await upsert_job_to_convex(normalized)
+
+    # Step 7: Queue for LLM enrichment
+    await queue_for_enrichment(normalized.external_id)
+
+    logger.info(
+        f"Extension contribution processed: "
+        f"{normalized.external_id}"
+    )
+
+SECTION 13: CONNECTOR TEST MATRIX
+python# tests/connectors/test_all_connectors.py
+
+"""
+Complete test matrix for all connectors.
+Every connector must pass these tests before deployment.
+"""
+
+CONNECTORS_UNDER_TEST = [
+    GreenhouseConnector(),
+    LeverConnector(),
+    AshbyConnector(),
+    FreshteamConnector(),
+    DarwinboxConnector(),
+    AdzunaConnector(
+        app_id=TEST_APP_ID,
+        app_key=TEST_APP_KEY,
+        quota_tracker=MockQuotaTracker(),
+    ),
+    MyCareersFutureConnector(),
+    BundesagenturConnector(),
+    GoogleCareersConnector(),
+    JsonLdScraperConnector(),
+]
+
+class TestConnectorInterface:
+    """
+    Tests that every connector correctly implements
+    the BaseConnector interface.
+    """
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    async def test_has_required_class_attributes(
+        self, connector
+    ):
+        assert hasattr(connector, "connector_name")
+        assert hasattr(connector, "connector_version")
+        assert hasattr(connector, "capabilities")
+        assert hasattr(connector, "compliance")
+        assert hasattr(connector, "rate_limit_per_second")
+        assert hasattr(connector, "supports_regions")
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    async def test_health_check_returns_health_object(
+        self, connector
+    ):
+        health = await connector.health_check()
+        assert isinstance(health, ConnectorHealth)
+        assert health.status in [
+            "healthy", "degraded", "down"
+        ]
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    async def test_health_check_completes_within_timeout(
+        self, connector
+    ):
+        start = time.time()
+        await connector.health_check()
+        duration = time.time() - start
+        assert duration < 15.0
+        # Must complete within 15 seconds
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    async def test_fetch_never_raises(
+        self, connector
+    ):
+        """
+        Connectors must NEVER raise exceptions.
+        All failures must be caught internally.
+        """
+        try:
+            # Use mock company with invalid data
+            result = await connector.fetch_for_company(
+                company={
+                    "canonicalId": "test_id",
+                    "canonicalName": "Test Company",
+                },
+                ats_connection={
+                    "slug": "this_company_does_not_exist_99999",
+                    "platform": connector.connector_name,
+                }
+            )
+            assert isinstance(result, list)
+            # Returns list (possibly empty) not exception
+        except Exception as e:
+            pytest.fail(
+                f"Connector {connector.connector_name} "
+                f"raised exception: {e}"
+            )
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    async def test_normalized_job_fields(
+        self, connector
+    ):
+        """
+        All jobs returned must have required fields set.
+        """
+        # Only test connectors that support single company
+        if ConnectorCapability.SINGLE_COMPANY not in (
+            connector.capabilities
+        ):
+            pytest.skip("Not a single-company connector")
+
+        results = await connector.fetch_for_company(
+            company={
+                "canonicalId": "comp_test_001",
+                "canonicalName": "Test",
+            },
+            ats_connection=TEST_VALID_CONNECTIONS.get(
+                connector.connector_name, {}
+            )
+        )
+
+        for job in results:
+            assert isinstance(job, NormalizedJob)
+            assert job.external_id
+            assert job.external_id.startswith(
+                connector.connector_name
+            )
+            assert job.title
+            assert job.url
+            assert job.source == connector.connector_name
+            assert job.location_raw is not None
+            assert isinstance(job.is_remote, bool)
+            assert isinstance(
+                job.requires_translation, bool
+            )
+            assert isinstance(
+                job.has_full_description, bool
+            )
+            assert job.description_word_count >= 0
+
+    @pytest.mark.parametrize("connector", CONNECTORS_UNDER_TEST)
+    def test_compliance_is_not_terms_restricted(
+        self, connector
+    ):
+        """
+        No deployed connector should have
+        TERMS_RESTRICTED compliance.
+        """
+        assert (
+            connector.compliance !=
+            ComplianceClassification.TERMS_RESTRICTED
+        ), (
+            f"Connector {connector.connector_name} "
+            f"is marked TERMS_RESTRICTED and must not "
+            f"be deployed"
+        )
+
+SECTION 14: EDGE CASES SPECIFIC TO PART 2
+14.1 Greenhouse Company Slug Namespace Collisions
+Some companies have the same Greenhouse slug as another company:
+python# Detection: Two different companies resolve to same slug
+# Example: "acme" slug used by Acme Corp AND
+# previously by Acme Startup (now defunct)
+
+# Mitigation:
+# 1. Always include company domain in ATS connection
+# 2. When company name in API response doesn't match
+#    company registry name, flag for review
+# 3. Add domain verification to slug validation
+
+async def validate_with_domain_check(
+    slug: str,
+    expected_domain: str,
+) -> tuple[bool, int, bool]:
+    """
+    Returns (is_valid, job_count, domain_mismatch).
+    """
+    valid, count = await greenhouse_connector.validate_company_slug(slug)
+    if not valid:
+        return False, 0, False
+
+    # Fetch one job and check the company URL
+    # Some Greenhouse boards include company website
+    # in the API response
+    # Flag if it doesn't match expected_domain
+    domain_match = True
+    # Simplified — full implementation in production
+
+    return valid, count, not domain_match
+14.2 Lever API Inconsistency — Mode Parameter
+Some Lever company slugs return different data
+
+with and without ?mode=json:
+python# Without ?mode=json: Returns HTML page
+# With ?mode=json: Returns JSON array
+# Some slugs return 404 with mode=json
+# but work without it
+
+# Fallback strategy:
+async def fetch_lever_with_fallback(
+    slug: str
+) -> list[dict]:
+    # Try JSON mode first
+    result = await fetch_lever_json_mode(slug)
+    if result is not None:
+        return result
+
+    # Fallback: fetch HTML and extract from page
+    # Some Lever boards only work via HTML
+    return await fetch_lever_html_mode(slug)
+14.3 MyCareersFuture Pagination — Total Count Drift
+python# MCF total count in response can drift between
+# page fetches as new jobs are added mid-crawl
+# This can cause duplicate fetches or missed jobs
+
+# Mitigation: Deduplication by UUID is primary
+# Don't rely on total count for termination
+# Use empty results page as termination signal
+
+# Wrong:
+while fetched < data["total"]:
+    page += 1
+
+# Correct:
+while True:
+    results = data.get("results", [])
+    if not results:
+        break
+    # Process results
+    if len(results) < page_size:
+        break
+    page += 1
+14.4 JSON-LD Schema Malformation
+Some companies embed malformed JSON-LD:
+python# Common malformation patterns:
+# 1. Single quotes instead of double quotes
+# 2. Trailing commas
+# 3. Embedded newlines in strings
+# 4. UTF-8 BOM characters
+
+# Fix before parsing:
+def safe_parse_json_ld(text: str) -> Optional[dict]:
+    if not text:
+        return None
+
+    # Strip BOM if present
+    text = text.lstrip("\ufeff")
+
+    # Try standard parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # Try with trailing comma fix
+    try:
+        # Remove trailing commas before } and ]
+        fixed = re.sub(
+            r',\s*([}\]])',
+            r'\1',
+            text
+        )
+        return json.loads(fixed)
+    except json.JSONDecodeError:
+        pass
+
+    return None
+
+WHAT PART 3 COVERS
+Part 3 will specify the complete backend integration:
+The scheduler architecture — how APScheduler or Convex scheduled functions orchestrate all connectors, the exact crawl loop implementation, job queue management, and how the scheduler reads from the company registry to determine what to crawl and when.
+The normalization pipeline — how raw NormalizedJob objects flow through language detection, translation, deduplication, and finally into Convex. The exact Convex mutations used for batch upserts and the conflict resolution strategy.
+The LLM extraction layer — how FAST_INGEST bypasses are implemented, what data the background enrichment job processes, the exact Groq prompts used for skill extraction, and the fallback deterministic extraction for when LLM is unavailable.
+The embedding pipeline — how sentence-transformers processes job descriptions, the singleton model management, and how embeddings are stored in Convex for matching.
+The Convex integration contracts — exact mutation signatures for every write operation the connectors perform, the analytics event logging system, and the source health update pipeline.
+The company registry automation — how the discovery queue gets processed, how ATS detection results update the registry, and how the priority engine recomputes crawl schedules.

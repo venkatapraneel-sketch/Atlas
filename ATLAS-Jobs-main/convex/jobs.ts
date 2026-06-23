@@ -1,6 +1,114 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 
+// Helper to compute deterministic canonical group key signature
+export function getGroupKey(job: {
+  company: string;
+  title: string;
+  location?: string;
+  employmentType?: string;
+  remoteStatus?: string;
+}) {
+  const normCompany = job.company
+    .toLowerCase()
+    .replace(/\b(inc|corp|corporation|technologies|technology|llc|co|ltd|limited|group|systems|solutions)\b/gi, "")
+    .replace(/[^\w\s]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+
+  const normTitle = job.title
+    .toLowerCase()
+    .replace(/\s*[\(\-\[].*?(remote|hybrid|onsite|contract|full\s*time|intern|grad|united\s*states|us|usa|canada|uk|germany|india)[\)\-\]].*/gi, "")
+    .replace(/[^\w\s]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+
+  const normLocation = (job.location || "").toLowerCase().trim().replace(/\s+/g, " ");
+  const normEmploymentType = (job.employmentType || "").toLowerCase().trim();
+  const normRemoteStatus = (job.remoteStatus || "").toLowerCase().trim();
+
+  return `${normCompany}|${normTitle}|${normLocation}|${normEmploymentType}|${normRemoteStatus}`;
+}
+
+// Helper to update canonical group's active status and representative
+export async function updateGroupActiveStatus(ctx: any, groupId: any) {
+  const group = await ctx.db.get(groupId);
+  if (!group) return;
+
+  const groupJobs = await ctx.db
+    .query("jobs")
+    .withIndex("by_canonicalGroupId", (q: any) => q.eq("canonicalGroupId", groupId))
+    .collect();
+
+  const activeJobs = groupJobs.filter((j: any) => j.active);
+  const isGroupActive = activeJobs.length > 0;
+
+  let newRepJobId = group.representativeJobId;
+  if (isGroupActive) {
+    const currentRep = await ctx.db.get(group.representativeJobId);
+    if (!currentRep || !currentRep.active) {
+      newRepJobId = activeJobs[0]._id;
+    }
+  } else if (groupJobs.length > 0) {
+    groupJobs.sort((a: any, b: any) => (b.datePosted || 0) - (a.datePosted || 0));
+    newRepJobId = groupJobs[0]._id;
+  }
+
+  await ctx.db.patch(groupId, {
+    representativeJobId: newRepJobId,
+    active: isGroupActive,
+    updatedAt: Date.now(),
+  });
+}
+
+// Helper to resolve or create canonical group for a job
+export async function resolveCanonicalGroup(ctx: any, jobId: any, jobData: {
+  company: string;
+  title: string;
+  location: string;
+  employmentType?: string;
+  remoteStatus?: string;
+  companyId?: any;
+  active: boolean;
+}) {
+  const groupId = getGroupKey(jobData);
+
+  const group = await ctx.db
+    .query("canonical_groups")
+    .withIndex("by_groupId", (q: any) => q.eq("groupId", groupId))
+    .unique();
+
+  if (group) {
+    const repJob = await ctx.db.get(group.representativeJobId);
+    let newRepJobId = group.representativeJobId;
+    if (!repJob || (!repJob.active && jobData.active)) {
+      newRepJobId = jobId;
+    }
+
+    await ctx.db.patch(group._id, {
+      representativeJobId: newRepJobId,
+      active: group.active || jobData.active,
+      updatedAt: Date.now(),
+    });
+    return group._id;
+  } else {
+    const newGroupId = await ctx.db.insert("canonical_groups", {
+      groupId,
+      company: jobData.company,
+      title: jobData.title,
+      location: jobData.location,
+      employmentType: jobData.employmentType || "",
+      remoteStatus: jobData.remoteStatus || "",
+      companyId: jobData.companyId,
+      representativeJobId: jobId,
+      active: jobData.active,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    return newGroupId;
+  }
+}
+
 // Create a new job
 export const create = mutation({
   args: {
@@ -11,15 +119,17 @@ export const create = mutation({
     location: v.string(),
     url: v.string(),
     active: v.boolean(),
-    description: v.string(),
-    terms: v.array(v.string()),
-    datePosted: v.number(),
-    remoteStatus: v.optional(v.string()),
-    experienceLevel: v.optional(v.string()),
-    employmentType: v.optional(v.string()),
-    atsPlatform: v.optional(v.string()),
+    description: v.optional(v.string()),
+    terms: v.array(v.string()), // ["Summer 2026", "Fall 2025"]
+    atsPlatform: v.optional(v.string()), // "greenhouse", "lever", "ashby"
     atsSlug: v.optional(v.string()),
-    atsConfidence: v.optional(v.number()),
+    atsConfidence: v.optional(v.number()), // URL parser confidence (0.0 to 1.0)
+    datePosted: v.number(),
+    
+    // Normalization & Ingestion Metadata
+    remoteStatus: v.optional(v.string()),   // "remote" | "hybrid" | "onsite"
+    experienceLevel: v.optional(v.string()),// "intern" | "entry" | "mid" | "senior" | "lead"
+    employmentType: v.optional(v.string()), // "full-time" | "part-time" | "internship" | "contract"
     salary: v.optional(
       v.object({
         min: v.optional(v.number()),
@@ -33,13 +143,37 @@ export const create = mutation({
     preferredSkills: v.optional(v.array(v.string())),
     experienceYearsRequired: v.optional(v.number()),
     educationRequired: v.optional(v.string()),
+    sponsorsVisa: v.optional(v.boolean()),    // true=sponsors, false=no sponsor, null=unknown
   },
   handler: async (ctx, args) => {
+    const { description, ...rest } = args;
     const jobId = await ctx.db.insert("jobs", {
-      ...args,
+      ...rest,
+      description: "", // Keep it empty in the main table to save bytes
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
+    // Write description to separate job_descriptions table
+    if (description) {
+      await ctx.db.insert("job_descriptions", {
+        jobId,
+        description,
+      });
+    }
+
+    // Resolve canonical group
+    const canonicalGroupId = await resolveCanonicalGroup(ctx, jobId, {
+      company: args.company,
+      title: args.title,
+      location: args.location,
+      employmentType: args.employmentType,
+      remoteStatus: args.remoteStatus,
+      companyId: args.companyId,
+      active: args.active,
+    });
+
+    await ctx.db.patch(jobId, { canonicalGroupId });
+
     return jobId;
   },
 });
@@ -75,14 +209,67 @@ export const update = mutation({
     preferredSkills: v.optional(v.array(v.string())),
     experienceYearsRequired: v.optional(v.number()),
     educationRequired: v.optional(v.string()),
+    sponsorsVisa: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const { id, ...fields } = args;
-    await ctx.db.patch(id, {
+    const oldJob = await ctx.db.get(args.id);
+    if (!oldJob) throw new Error("Job not found");
+
+    const { id, description, ...fields } = args;
+    const patchData: any = {
       ...fields,
       updatedAt: Date.now(),
-    });
-    // Invalidate matches for this job
+    };
+    if (description !== undefined) {
+      patchData.description = ""; // Keep description empty in the main table
+    }
+    await ctx.db.patch(id, patchData);
+    
+    if (description !== undefined) {
+      // Upsert into job_descriptions
+      const existingDesc = await ctx.db
+        .query("job_descriptions")
+        .withIndex("by_jobId", (q) => q.eq("jobId", id))
+        .unique();
+      if (existingDesc) {
+        await ctx.db.patch(existingDesc._id, { description });
+      } else {
+        await ctx.db.insert("job_descriptions", {
+          jobId: id,
+          description,
+        });
+      }
+    }
+
+    // Handle group adjustments
+    const activeChanged = fields.active !== undefined && fields.active !== oldJob.active;
+    const companyChanged = fields.company !== undefined && fields.company !== oldJob.company;
+    const titleChanged = fields.title !== undefined && fields.title !== oldJob.title;
+    const locationChanged = fields.location !== undefined && fields.location !== oldJob.location;
+    const empTypeChanged = fields.employmentType !== undefined && fields.employmentType !== oldJob.employmentType;
+    const remoteChanged = fields.remoteStatus !== undefined && fields.remoteStatus !== oldJob.remoteStatus;
+
+    let canonicalGroupId = oldJob.canonicalGroupId;
+    if (companyChanged || titleChanged || locationChanged || empTypeChanged || remoteChanged) {
+      canonicalGroupId = await resolveCanonicalGroup(ctx, id, {
+        company: fields.company ?? oldJob.company,
+        title: fields.title ?? oldJob.title,
+        location: fields.location ?? oldJob.location,
+        employmentType: fields.employmentType ?? oldJob.employmentType,
+        remoteStatus: fields.remoteStatus ?? oldJob.remoteStatus,
+        companyId: fields.companyId ?? oldJob.companyId,
+        active: fields.active ?? oldJob.active,
+      });
+      await ctx.db.patch(id, { canonicalGroupId });
+
+      if (oldJob.canonicalGroupId) {
+        await updateGroupActiveStatus(ctx, oldJob.canonicalGroupId);
+      }
+    } else if (activeChanged && oldJob.canonicalGroupId) {
+      await updateGroupActiveStatus(ctx, oldJob.canonicalGroupId);
+    }
+
+    // Invalidate matches for this job (and its representative group if applicable)
     const existingMatches = await ctx.db
       .query("job_matches")
       .withIndex("by_jobId", (q) => q.eq("jobId", id))
@@ -94,11 +281,214 @@ export const update = mutation({
   },
 });
 
+// Bulk upsert jobs with deterministic change detection and grouping
+export const upsertBulk = mutation({
+  args: {
+    jobs: v.array(
+      v.object({
+        id: v.optional(v.id("jobs")),
+        externalId: v.string(),
+        source: v.string(),
+        title: v.string(),
+        company: v.string(),
+        location: v.string(),
+        url: v.string(),
+        active: v.boolean(),
+        description: v.optional(v.string()),
+        terms: v.array(v.string()),
+        atsPlatform: v.optional(v.string()),
+        atsSlug: v.optional(v.string()),
+        atsConfidence: v.optional(v.number()),
+        datePosted: v.number(),
+        remoteStatus: v.optional(v.string()),
+        experienceLevel: v.optional(v.string()),
+        employmentType: v.optional(v.string()),
+        salary: v.optional(
+          v.object({
+            min: v.optional(v.number()),
+            max: v.optional(v.number()),
+            currency: v.optional(v.string()),
+            interval: v.optional(v.string()),
+          })
+        ),
+        companyId: v.optional(v.id("companies")),
+        sponsorsVisa: v.optional(v.boolean()),
+      })
+    ),
+  },
+  handler: async (ctx, args) => {
+    const results = [];
+    for (const job of args.jobs) {
+      const { id, description, ...fields } = job;
+      
+      let jobId = id;
+      let status = "skipped";
+      let oldJob = null;
+      let descChanged = false;
+      if (id) {
+        oldJob = await ctx.db.get(id);
+      }
+
+      if (id && oldJob) {
+        // Compare fields for change detection
+        const changedFields: any = {};
+        let anyChanged = false;
+        for (const key of Object.keys(fields)) {
+          const val = (fields as any)[key];
+          if (val !== undefined && JSON.stringify(val) !== JSON.stringify((oldJob as any)[key])) {
+            changedFields[key] = val;
+            anyChanged = true;
+          }
+        }
+        
+        if (description !== undefined) {
+          const existingDesc = await ctx.db
+            .query("job_descriptions")
+            .withIndex("by_jobId", (q) => q.eq("jobId", id))
+            .unique();
+          const existingDescText = existingDesc ? existingDesc.description : "";
+          const isExistingPlaceholder = existingDescText.startsWith("Description available on") || !existingDescText.trim();
+          const isNewReal = description && !description.startsWith("Description available on") && description.length > 50;
+          
+          if (description !== existingDescText && (isNewReal || !isExistingPlaceholder)) {
+            descChanged = true;
+          }
+        }
+        
+        if (anyChanged || descChanged) {
+          await ctx.db.patch(id, {
+            ...changedFields,
+            updatedAt: Date.now(),
+          });
+          
+          if (descChanged && description) {
+            const existingDesc = await ctx.db
+              .query("job_descriptions")
+              .withIndex("by_jobId", (q) => q.eq("jobId", id))
+              .unique();
+            if (existingDesc) {
+              await ctx.db.patch(existingDesc._id, { description });
+            } else {
+              await ctx.db.insert("job_descriptions", {
+                jobId: id,
+                description,
+              });
+            }
+          }
+          status = "updated";
+        }
+      } else {
+        // Create new
+        jobId = await ctx.db.insert("jobs", {
+          ...fields,
+          description: "",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        
+        if (description) {
+          await ctx.db.insert("job_descriptions", {
+            jobId,
+            description,
+          });
+        }
+        status = "created";
+      }
+      
+      // Update canonical group relationship
+      let canonicalGroupId = oldJob?.canonicalGroupId;
+      if (status === "created" || status === "updated" || !canonicalGroupId) {
+        if (!jobId) {
+          throw new Error("Job ID must be defined for group association");
+        }
+        canonicalGroupId = await resolveCanonicalGroup(ctx, jobId, {
+          company: fields.company,
+          title: fields.title,
+          location: fields.location,
+          employmentType: fields.employmentType,
+          remoteStatus: fields.remoteStatus,
+          companyId: fields.companyId,
+          active: fields.active,
+        });
+        await ctx.db.patch(jobId, { canonicalGroupId });
+        
+        if (status === "updated" && oldJob && oldJob.canonicalGroupId && oldJob.canonicalGroupId !== canonicalGroupId) {
+          await updateGroupActiveStatus(ctx, oldJob.canonicalGroupId);
+        }
+      }
+      
+      if (!canonicalGroupId) {
+        throw new Error("Canonical group ID must be defined");
+      }
+      const groupDoc = await ctx.db.get(canonicalGroupId);
+      const representativeJobId = groupDoc ? groupDoc.representativeJobId : jobId;
+      const needIntel = status === "created" || (status === "updated" && !!descChanged);
+
+      results.push({
+        id: jobId,
+        status,
+        canonicalGroupId,
+        representativeJobId,
+        needIntel,
+      });
+    }
+    return results;
+  },
+});
+
+// Migration helper to group all existing jobs
+export const migrateExistingGroups = mutation({
+  args: {
+    cursor: v.optional(v.string()),
+    limit: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const paginated = await ctx.db
+      .query("jobs")
+      .paginate({
+        numItems: args.limit,
+        cursor: args.cursor || null,
+      });
+
+    let migratedCount = 0;
+    for (const job of paginated.page) {
+      if (!job.canonicalGroupId) {
+        const canonicalGroupId = await resolveCanonicalGroup(ctx, job._id, {
+          company: job.company,
+          title: job.title,
+          location: job.location,
+          employmentType: job.employmentType,
+          remoteStatus: job.remoteStatus,
+          companyId: job.companyId,
+          active: job.active,
+        });
+        await ctx.db.patch(job._id, { canonicalGroupId });
+        migratedCount++;
+      }
+    }
+
+    return {
+      migratedCount,
+      continueCursor: paginated.continueCursor,
+      isDone: paginated.isDone,
+    };
+  },
+});
+
 // Get job by ID
 export const get = query({
   args: { id: v.id("jobs") },
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.id);
+    const job = await ctx.db.get(args.id);
+    if (!job) return null;
+    const descDoc = await ctx.db
+      .query("job_descriptions")
+      .withIndex("by_jobId", (q) => q.eq("jobId", args.id))
+      .unique();
+    return {
+      ...job,
+      description: descDoc ? descDoc.description : "",
+    };
   },
 });
 
@@ -189,6 +579,15 @@ export const listAllActive = query({
   },
 });
 
+// List absolutely all jobs in the database (including inactive ones)
+export const listAll = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("jobs").collect();
+  },
+});
+
+
 // Deduplication check by externalId and signature
 export const dedupeCheck = query({
   args: {
@@ -226,6 +625,52 @@ export const dedupeCheck = query({
     }
 
     return null;
+  },
+});
+
+// Bulk deduplication check
+export const dedupeCheckBulk = query({
+  args: {
+    checks: v.array(
+      v.object({
+        externalId: v.string(),
+        company: v.string(),
+        title: v.string(),
+        location: v.string(),
+      })
+    ),
+  },
+  handler: async (ctx, args) => {
+    const results = [];
+    for (const check of args.checks) {
+      const existingById = await ctx.db
+        .query("jobs")
+        .withIndex("by_externalId", (q) => q.eq("externalId", check.externalId))
+        .first();
+
+      if (existingById) {
+        results.push({ externalId: check.externalId, id: existingById._id, matchType: "externalId", job: existingById });
+        continue;
+      }
+
+      const existingByCompany = await ctx.db
+        .query("jobs")
+        .withIndex("by_company", (q) => q.eq("company", check.company))
+        .filter((q) => 
+          q.and(
+            q.eq(q.field("title"), check.title),
+            q.eq(q.field("location"), check.location)
+          )
+        )
+        .first();
+
+      if (existingByCompany) {
+        results.push({ externalId: check.externalId, id: existingByCompany._id, matchType: "signature", job: existingByCompany });
+      } else {
+        results.push(null);
+      }
+    }
+    return results;
   },
 });
 
@@ -404,6 +849,7 @@ export const deactivateClosedJobs = mutation({
 
     const activeSet = new Set(args.activeExternalIds);
     let count = 0;
+    const affectedGroupIds = new Set();
     for (const job of activeJobs) {
       if (args.sources.includes(job.source) && !activeSet.has(job.externalId)) {
         await ctx.db.patch(job._id, { active: false, updatedAt: Date.now() });
@@ -415,10 +861,69 @@ export const deactivateClosedJobs = mutation({
         for (const match of existingMatches) {
           await ctx.db.delete(match._id);
         }
+        if (job.canonicalGroupId) {
+          affectedGroupIds.add(job.canonicalGroupId);
+        }
         count++;
       }
     }
+
+    // Update affected canonical groups active status
+    for (const groupId of affectedGroupIds) {
+      await updateGroupActiveStatus(ctx, groupId);
+    }
+
     return count;
   },
 });
+
+export const listAllGroups = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("canonical_groups").collect();
+  },
+});
+
+export const migrateExistingDescriptions = mutation({
+  args: {
+    cursor: v.optional(v.string()),
+    limit: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const paginated = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", (q) => q.eq("active", true))
+      .paginate({
+        numItems: args.limit,
+        cursor: args.cursor || null,
+      });
+      
+    let migratedCount = 0;
+    for (const job of paginated.page) {
+      if (job.description && job.description.length > 0) {
+        const existing = await ctx.db
+          .query("job_descriptions")
+          .withIndex("by_jobId", (q) => q.eq("jobId", job._id))
+          .unique();
+        if (!existing) {
+          await ctx.db.insert("job_descriptions", {
+            jobId: job._id,
+            description: job.description,
+          });
+        }
+        await ctx.db.patch(job._id, {
+          description: "",
+        });
+        migratedCount++;
+      }
+    }
+    
+    return {
+      migratedCount,
+      continueCursor: paginated.continueCursor,
+      isDone: paginated.isDone,
+    };
+  },
+});
+
 

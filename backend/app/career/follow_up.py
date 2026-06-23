@@ -41,13 +41,14 @@ class FollowUpEmailService:
 
         try:
             response = completion(
-                model="groq/llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b",
                 messages=[
                     {"role": "system", "content": FOLLOW_UP_SYSTEM.format(stage=stage)},
                     {"role": "user", "content": user_prompt}
                 ],
                 temperature=0.3,
-                max_tokens=400
+                max_tokens=400,
+                workload="default"
             )
             raw = response.choices[0].message.content.strip()
             

@@ -107,13 +107,13 @@ export default defineSchema({
 
   jobs: defineTable({
     externalId: v.string(),
-    source: v.string(), // "Simplify"
+    source: v.string(), // "Simplify" | "DirectATS/greenhouse" | "Remotive" etc
     title: v.string(),
     company: v.string(),
     location: v.string(),
     url: v.string(),
     active: v.boolean(),
-    description: v.string(),
+    description: v.optional(v.string()),
     embedding: v.optional(v.array(v.number())), // 384-dimensional vector (optional, unused in Phase 3)
     terms: v.array(v.string()), // ["Summer 2026", "Fall 2025"]
     atsPlatform: v.optional(v.string()), // "greenhouse", "lever", "ashby"
@@ -138,16 +138,20 @@ export default defineSchema({
 
     // Future Matching Readiness
     companyId: v.optional(v.id("companies")),
+    canonicalGroupId: v.optional(v.id("canonical_groups")),
     requiredSkills: v.optional(v.array(v.string())),
     preferredSkills: v.optional(v.array(v.string())),
     experienceYearsRequired: v.optional(v.number()),
     educationRequired: v.optional(v.string()),
+    sponsorsVisa: v.optional(v.boolean()),    // true=sponsors, false=no sponsor, null=unknown
   })
   .index("by_externalId", ["externalId"])
   .index("by_active", ["active"])
   .index("by_company", ["company"])
   .index("by_atsPlatform", ["atsPlatform"])
-  .index("by_datePosted", ["datePosted"]),
+  .index("by_datePosted", ["datePosted"])
+  .index("by_sponsorsVisa", ["sponsorsVisa"])
+  .index("by_canonicalGroupId", ["canonicalGroupId"]),
 
   job_matches: defineTable({
     userId: v.id("users"),
@@ -248,10 +252,23 @@ export default defineSchema({
     coverLetter: v.optional(v.string()),
     deletedAt: v.optional(v.number()), // Soft delete support
     appliedAt: v.number(),
+
+    // Outcome Intelligence — the moat-building feedback loop
+    // After ~14 days, user reports whether they heard back
+    callbackStatus: v.optional(v.string()), // "interview" | "rejected" | "no_response" | "waiting" | "offer"
+    callbackReceivedAt: v.optional(v.number()), // epoch when callback happened
+    reportedAt: v.optional(v.number()), // epoch when user reported outcome
+    matchScoreAtApply: v.optional(v.number()), // snapshot of match score at apply time
+    resumeVersionId: v.optional(v.id("resumes")), // which resume version was used
+    tailoringChangesCount: v.optional(v.number()), // how many changes ATLAS made
+    notificationSentAt: v.optional(v.number()), // when we sent the "did you hear back?" nudge
+    interviewFeedback: v.optional(v.string()), // Interview feedback or detailed notes
   })
   .index("by_userId", ["userId"])
   .index("by_jobId", ["jobId"])
-  .index("by_userId_status", ["userId", "status"]),
+  .index("by_userId_status", ["userId", "status"])
+  .index("by_callbackStatus", ["callbackStatus"])
+  .index("by_notificationSent", ["notificationSentAt"]),
 
   processing_jobs: defineTable({
     userId: v.id("users"),
@@ -437,6 +454,43 @@ surroundingTextSpan: v.string(),
     careerHealth: v.number(),
     profileCompleteness: v.number(),
     updatedAt: v.number(),
+
+    // Onboarding Screen 1: Who You Are
+    journeyStage: v.optional(v.string()),
+    academicField: v.optional(v.string()),
+    cgpa: v.optional(v.number()),
+    primaryCareerGoal: v.optional(v.string()),
+
+    // Onboarding Screen 2: What Excites You (Career DNA)
+    careerDNA: v.optional(v.array(v.string())),
+    targetDomains: v.optional(v.array(v.string())),
+    targetIndustries: v.optional(v.array(v.string())),
+
+    // Onboarding Screen 3: Target Companies
+    companyTypePreferences: v.optional(v.array(v.string())),
+    companySizePreferences: v.optional(v.array(v.string())),
+    dreamCompanies: v.optional(v.array(v.string())),
+
+    // Onboarding Screen 4: Your Situation
+    targetMarket: v.optional(v.string()),
+    preferredCities: v.optional(v.array(v.string())),
+    workStyle: v.optional(v.string()),
+    workAuthorization: v.optional(v.string()),
+    salaryExpectationInternship: v.optional(v.number()),
+    salaryExpectationFulltime: v.optional(v.number()),
+    searchTimeline: v.optional(v.string()),
+
+    // Onboarding Screen 5: Resume + Stretch
+    stretchPreference: v.optional(v.string()),
+    skillConfidence: v.optional(v.array(v.object({
+      skill: v.string(),
+      confidence: v.number()
+    }))),
+
+    // Metadata
+    onboardingCompletedAt: v.optional(v.number()),
+    lastUpdatedAt: v.optional(v.number()),
+    profileVersion: v.optional(v.number()),
   })
   .index("by_userId", ["userId"]),
 
@@ -584,6 +638,7 @@ surroundingTextSpan: v.string(),
     publicPrivateStatus: v.string(), // "public" | "private"
     stockTicker: v.optional(v.string()),
     fundingStage: v.optional(v.string()),
+    parentCompany: v.optional(v.string()), // Layer 1: Identity & Foundation
     description: v.optional(v.string()),
     productsServices: v.array(v.string()),
     businessDomains: v.array(v.string()),
@@ -601,6 +656,10 @@ surroundingTextSpan: v.string(),
     hybridHiring: v.boolean(),
     onsiteHiring: v.boolean(),
     historicalHiringPatterns: v.optional(v.array(v.object({ year: v.number(), openingsCount: v.number() }))),
+    growthRate: v.optional(v.number()), // Layer 3: Hiring growth percentage/metric
+    growthIndicator: v.optional(v.string()), // Layer 3: Hiring growth description
+    remotePercentage: v.optional(v.number()), // Layer 3: Percentage of remote roles
+    hybridPercentage: v.optional(v.number()), // Layer 3: Percentage of hybrid roles
 
     // Technology Intelligence
     technologyStack: v.object({
@@ -611,7 +670,11 @@ surroundingTextSpan: v.string(),
       developerTools: v.array(v.string()),
       aiTechnologies: v.array(v.string()),
       infrastructureTools: v.array(v.string()),
+      mobileStack: v.optional(v.array(v.string())), // Layer 2: Mobile technology tags
+      backendStack: v.optional(v.array(v.string())), // Layer 2: Backend technology tags
+      frontendStack: v.optional(v.array(v.string())), // Layer 2: Frontend technology tags
     }),
+    engineeringCulture: v.optional(v.string()), // Layer 2: Engineering culture details
 
     // Role Intelligence
     rolesDistribution: v.object({
@@ -637,6 +700,8 @@ surroundingTextSpan: v.string(),
     applicationUrlPatterns: v.array(v.string()),
     applicationSuccessValidation: v.optional(v.string()),
     jobFreshnessDays: v.optional(v.number()),
+    resumeParsingStrictness: v.optional(v.string()), // Layer 4: strictness ("low", "moderate", "strict")
+    knownApplicationFlow: v.optional(v.array(v.string())), // Layer 4: stages ["Resume", "Questionnaire", "OA", "Interviews"]
 
     // Interview Intelligence
     interviewStages: v.array(v.string()),
@@ -646,6 +711,56 @@ surroundingTextSpan: v.string(),
     codingExpectations: v.optional(v.string()),
     systemDesignExpectations: v.optional(v.string()),
     estimatedInterviewDifficulty: v.string(), // "easy" | "medium" | "hard"
+    typicalRounds: v.optional(v.number()), // Layer 5: number of typical rounds
+    codingRounds: v.optional(v.number()), // Layer 5: coding rounds
+    behavioralRounds: v.optional(v.number()), // Layer 5: behavioral rounds
+    systemDesignRounds: v.optional(v.number()), // Layer 5: system design rounds
+    oaProvider: v.optional(v.string()), // Layer 5: HackerRank, CodeSignal, etc.
+    preparationTips: v.optional(v.array(v.string())), // Layer 5: tips
+
+    // Compensation Intelligence (Layer 6)
+    compensation: v.optional(v.object({
+      internSalary: v.optional(v.string()),
+      newGradSalary: v.optional(v.string()),
+      seniorSalary: v.optional(v.string()),
+      bonus: v.optional(v.string()),
+      rsus: v.optional(v.string()),
+      signingBonus: v.optional(v.string()),
+      locationDifferences: v.optional(v.string()),
+      salarySource: v.optional(v.string()),
+    })),
+
+    // Company Health (Layer 8)
+    funding: v.optional(v.string()),
+    ipoStatus: v.optional(v.string()),
+    valuation: v.optional(v.string()),
+    revenue: v.optional(v.string()),
+    layoffs: v.optional(v.string()),
+    hiringFreeze: v.optional(v.boolean()),
+    acquisitions: v.optional(v.array(v.string())),
+    expansionPlans: v.optional(v.string()),
+
+    // Job Quality (Layer 9)
+    jobQuality: v.optional(v.object({
+      overallScore: v.number(),
+      remoteFlexibility: v.string(),
+      salaryTransparency: v.string(),
+      responseRate: v.string(),
+      postingFreshness: v.string(),
+      postingQuality: v.string(),
+      duplicateFrequency: v.string(),
+      expiredFrequency: v.string(),
+      recruiterResponsiveness: v.string()
+    })),
+
+    // AI Summary (Layer 10)
+    whyWorkHere: v.optional(v.array(v.string())),
+
+    // Timeline (Layer 14)
+    timeline: v.optional(v.array(v.object({
+      year: v.number(),
+      event: v.string()
+    }))),
 
     // Company Analytics
     analytics: v.object({
@@ -662,4 +777,41 @@ surroundingTextSpan: v.string(),
   })
   .index("by_companyId", ["companyId"])
   .index("by_canonicalName", ["canonicalName"]),
+
+  job_descriptions: defineTable({
+    jobId: v.id("jobs"),
+    description: v.string(),
+  })
+  .index("by_jobId", ["jobId"]),
+
+  job_match_details: defineTable({
+    userId: v.id("users"),
+    jobId: v.id("jobs"),
+    matchId: v.id("job_matches"),
+    breakdown: v.optional(v.any()),
+    skillsComparison: v.optional(v.any()),
+    alignments: v.optional(v.any()),
+    gapAnalysis: v.optional(v.any()),
+    careerAlignment: v.optional(v.any()),
+    fitExplanation: v.optional(v.string()),
+  })
+  .index("by_matchId", ["matchId"])
+  .index("by_userId_jobId", ["userId", "jobId"]),
+
+  canonical_groups: defineTable({
+    groupId: v.string(), // Stable signature slug
+    company: v.string(),
+    title: v.string(),
+    location: v.string(),
+    employmentType: v.string(),
+    remoteStatus: v.string(),
+    companyId: v.optional(v.id("companies")),
+    representativeJobId: v.id("jobs"),
+    active: v.boolean(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+  .index("by_groupId", ["groupId"])
+  .index("by_representativeJobId", ["representativeJobId"])
+  .index("by_active", ["active"]),
 });

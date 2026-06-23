@@ -13,6 +13,76 @@ export const getByCompanyId = query({
 });
 
 // Get complete company details, active openings, and match scores
+function getGroupKey(job: {
+  company: string;
+  title: string;
+  location?: string;
+  employmentType?: string;
+  remoteStatus?: string;
+}) {
+  const normCompany = job.company
+    .toLowerCase()
+    .replace(/\b(inc|corp|corporation|technologies|technology|llc|co|ltd|limited|group|systems|solutions)\b/gi, "")
+    .replace(/[^\w\s]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+
+  const normTitle = job.title
+    .toLowerCase()
+    .replace(/\s*[\(\-\[].*?(remote|hybrid|onsite|contract|full\s*time|intern|grad|united\s*states|us|usa|canada|uk|germany|india)[\)\-\]].*/gi, "")
+    .replace(/[^\w\s]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+
+  const normLocation = (job.location || "").toLowerCase().trim().replace(/\s+/g, " ");
+  const normEmploymentType = (job.employmentType || "").toLowerCase().trim();
+  const normRemoteStatus = (job.remoteStatus || "").toLowerCase().trim();
+
+  return `${normCompany}|${normTitle}|${normLocation}|${normEmploymentType}|${normRemoteStatus}`;
+}
+
+function compareGroupOpenings(a: any, b: any) {
+  // 1. Highest Match Score
+  const scoreA = a.match?.matchScore ?? -1;
+  const scoreB = b.match?.matchScore ?? -1;
+  if (scoreB !== scoreA) {
+    return scoreB - scoreA;
+  }
+
+  // 2. Newest Posting
+  const dateA = a.datePosted ?? 0;
+  const dateB = b.datePosted ?? 0;
+  if (dateB !== dateA) {
+    return dateB - dateA;
+  }
+
+  // 3. Highest Salary
+  const salaryA = a.salary?.max ?? a.salary?.min ?? 0;
+  const salaryB = b.salary?.max ?? b.salary?.min ?? 0;
+  if (salaryB !== salaryA) {
+    return salaryB - salaryA;
+  }
+
+  // 4. Most Complete Description
+  const descLenA = a.description?.length ?? 0;
+  const descLenB = b.description?.length ?? 0;
+  if (descLenB !== descLenA) {
+    return descLenB - descLenA;
+  }
+
+  // 5. Verified Link
+  const isHttpsA = (a.url || "").startsWith("https://") ? 1 : 0;
+  const isHttpsB = (b.url || "").startsWith("https://") ? 1 : 0;
+  if (isHttpsB !== isHttpsA) {
+    return isHttpsB - isHttpsA;
+  }
+
+  // 6. Most Recently Updated
+  const updatedA = a.updatedAt ?? a.createdAt ?? 0;
+  const updatedB = b.updatedAt ?? b.createdAt ?? 0;
+  return updatedB - updatedA;
+}
+
 export const getCompanyDetails = query({
   args: { 
     companyId: v.id("companies"),
@@ -42,7 +112,7 @@ export const getCompanyDetails = query({
         .unique();
     }
 
-    const jobsWithMatches = [];
+    let jobsWithMatches = [];
     for (const job of openJobs) {
       let match = null;
       if (user) {
@@ -55,10 +125,241 @@ export const getCompanyDetails = query({
       jobsWithMatches.push({ ...job, match: match || undefined });
     }
 
+    // Group the jobs
+    const groupedJobsMap = new Map<string, typeof jobsWithMatches>();
+    for (const job of jobsWithMatches) {
+      const key = getGroupKey(job);
+      if (!groupedJobsMap.has(key)) {
+        groupedJobsMap.set(key, []);
+      }
+      groupedJobsMap.get(key)!.push(job);
+    }
+
+    const groupedJobs = [];
+    for (const [key, openings] of groupedJobsMap.entries()) {
+      openings.sort(compareGroupOpenings);
+      const rep = openings[0];
+
+      let minSalary: number | undefined;
+      let maxSalary: number | undefined;
+      let salaryCurrency: string | undefined;
+      let salaryInterval: string | undefined;
+      for (const op of openings) {
+        if (op.salary) {
+          if (op.salary.min !== undefined) {
+            minSalary = minSalary === undefined ? op.salary.min : Math.min(minSalary, op.salary.min);
+          }
+          if (op.salary.max !== undefined) {
+            maxSalary = maxSalary === undefined ? op.salary.max : Math.max(maxSalary, op.salary.max);
+          }
+          if (op.salary.currency) salaryCurrency = op.salary.currency;
+          if (op.salary.interval) salaryInterval = op.salary.interval;
+        }
+      }
+
+      let newestPostingDate = 0;
+      let oldestPostingDate = Infinity;
+      for (const op of openings) {
+        if (op.datePosted) {
+          newestPostingDate = Math.max(newestPostingDate, op.datePosted);
+          oldestPostingDate = Math.min(oldestPostingDate, op.datePosted);
+        }
+      }
+      if (oldestPostingDate === Infinity) oldestPostingDate = newestPostingDate;
+
+      let maxMatchScore = -1;
+      for (const op of openings) {
+        if (op.match?.matchScore !== undefined) {
+          maxMatchScore = Math.max(maxMatchScore, op.match.matchScore);
+        }
+      }
+
+      groupedJobs.push({
+        ...rep,
+        isGroup: true,
+        groupKey: key,
+        openingsCount: openings.length,
+        minSalary,
+        maxSalary,
+        salaryCurrency,
+        salaryInterval,
+        newestPostingDate,
+        oldestPostingDate,
+        maxMatchScore: maxMatchScore >= 0 ? maxMatchScore : undefined,
+        allOpenings: openings,
+      });
+    }
+
+    // Sort by newest posting date by default for company details page
+    groupedJobs.sort((a, b) => b.newestPostingDate - a.newestPostingDate);
+    jobsWithMatches = groupedJobs;
+
+    let candidateInsights = null;
+    let applicationHistory = [];
+
+    if (user) {
+      // 1. Fetch Application History (Layer 12)
+      const allCompanyJobs = await ctx.db
+        .query("jobs")
+        .withIndex("by_company", (q) => q.eq("company", company.name))
+        .collect();
+      const allJobIds = new Set(allCompanyJobs.map((j) => j._id));
+      const allJobsMap = new Map(allCompanyJobs.map((j) => [j._id, j]));
+
+      const userApps = await ctx.db
+        .query("applications")
+        .withIndex("by_userId", (q) => q.eq("userId", user._id))
+        .collect();
+
+      const companyApps = userApps.filter((app) => allJobIds.has(app.jobId));
+      for (const app of companyApps) {
+        const j = allJobsMap.get(app.jobId);
+        let resumeName = "Default Resume";
+        if (app.resumeVersionId) {
+          const res = await ctx.db.get(app.resumeVersionId);
+          if (res) resumeName = res.fileName;
+        }
+        applicationHistory.push({
+          applicationId: app._id,
+          jobId: app.jobId,
+          jobTitle: j?.title || "Unknown Position",
+          status: app.status,
+          appliedAt: app.appliedAt,
+          callbackStatus: app.callbackStatus || "waiting",
+          resumeName,
+          coverLetter: app.coverLetter || undefined,
+          interviewFeedback: app.interviewFeedback || undefined,
+        });
+      }
+
+      // 2. Fetch Candidate Profile for Candidate Insights (Layer 7) and Career Fit (Layer 15)
+      const profile = await ctx.db
+        .query("candidate_profiles")
+        .withIndex("by_userId", (q) => q.eq("userId", user._id))
+        .unique();
+
+      if (profile && intelligence) {
+        // Flatten candidate skills
+        const candidateSkills = new Set(
+          profile.skills.flatMap((cat) => cat.skills.map((s) => s.toLowerCase().trim()))
+        );
+
+        // Get company skills and technology stack
+        const companyTech = intelligence.technologyStack;
+        const requestedSkillsList = (intelligence.skillsRequested || []).map((s) => s.name);
+        
+        // Merge all company tech stack languages/frameworks/etc.
+        const companySkills = new Set([
+          ...companyTech.languages.map((s) => s.toLowerCase().trim()),
+          ...companyTech.frameworks.map((s) => s.toLowerCase().trim()),
+          ...companyTech.cloudPlatforms.map((s) => s.toLowerCase().trim()),
+          ...companyTech.databases.map((s) => s.toLowerCase().trim()),
+          ...companyTech.aiTechnologies.map((s) => s.toLowerCase().trim()),
+          ...companyTech.infrastructureTools.map((s) => s.toLowerCase().trim()),
+          ...requestedSkillsList.map((s) => s.toLowerCase().trim()),
+        ]);
+
+        const matched = [];
+        const missing = [];
+        
+        // Match them
+        for (const skill of companySkills) {
+          // Find original casing
+          let originalCasing = skill;
+          const findOriginal = (arr: string[]) => arr.find((a) => a.toLowerCase().trim() === skill);
+          const found = findOriginal(companyTech.languages) ||
+                        findOriginal(companyTech.frameworks) ||
+                        findOriginal(companyTech.cloudPlatforms) ||
+                        findOriginal(companyTech.databases) ||
+                        findOriginal(companyTech.aiTechnologies) ||
+                        findOriginal(companyTech.infrastructureTools) ||
+                        (intelligence.skillsRequested || []).find((s) => s.name.toLowerCase().trim() === skill)?.name ||
+                        skill;
+          
+          if (candidateSkills.has(skill)) {
+            matched.push(found);
+          } else {
+            missing.push(found);
+          }
+        }
+
+        // Calculate skill match percentage
+        const totalReqCount = companySkills.size;
+        const skillMatchPercentage = totalReqCount > 0 ? Math.round((matched.length / totalReqCount) * 100) : 100;
+
+        // Generate certification suggestions based on missing skills
+        const certMap: Record<string, string> = {
+          "aws": "AWS Certified Solutions Architect",
+          "gcp": "Google Cloud Certified Professional Cloud Architect",
+          "azure": "Microsoft Certified: Azure Solutions Architect Expert",
+          "kubernetes": "Certified Kubernetes Administrator (CKA)",
+          "docker": "Docker Certified Associate",
+          "python": "PCEP – Certified Entry-Level Python Programmer",
+          "react": "React Nanodegree or Meta Front-End Developer Certificate",
+          "typescript": "TypeScript Professional Certificate",
+          "terraform": "HashiCorp Certified: Terraform Associate",
+        };
+        const certSuggestions = [];
+        for (const s of missing) {
+          const key = s.toLowerCase();
+          if (certMap[key]) certSuggestions.push(certMap[key]);
+        }
+        if (certSuggestions.length === 0) {
+          certSuggestions.push("CompTIA Security+ or Certified ScrumMaster (CSM)");
+        }
+
+        // Generate recommended projects based on missing skills
+        const recommendedProjects = [];
+        if (missing.includes("Go") || missing.includes("GCP")) {
+          recommendedProjects.push("Build a microservices pipeline using Go and deploy to GCP Cloud Run.");
+        }
+        if (missing.includes("React") || missing.includes("TypeScript")) {
+          recommendedProjects.push("Develop a highly responsive portfolio app using Next.js and TypeScript.");
+        }
+        if (missing.includes("PostgreSQL") || missing.includes("Redis")) {
+          recommendedProjects.push("Create a web scraper cache using Redis as buffer and PostgreSQL for persistent storage.");
+        }
+        if (recommendedProjects.length === 0) {
+          recommendedProjects.push("Build a fullstack SaaS dashboard demonstrating horizontal scaling and advanced caching.");
+        }
+
+        // Why work here checklist (Layer 15)
+        const whyWorkHereExplanation = [];
+        if (matched.includes("Python") || matched.includes("React") || matched.includes("AWS")) {
+          const sampleMatch = matched.find(m => ["Python", "React", "AWS"].includes(m));
+          whyWorkHereExplanation.push(`✓ Excellent ${sampleMatch} alignment`);
+        } else if (matched.length > 0) {
+          whyWorkHereExplanation.push(`✓ Excellent ${matched[0]} alignment`);
+        }
+        if (companyTech.aiTechnologies.length > 0 || (intelligence.industry?.toLowerCase() || "").includes("internet") || (intelligence.industry?.toLowerCase() || "").includes("software")) {
+          whyWorkHereExplanation.push("✓ Strong technical ecosystem and stack");
+        }
+        if (intelligence.remoteHiring) {
+          whyWorkHereExplanation.push("✓ Remote opportunities and flexible work status");
+        }
+        whyWorkHereExplanation.push("✓ High learning potential and career growth");
+
+        const missingBulletPoints = missing.slice(0, 3).map((s) => `✗ ${s}`);
+
+        candidateInsights = {
+          strengths: matched.slice(0, 5),
+          weaknesses: missing.slice(0, 5),
+          missingSkills: missing.slice(0, 10),
+          recommendedProjects: recommendedProjects.slice(0, 2),
+          certificationSuggestions: certSuggestions.slice(0, 3),
+          skillMatchPercentage,
+          whyWorkHereExplanation,
+          missingBulletPoints,
+        };
+      }
+    }
+
     return {
       company,
       intelligence: intelligence || undefined,
       openJobs: jobsWithMatches,
+      candidateInsights: candidateInsights || undefined,
+      applicationHistory: applicationHistory.length > 0 ? applicationHistory : undefined,
     };
   },
 });
@@ -197,6 +498,7 @@ export const upsert = mutation({
     publicPrivateStatus: v.string(), // "public" | "private"
     stockTicker: v.optional(v.string()),
     fundingStage: v.optional(v.string()),
+    parentCompany: v.optional(v.string()),
     description: v.optional(v.string()),
     productsServices: v.array(v.string()),
     businessDomains: v.array(v.string()),
@@ -214,6 +516,10 @@ export const upsert = mutation({
     hybridHiring: v.boolean(),
     onsiteHiring: v.boolean(),
     historicalHiringPatterns: v.optional(v.array(v.object({ year: v.number(), openingsCount: v.number() }))),
+    growthRate: v.optional(v.number()),
+    growthIndicator: v.optional(v.string()),
+    remotePercentage: v.optional(v.number()),
+    hybridPercentage: v.optional(v.number()),
 
     // Technology Intelligence
     technologyStack: v.object({
@@ -224,7 +530,11 @@ export const upsert = mutation({
       developerTools: v.array(v.string()),
       aiTechnologies: v.array(v.string()),
       infrastructureTools: v.array(v.string()),
+      mobileStack: v.optional(v.array(v.string())),
+      backendStack: v.optional(v.array(v.string())),
+      frontendStack: v.optional(v.array(v.string())),
     }),
+    engineeringCulture: v.optional(v.string()),
 
     // Role Intelligence
     rolesDistribution: v.object({
@@ -250,6 +560,8 @@ export const upsert = mutation({
     applicationUrlPatterns: v.array(v.string()),
     applicationSuccessValidation: v.optional(v.string()),
     jobFreshnessDays: v.optional(v.number()),
+    resumeParsingStrictness: v.optional(v.string()),
+    knownApplicationFlow: v.optional(v.array(v.string())),
 
     // Interview Intelligence
     interviewStages: v.array(v.string()),
@@ -259,6 +571,56 @@ export const upsert = mutation({
     codingExpectations: v.optional(v.string()),
     systemDesignExpectations: v.optional(v.string()),
     estimatedInterviewDifficulty: v.string(),
+    typicalRounds: v.optional(v.number()),
+    codingRounds: v.optional(v.number()),
+    behavioralRounds: v.optional(v.number()),
+    systemDesignRounds: v.optional(v.number()),
+    oaProvider: v.optional(v.string()),
+    preparationTips: v.optional(v.array(v.string())),
+
+    // Compensation Intelligence
+    compensation: v.optional(v.object({
+      internSalary: v.optional(v.string()),
+      newGradSalary: v.optional(v.string()),
+      seniorSalary: v.optional(v.string()),
+      bonus: v.optional(v.string()),
+      rsus: v.optional(v.string()),
+      signingBonus: v.optional(v.string()),
+      locationDifferences: v.optional(v.string()),
+      salarySource: v.optional(v.string()),
+    })),
+
+    // Company Health
+    funding: v.optional(v.string()),
+    ipoStatus: v.optional(v.string()),
+    valuation: v.optional(v.string()),
+    revenue: v.optional(v.string()),
+    layoffs: v.optional(v.string()),
+    hiringFreeze: v.optional(v.boolean()),
+    acquisitions: v.optional(v.array(v.string())),
+    expansionPlans: v.optional(v.string()),
+
+    // Job Quality
+    jobQuality: v.optional(v.object({
+      overallScore: v.number(),
+      remoteFlexibility: v.string(),
+      salaryTransparency: v.string(),
+      responseRate: v.string(),
+      postingFreshness: v.string(),
+      postingQuality: v.string(),
+      duplicateFrequency: v.string(),
+      expiredFrequency: v.string(),
+      recruiterResponsiveness: v.string()
+    })),
+
+    // AI Summary
+    whyWorkHere: v.optional(v.array(v.string())),
+
+    // Timeline
+    timeline: v.optional(v.array(v.object({
+      year: v.number(),
+      event: v.string()
+    }))),
 
     // Company Analytics
     analytics: v.object({
