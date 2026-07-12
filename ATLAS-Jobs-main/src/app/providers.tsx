@@ -12,9 +12,19 @@ export default function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {
     initViewportHeightFix();
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js')
-        .then((reg) => console.log('Service worker registered successfully:', reg.scope))
-        .catch((err) => console.error('Service worker registration failed:', err));
+      if (process.env.NODE_ENV === 'production') {
+        navigator.serviceWorker.register('/sw.js')
+          .then((reg) => console.log('Service worker registered successfully:', reg.scope))
+          .catch((err) => console.error('Service worker registration failed:', err));
+      } else {
+        // Automatically unregister service workers in development to avoid HMR reload loops
+        navigator.serviceWorker.getRegistrations().then((registrations) => {
+          for (const registration of registrations) {
+            registration.unregister();
+            console.log('Dev Mode: Unregistered active service worker to prevent HMR caching conflicts');
+          }
+        });
+      }
     }
   }, []);
 
