@@ -452,7 +452,7 @@ export default function FitAnalysisModal({
                 <div>
                   <p className="text-[10px] text-cyan-400 font-mono uppercase tracking-wider mb-2 font-bold flex items-center gap-1">
                     Transferable Skills
-                    <HelpCircle className="w-3 h-3 text-white/20 hover:text-white/40 cursor-help" title="MySQL transfers to requested PostgreSQL" />
+                    <span title="MySQL transfers to requested PostgreSQL"><HelpCircle className="w-3 h-3 text-white/20 hover:text-white/40 cursor-help" /></span>
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {match.skillsComparison.transferable.map(t => (

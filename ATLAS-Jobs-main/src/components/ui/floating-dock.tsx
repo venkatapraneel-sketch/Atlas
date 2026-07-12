@@ -83,7 +83,7 @@ const FloatingDockMobile = ({
                 <Link
                   href={item.href}
                   key={item.title}
-                  className="flex h-10 w-24 items-center justify-center rounded-full bg-black/90 dark:bg-black/95 border border-white/[0.08]"
+                  className="flex h-10 w-24 items-center justify-center rounded-full bg-white/20 dark:bg-white/[0.06] border border-white/30 dark:border-white/[0.08] backdrop-blur-sm shadow-[2px_2px_4px_rgba(0,0,0,0.03)] transition-all duration-200"
                 >
                   <div className="flex items-center justify-center">{item.icon}</div>
                 </Link>
@@ -94,7 +94,7 @@ const FloatingDockMobile = ({
       </AnimatePresence>
       <button
         onClick={() => setOpen(!open)}
-        className="flex h-10 w-10 items-center justify-center rounded-full bg-black/90 dark:bg-black/95 border border-white/[0.08] shadow-lg shadow-black/40"
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 dark:bg-white/[0.06] border border-white/30 dark:border-white/[0.08] shadow-lg transition-all duration-200"
       >
         <IconLayoutNavbarCollapse className="h-5 w-5 text-neutral-500 dark:text-neutral-400" />
       </button>
@@ -113,119 +113,71 @@ const FloatingDockDesktop = ({
 }) => {
   const mouseX = useMotionValue(Infinity);
   return (
-    <motion.div
-      onMouseMove={(e) => mouseX.set(e.pageX)}
-      onMouseLeave={() => mouseX.set(Infinity)}
-      className={cn(
-        "mx-auto hidden h-16 gap-4 rounded-2xl bg-black/90 px-4 md:flex border border-white/[0.08] shadow-lg shadow-black/40",
-        position === "bottom" ? "items-end pb-3" : "items-start pt-3",
-        className,
-      )}
-    >
-      {items.map((item) => (
-        <IconContainer mouseX={mouseX} key={item.title} position={position} {...item} />
-      ))}
-    </motion.div>
+    <>
+      {/* Self-contained SVG filter for organic liquid glass warp */}
+      <svg className="hidden" style={{ display: 'none' }}>
+        <defs>
+          <filter id="liquidGlassFilter">
+            <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="3" result="noise" />
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="10" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+      </svg>
+
+      <motion.div
+        onMouseMove={(e) => mouseX.set(e.pageX)}
+        onMouseLeave={() => mouseX.set(Infinity)}
+        className={cn(
+          "mx-auto hidden h-16 px-4 items-center md:flex relative rounded-2xl select-none",
+          className,
+        )}
+      >
+        {/* Warped Liquid Glass Background Layer */}
+        <div 
+          className="absolute inset-0 rounded-2xl premium-glass-dock pointer-events-none"
+          style={{ filter: "url(#liquidGlassFilter)" }}
+        />
+
+        {/* Crisp foreground icons container */}
+        <div className="relative z-10 flex items-center gap-4">
+          {items.map((item) => (
+            <IconContainer mouseX={mouseX} key={item.title} position={position} {...item} />
+          ))}
+        </div>
+      </motion.div>
+    </>
   );
 };
 
 function IconContainer({
-  mouseX,
   title,
   icon,
   href,
   position = "top",
 }: {
-  mouseX: MotionValue;
+  mouseX?: any;
   title: string;
   icon: React.ReactNode;
   href: string;
   position?: "top" | "bottom";
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  const distance = useTransform(mouseX, (val) => {
-    const bounds = ref.current?.getBoundingClientRect() ?? { x: 0, width: 0 };
-
-    return val - bounds.x - bounds.width / 2;
-  });
-
-  // Calculate multiplier based on title length
-  const charCount = title.length;
-  let multiplier = 1.0;
-  if (charCount > 10) {
-    multiplier = 1.9;
-  } else if (charCount > 7) {
-    multiplier = 1.5;
-  } else if (charCount > 4) {
-    multiplier = 1.3;
-  }
-
-  const widthTransform = useTransform(distance, [-150, 0, 150], [40 * multiplier, 80 * multiplier, 40 * multiplier]);
-  const heightTransform = useTransform(distance, [-150, 0, 150], [40, 80, 40]);
-
-  const widthTransformIcon = useTransform(distance, [-150, 0, 150], [24 * multiplier, 48 * multiplier, 24 * multiplier]);
-  const heightTransformIcon = useTransform(
-    distance,
-    [-150, 0, 150],
-    [24, 48, 24],
-  );
-
-  const width = useSpring(widthTransform, {
-    mass: 0.1,
-    stiffness: 150,
-    damping: 12,
-  });
-  const height = useSpring(heightTransform, {
-    mass: 0.1,
-    stiffness: 150,
-    damping: 12,
-  });
-
-  const widthIcon = useSpring(widthTransformIcon, {
-    mass: 0.1,
-    stiffness: 150,
-    damping: 12,
-  });
-  const heightIcon = useSpring(heightTransformIcon, {
-    mass: 0.1,
-    stiffness: 150,
-    damping: 12,
-  });
-
-  const [hovered, setHovered] = useState(false);
-
   return (
     <Link href={href} className="block">
-      <motion.div
-        ref={ref}
-        style={{ width, height }}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        className="relative flex items-center justify-center rounded-full bg-neutral-950 border border-white/[0.08] hover:border-white/[0.18] transition-colors"
-      >
-        <AnimatePresence>
-          {hovered && (
-            <motion.div
-              initial={position === "bottom" ? { opacity: 0, y: 10, x: "-50%" } : { opacity: 0, y: -10, x: "-50%" }}
-              animate={{ opacity: 1, y: 0, x: "-50%" }}
-              exit={position === "bottom" ? { opacity: 0, y: 2, x: "-50%" } : { opacity: 0, y: -2, x: "-50%" }}
-              className={cn(
-                "absolute left-1/2 w-fit rounded-md border border-white/[0.08] bg-black px-2 py-0.5 text-xs whitespace-pre text-neutral-300 shadow-md z-50",
-                position === "bottom" ? "-top-8" : "-bottom-8"
-              )}
-            >
-              {title}
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <motion.div
-          style={{ width: widthIcon, height: heightIcon }}
-          className="flex items-center justify-center select-none"
-        >
+      <div className="dock-item group relative">
+        {/* Tooltip (Tailwind-native transitions) */}
+        <div className={cn(
+          "absolute left-1/2 w-fit rounded-md border border-neutral-200 dark:border-white/[0.06] bg-white/90 dark:bg-[#0c0c0c]/90 px-2 py-0.5 text-[10px] font-mono whitespace-pre text-neutral-800 dark:text-neutral-300 shadow-md backdrop-blur-sm z-50 pointer-events-none -translate-x-1/2 transition-all duration-200 ease-out opacity-0 group-hover:opacity-100",
+          position === "bottom" 
+            ? "top-full mt-2 translate-y-1 group-hover:translate-y-0" 
+            : "bottom-full mb-2 -translate-y-1 group-hover:translate-y-0"
+        )}>
+          {title}
+        </div>
+        {/* Icon wrapper */}
+        <div className="dock-icon-wrapper">
           {icon}
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
     </Link>
   );
 }

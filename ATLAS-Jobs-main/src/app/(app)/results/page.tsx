@@ -53,7 +53,7 @@ function ResultsPageContent() {
   // Saved / bookmarked jobs sync
   const savedJobIds = (useQuery(api.jobs.getSavedIds, { userId: userId ?? '' }) ?? []) as string[]
   const savedJobsDetails = useQuery(api.jobs.listSavedJobs, { userId: userId ?? '' })
-  const savedJobsList = savedJobsDetails ?? []
+  const savedJobsList = (savedJobsDetails ?? []) as any[]
   const saveJob = useMutation(api.jobs.saveJob)
   const unsaveJob = useMutation(api.jobs.unsaveJob)
 
@@ -62,6 +62,18 @@ function ResultsPageContent() {
 
   // Unified Board Employment Type Filters (manual facet)
   const [selectedEmploymentTypes, setSelectedEmploymentTypes] = useState<Set<string>>(new Set(['All']))
+
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark')
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const checkTheme = () => {
+      setTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+    }
+    const observer = new MutationObserver(checkTheme)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    checkTheme()
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     if (tabParam === 'saved') {
@@ -376,15 +388,15 @@ function ResultsPageContent() {
     }
 
     return (
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-4 border border-white/[0.04] bg-white/[0.01] rounded-2xl mb-4">
-        <span className="text-xs text-white/45 font-mono">
-          Page <span className="text-white font-bold">{currentPage}</span> of <span className="text-white font-bold">{totalPages}</span> &mdash; <span className="text-[#5b73ff] font-bold">{totalCount.toLocaleString()}</span> listings
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-4 border border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-white/[0.01] rounded-2xl mb-4">
+        <span className="text-xs text-slate-500 dark:text-white/45 font-mono">
+          Page <span className="text-slate-800 dark:text-white font-bold">{currentPage}</span> of <span className="text-slate-800 dark:text-white font-bold">{totalPages}</span> &mdash; <span className="text-[#5b73ff] font-bold">{totalCount.toLocaleString()}</span> listings
         </span>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-white/[0.05] text-slate-500 dark:text-white/50 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -395,13 +407,13 @@ function ResultsPageContent() {
                 onClick={() => setCurrentPage(1)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === 1
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 1
               </button>
-              {startPage > 2 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              {startPage > 2 && <span className="text-slate-400 dark:text-white/30 text-xs px-1 font-mono">...</span>}
             </>
           )}
 
@@ -413,8 +425,8 @@ function ResultsPageContent() {
                 onClick={() => setCurrentPage(pageNum)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === pageNum
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 {pageNum}
@@ -424,13 +436,13 @@ function ResultsPageContent() {
 
           {endPage < totalPages && (
             <>
-              {endPage < totalPages - 1 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              {endPage < totalPages - 1 && <span className="text-slate-400 dark:text-white/30 text-xs px-1 font-mono">...</span>}
               <button
                 onClick={() => setCurrentPage(totalPages)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === totalPages
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 {totalPages}
@@ -441,7 +453,7 @@ function ResultsPageContent() {
           <button
             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-white/[0.05] text-slate-500 dark:text-white/50 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -464,18 +476,18 @@ function ResultsPageContent() {
     }
 
     return (
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-4 px-6 border border-white/[0.04] bg-white/[0.01] rounded-2xl backdrop-blur-md mt-6">
-        <span className="text-xs text-white/35 font-mono">
-          Showing <span className="text-white/70 font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> to{" "}
-          <span className="text-white/70 font-semibold">{Math.min(currentPage * ITEMS_PER_PAGE, totalCount)}</span> of{" "}
-          <span className="text-white/70 font-semibold">{totalCount}</span> results
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-4 px-6 border border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-white/[0.01] rounded-2xl backdrop-blur-md mt-6">
+        <span className="text-xs text-slate-500 dark:text-white/35 font-mono">
+          Showing <span className="text-slate-700 dark:text-white/70 font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> to{" "}
+          <span className="text-slate-700 dark:text-white/70 font-semibold">{Math.min(currentPage * ITEMS_PER_PAGE, totalCount)}</span> of{" "}
+          <span className="text-slate-700 dark:text-white/70 font-semibold">{totalCount}</span> results
         </span>
 
         <div className="flex items-center gap-1">
           <button
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-white/[0.05] text-slate-500 dark:text-white/50 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -486,13 +498,13 @@ function ResultsPageContent() {
                 onClick={() => setCurrentPage(1)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === 1
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 1
               </button>
-              {startPage > 2 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              {startPage > 2 && <span className="text-slate-400 dark:text-white/30 text-xs px-1 font-mono">...</span>}
             </>
           )}
 
@@ -504,8 +516,8 @@ function ResultsPageContent() {
                 onClick={() => setCurrentPage(pageNum)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === pageNum
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 {pageNum}
@@ -515,13 +527,13 @@ function ResultsPageContent() {
 
           {endPage < totalPages && (
             <>
-              {endPage < totalPages - 1 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              {endPage < totalPages - 1 && <span className="text-slate-400 dark:text-white/30 text-xs px-1 font-mono">...</span>}
               <button
                 onClick={() => setCurrentPage(totalPages)}
                 className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
                   currentPage === totalPages
-                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
-                    : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                    ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-[#5b73ff] dark:text-white font-bold"
+                    : "text-slate-500 dark:text-white/45 hover:text-slate-800 dark:hover:text-white/80 border border-transparent hover:bg-slate-100 dark:hover:bg-white/[0.02]"
                 }`}
               >
                 {totalPages}
@@ -532,7 +544,7 @@ function ResultsPageContent() {
           <button
             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-white/[0.05] text-slate-500 dark:text-white/50 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -556,8 +568,8 @@ function ResultsPageContent() {
           suppressHydrationWarning={true}
           className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans relative ${
             activeTab === 'opportunities' 
-              ? 'font-bold text-white border-b-2 border-[#5b73ff]' 
-              : 'font-semibold text-white/40 hover:text-white/70'
+              ? 'font-bold text-slate-900 dark:text-white border-b-2 border-[#5b73ff]' 
+              : 'font-semibold text-slate-400 dark:text-white/40 hover:text-slate-600 dark:hover:text-white/70'
           }`}
         >
           Opportunities
@@ -569,8 +581,8 @@ function ResultsPageContent() {
           suppressHydrationWarning={true}
           className={`text-sm pb-3 -mb-[2px] cursor-pointer transition-all font-sans relative ${
             activeTab === 'saved' 
-              ? 'font-bold text-white border-b-2 border-[#5b73ff]' 
-              : 'font-semibold text-white/40 hover:text-white/70'
+              ? 'font-bold text-slate-900 dark:text-white border-b-2 border-[#5b73ff]' 
+              : 'font-semibold text-slate-400 dark:text-white/40 hover:text-slate-600 dark:hover:text-white/70'
           }`}
         >
           Saved Jobs
@@ -580,10 +592,10 @@ function ResultsPageContent() {
       {/* Header Panel */}
       <div className="results-header flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 mt-6">
         <div>
-          <h1 className="font-display text-3xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight bg-gradient-to-r from-neutral-900 to-neutral-700 dark:from-white dark:to-white/70 bg-clip-text text-transparent">
             {activeTab === 'saved' ? 'Saved Jobs' : 'Opportunities'}
           </h1>
-          <p className="text-white/40 text-xs mt-1 font-mono">
+          <p className="text-slate-500 dark:text-white/40 text-xs mt-1 font-mono">
             {totalCount} listings · Sorted by best resume match
           </p>
         </div>
@@ -618,19 +630,19 @@ function ResultsPageContent() {
           <button 
             onClick={() => window.location.reload()}
             suppressHydrationWarning={true}
-            className="flex items-center gap-1.5 px-4 py-2.5 border border-white/[0.07] rounded-xl text-white/80 bg-white/[0.02] hover:bg-white/[0.06] active:scale-95 transition-all font-semibold text-xs shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2.5 border border-slate-200 dark:border-white/[0.07] rounded-xl text-slate-700 dark:text-white/80 bg-slate-50 dark:bg-white/[0.02] hover:bg-slate-100 dark:hover:bg-white/[0.06] active:scale-95 transition-all font-semibold text-xs shadow-sm cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-white/40" />
+            <RefreshCw className="w-3.5 h-3.5 text-slate-400 dark:text-white/40" />
             Refresh
           </button>
 
           <button
             onClick={() => setShowFilters(p => !p)}
             suppressHydrationWarning={true}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs border font-medium active:scale-95
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs border font-medium active:scale-95 cursor-pointer
                         transition-all ${showFilters
                           ? 'border-[#5b73ff]/30 text-[#5b73ff] bg-[#5b73ff]/10 shadow-[0_0_15px_rgba(91,115,255,0.15)]'
-                          : 'border-white/[0.07] text-white/45 hover:border-white/15'
+                          : 'border-slate-200 dark:border-white/[0.07] text-slate-500 dark:text-white/45 hover:border-slate-300 dark:hover:border-white/15'
                         }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -638,14 +650,14 @@ function ResultsPageContent() {
           </button>
 
           {/* Sort selection */}
-          <div className="flex items-center bg-white/[0.02] border border-white/[0.07] rounded-xl overflow-hidden p-0.5">
+          <div className="flex items-center bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.07] rounded-xl overflow-hidden p-0.5">
             {(['match', 'newest', 'company'] as const).map(s => (
               <button
                 key={s}
                 onClick={() => setSortBy(s)}
                 suppressHydrationWarning={true}
                 className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all capitalize cursor-pointer ${
-                  sortBy === s ? 'bg-[#5b73ff] text-white shadow-md shadow-[#5b73ff]/20' : 'text-white/40 hover:text-white/70'
+                  sortBy === s ? 'bg-[#5b73ff] text-white shadow-md shadow-[#5b73ff]/20' : 'text-slate-400 dark:text-white/40 hover:text-slate-600 dark:hover:text-white/70'
                 }`}
               >
                 {s === 'match' ? 'Match Fit' : s === 'newest' ? 'Newest' : 'Company'}
@@ -656,77 +668,77 @@ function ResultsPageContent() {
       </div>
 
       {/* 2. Wave Countdown Banner */}
-      <div className="bg-[#120f0a] border border-[#f59e0b]/20 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 shadow-lg shadow-[#f59e0b]/5 backdrop-blur-md">
+      <div className="bg-amber-500/10 dark:bg-[#120f0a] border border-amber-500/20 dark:border-[#f59e0b]/20 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 shadow-lg shadow-amber-500/5 dark:shadow-[#f59e0b]/5 backdrop-blur-md">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#f59e0b]/10 flex items-center justify-center border border-[#f59e0b]/20 text-[#f59e0b] shrink-0 animate-pulse">
+          <div className="w-8 h-8 rounded-lg bg-amber-500/20 dark:bg-[#f59e0b]/10 flex items-center justify-center border border-amber-500/30 dark:border-[#f59e0b]/20 text-amber-700 dark:text-[#f59e0b] shrink-0 animate-pulse">
             <Clock className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-white leading-none">Automated Sync System</h4>
-            <p className="text-[10px] text-white/40 font-mono mt-1">Fetching live roles directly from 170,000+ career sites</p>
+            <h4 className="text-xs font-bold text-amber-950 dark:text-white leading-none">Automated Sync System</h4>
+            <p className="text-[10px] text-amber-800/60 dark:text-white/40 font-mono mt-1">Fetching live roles directly from 170,000+ career sites</p>
           </div>
         </div>
-        <div className="flex items-center gap-3.5 bg-black/40 border border-white/[0.04] px-4 py-2 rounded-xl">
-          <span className="text-white/50 text-[10px] font-mono tracking-wider font-bold">NEXT PIPELINE RUN:</span>
+        <div className="flex items-center gap-3.5 bg-amber-500/5 dark:bg-black/40 border border-amber-500/10 dark:border-white/[0.04] px-4 py-2 rounded-xl">
+          <span className="text-amber-800/70 dark:text-white/50 text-[10px] font-mono tracking-wider font-bold">NEXT PIPELINE RUN:</span>
           <div className="flex items-center gap-1.5 font-mono text-xs">
-            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.hours.toString().padStart(2, '0')}</span>
-            <span className="text-[9px] text-white/30 font-sans font-bold">H</span>
-            <span className="text-white/20">:</span>
-            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.minutes.toString().padStart(2, '0')}</span>
-            <span className="text-[9px] text-white/30 font-sans font-bold">M</span>
-            <span className="text-white/20">:</span>
-            <span className="bg-white/5 text-[#f59e0b] px-2 py-0.5 rounded border border-white/[0.05] font-bold">{timeRemaining.seconds.toString().padStart(2, '0')}</span>
-            <span className="text-[9px] text-white/30 font-sans font-bold">S</span>
+            <span className="bg-amber-500/15 dark:bg-white/5 text-amber-700 dark:text-[#f59e0b] px-2 py-0.5 rounded border border-amber-500/20 dark:border-white/[0.05] font-bold">{timeRemaining.hours.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-amber-800/50 dark:text-white/30 font-sans font-bold">H</span>
+            <span className="text-amber-800/20 dark:text-white/20">:</span>
+            <span className="bg-amber-500/15 dark:bg-white/5 text-amber-700 dark:text-[#f59e0b] px-2 py-0.5 rounded border border-amber-500/20 dark:border-white/[0.05] font-bold">{timeRemaining.minutes.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-amber-800/50 dark:text-white/30 font-sans font-bold">M</span>
+            <span className="text-amber-800/20 dark:text-white/20">:</span>
+            <span className="bg-amber-500/15 dark:bg-white/5 text-amber-700 dark:text-[#f59e0b] px-2 py-0.5 rounded border border-amber-500/20 dark:border-white/[0.05] font-bold">{timeRemaining.seconds.toString().padStart(2, '0')}</span>
+            <span className="text-[9px] text-amber-800/50 dark:text-white/30 font-sans font-bold">S</span>
           </div>
         </div>
       </div>
 
       {/* 3. How This Board Works Box */}
-      <div className="bg-gradient-to-br from-[#0c0c0e]/80 to-[#08080a]/90 border border-white/[0.05] rounded-2xl p-6 mb-6 shadow-xl backdrop-blur-xl relative overflow-hidden group">
+      <div className="bg-gradient-to-br from-slate-50 to-slate-100/50 dark:from-[#0c0c0e]/80 dark:to-[#08080a]/90 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 mb-6 shadow-xl backdrop-blur-xl relative overflow-hidden group">
         <div className="absolute top-0 right-0 w-80 h-80 bg-[#5b73ff]/2 rounded-full blur-3xl pointer-events-none -z-10" />
         <div className="flex items-center gap-2 mb-3">
-          <div className="w-6 h-6 rounded-lg bg-white/5 flex items-center justify-center border border-white/10">
-            <Info className="w-3.5 h-3.5 text-white/60" />
+          <div className="w-6 h-6 rounded-lg bg-slate-200/50 dark:bg-white/5 flex items-center justify-center border border-slate-300 dark:border-white/10">
+            <Info className="w-3.5 h-3.5 text-slate-600 dark:text-white/60" />
           </div>
-          <h3 className="font-bold text-sm text-white tracking-tight">System Architecture Overview</h3>
+          <h3 className="font-bold text-sm text-slate-900 dark:text-white tracking-tight">System Architecture Overview</h3>
         </div>
-        <p className="text-white/50 text-xs leading-relaxed mb-6 font-light max-w-4xl">
+        <p className="text-slate-500 dark:text-white/50 text-xs leading-relaxed mb-6 font-light max-w-4xl">
           ATLAS bypasses aggregators to communicate directly with underlying ATS APIs. We normalize job requirements (experience, salary, visa, skills) using lightweight classification engines, generating direct compatibility scores for your profile.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6 border-b border-white/[0.05] pb-6">
-          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6 border-b border-slate-200 dark:border-white/[0.05] pb-6">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-white/[0.03] bg-white dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 transition-colors">
             <div className="w-9 h-9 bg-purple-500/10 rounded-xl border border-purple-500/20 flex items-center justify-center shrink-0 text-[#a78bfa]">
               <Clock className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">Continuous Syncing</h4>
-              <p className="text-[11px] text-white/40 leading-normal font-light">New jobs gathered 6x daily from Greenhouse, Lever, Ashby, Workday</p>
+              <h4 className="font-bold text-xs text-slate-800 dark:text-white/80 mb-0.5">Continuous Syncing</h4>
+              <p className="text-[11px] text-slate-500 dark:text-white/40 leading-normal font-light">New jobs gathered 6x daily from Greenhouse, Lever, Ashby, Workday</p>
             </div>
           </div>
 
-          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-white/[0.03] bg-white dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 transition-colors">
             <div className="w-9 h-9 bg-emerald-500/10 rounded-xl border border-emerald-500/20 flex items-center justify-center shrink-0 text-[#00c781]">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">Clean Application Links</h4>
-              <p className="text-[11px] text-white/40 leading-normal font-light">Direct connection to target company hiring queues — zero trackers</p>
+              <h4 className="font-bold text-xs text-slate-800 dark:text-white/80 mb-0.5">Clean Application Links</h4>
+              <p className="text-[11px] text-slate-500 dark:text-white/40 leading-normal font-light">Direct connection to target company hiring queues — zero trackers</p>
             </div>
           </div>
 
-          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-white/[0.03] bg-white/[0.01] hover:border-white/10 transition-colors">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-white/[0.03] bg-white dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 transition-colors">
             <div className="w-9 h-9 bg-blue-500/10 rounded-xl border border-blue-500/20 flex items-center justify-center shrink-0 text-[#3b82f6]">
               <Bell className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-white/80 mb-0.5">Compatibility Matrix</h4>
-              <p className="text-[11px] text-white/40 leading-normal font-light">Automated breakdown comparing skills, projects, and degree targets</p>
+              <h4 className="font-bold text-xs text-slate-800 dark:text-white/80 mb-0.5">Compatibility Matrix</h4>
+              <p className="text-[11px] text-slate-500 dark:text-white/40 leading-normal font-light">Automated breakdown comparing skills, projects, and degree targets</p>
             </div>
           </div>
         </div>
 
-        <div className="text-[10px] text-white/25 font-semibold font-mono tracking-wide">
+        <div className="text-[10px] text-slate-400 dark:text-white/25 font-semibold font-mono tracking-wide">
           Supported Platforms: Greenhouse, Lever, Ashby, Workday, iCIMS, SmartRecruiters, Bullhorn, Avature, Dayforce.
         </div>
       </div>
@@ -736,16 +748,16 @@ function ResultsPageContent() {
         
         {/* Faceted Filters Sidebar */}
         {showFilters && (
-          <aside className="w-full lg:w-60 flex-shrink-0 space-y-6 bg-[#0c0c0e]/80 border border-white/[0.06] p-5 rounded-2xl backdrop-blur-xl shadow-xl relative overflow-hidden">
+          <aside className="w-full lg:w-60 flex-shrink-0 space-y-6 bg-white dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] p-5 rounded-2xl backdrop-blur-xl shadow-xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-[#5b73ff]/2 rounded-full blur-2xl pointer-events-none -z-10" />
             
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.05]">
-              <h3 className="text-xs font-bold font-mono text-white/50 uppercase tracking-wider">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/[0.05]">
+              <h3 className="text-xs font-bold font-mono text-slate-500 dark:text-white/50 uppercase tracking-wider">
                 Faceted Filters
               </h3>
               <button
                 onClick={clearAllFilters}
-                className="flex items-center gap-1 text-[10px] text-white/30 hover:text-[#ff4545] transition-colors font-mono cursor-pointer active:scale-95"
+                className="flex items-center gap-1 text-[10px] text-slate-400 dark:text-white/30 hover:text-[#ff4545] transition-colors font-mono cursor-pointer active:scale-95"
               >
                 <Trash2 className="w-3 h-3" />
                 Clear All
@@ -754,24 +766,24 @@ function ResultsPageContent() {
 
             {/* Search Input */}
             <div>
-              <label className="block text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-2 font-bold">
+              <label className="block text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-2 font-bold">
                 Search Roles
               </label>
               <div className="relative focus-within:shadow-[0_0_15px_rgba(91,115,255,0.1)] rounded-xl transition-all">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-white/20" />
                 <input
                   type="text"
                   placeholder="Title, company..."
                   value={filters.search}
                   onChange={e => setFilters(prev => ({ ...prev, search: e.target.value }))}
-                  className="w-full bg-white/[0.02] border border-white/[0.07] rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-white/25 focus:border-[#5b73ff]/50 focus:outline-none transition-colors font-sans"
+                  className="w-full bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.07] rounded-xl pl-9 pr-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-white/25 focus:border-[#5b73ff]/50 focus:outline-none transition-colors font-sans"
                 />
               </div>
             </div>
 
             {/* Role Type Pills */}
             <div>
-              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+              <p className="text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Role Type
               </p>
               <div className="space-y-1.5">
@@ -783,11 +795,11 @@ function ResultsPageContent() {
                       onClick={() => toggleEmploymentFilter(type)}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98] ${
                         active
-                          ? 'border-[#5b73ff]/40 bg-[#5b73ff]/10 text-white font-bold'
-                          : 'border-white/[0.04] text-white/40 hover:border-white/10 bg-white/[0.01] hover:text-white/60'
+                          ? 'border-[#5b73ff]/40 bg-[#5b73ff]/10 text-[#5b73ff] dark:text-white font-bold'
+                          : 'border-slate-200 dark:border-white/[0.04] text-slate-500 dark:text-white/40 hover:border-slate-300 dark:hover:border-white/10 bg-slate-50/50 dark:bg-white/[0.01] hover:text-slate-700 dark:hover:text-white/60'
                       }`}
                     >
-                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${active ? 'bg-[#5b73ff] shadow-[0_0_8px_#5b73ff]' : 'bg-white/20'}`} />
+                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${active ? 'bg-[#5b73ff] shadow-[0_0_8px_#5b73ff]' : 'bg-slate-300 dark:bg-white/20'}`} />
                       <span>{type}</span>
                     </button>
                   )
@@ -797,7 +809,7 @@ function ResultsPageContent() {
 
             {/* Remote Status */}
             <div>
-              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+              <p className="text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Work Type
               </p>
               <div className="space-y-1.5">
@@ -810,13 +822,13 @@ function ResultsPageContent() {
                       onClick={() => toggleFilter('remoteStatus', r)}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]`}
                       style={{
-                        borderColor: active ? `${colors[r]}40` : 'rgba(255,255,255,0.04)',
-                        backgroundColor: active ? `${colors[r]}10` : 'rgba(255,255,255,0.01)',
-                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        borderColor: active ? `${colors[r]}40` : (theme === 'light' ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)'),
+                        backgroundColor: active ? `${colors[r]}10` : (theme === 'light' ? 'rgba(0,0,0,0.01)' : 'rgba(255,255,255,0.01)'),
+                        color: active ? (theme === 'light' ? '#0f172a' : '#ffffff') : (theme === 'light' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.4)'),
                         fontWeight: active ? 'bold' : 'normal'
                       }}
                     >
-                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? colors[r] : 'rgba(255,255,255,0.2)' }} />
+                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? colors[r] : (theme === 'light' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.2)') }} />
                       <span className="capitalize">{r}</span>
                     </button>
                   )
@@ -826,7 +838,7 @@ function ResultsPageContent() {
 
             {/* ATS Platforms */}
             <div>
-              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+              <p className="text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 ATS Platform
               </p>
               <div className="space-y-1.5">
@@ -839,14 +851,14 @@ function ResultsPageContent() {
                       onClick={() => toggleFilter('atsPlatform', p)}
                       className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]"
                       style={{
-                        background: active ? `${colors[p]}10` : 'rgba(255,255,255,0.01)',
-                        borderColor: active ? `${colors[p]}35` : 'rgba(255,255,255,0.04)',
-                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        background: active ? `${colors[p]}10` : (theme === 'light' ? 'rgba(0,0,0,0.01)' : 'rgba(255,255,255,0.01)'),
+                        borderColor: active ? `${colors[p]}35` : (theme === 'light' ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)'),
+                        color: active ? (theme === 'light' ? '#0f172a' : '#ffffff') : (theme === 'light' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.4)'),
                         fontWeight: active ? 'bold' : 'normal'
                       }}
                     >
                       <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" 
-                           style={{ background: active ? colors[p] : 'rgba(255,255,255,0.2)' }} />
+                           style={{ background: active ? colors[p] : (theme === 'light' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.2)') }} />
                       <span className="capitalize">{p}</span>
                      </button>
                   )
@@ -856,7 +868,7 @@ function ResultsPageContent() {
 
             {/* Discipline Category */}
             <div>
-              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+              <p className="text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Discipline
               </p>
               <div className="space-y-1.5">
@@ -884,13 +896,13 @@ function ResultsPageContent() {
                       onClick={() => toggleDisciplineFilter(d)}
                       className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98]"
                       style={{
-                        borderColor: active ? `${color}40` : 'rgba(255,255,255,0.04)',
-                        backgroundColor: active ? `${color}10` : 'rgba(255,255,255,0.01)',
-                        color: active ? '#ffffff' : 'rgba(255,255,255,0.4)',
+                        borderColor: active ? `${color}40` : (theme === 'light' ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)'),
+                        backgroundColor: active ? `${color}10` : (theme === 'light' ? 'rgba(0,0,0,0.01)' : 'rgba(255,255,255,0.01)'),
+                        color: active ? (theme === 'light' ? '#0f172a' : '#ffffff') : (theme === 'light' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.4)'),
                         fontWeight: active ? 'bold' : 'normal'
                       }}
                     >
-                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? color : 'rgba(255,255,255,0.2)' }} />
+                      <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: active ? color : (theme === 'light' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.2)') }} />
                       <span className="truncate">{d.replace('Engineering', 'Eng')}</span>
                     </button>
                   )
@@ -900,7 +912,7 @@ function ResultsPageContent() {
 
             {/* Visa Sponsorship Filter */}
             <div>
-              <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
+              <p className="text-[10px] text-slate-500 dark:text-white/35 font-mono uppercase tracking-[0.12em] mb-3 font-bold">
                 Visa Sponsorship
               </p>
               <div className="space-y-1.5">
@@ -908,8 +920,8 @@ function ResultsPageContent() {
                   onClick={() => setFilters(prev => ({ ...prev, sponsorsVisa: prev.sponsorsVisa === true ? null : true }))}
                   className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all text-left border cursor-pointer active:scale-[0.98] ${
                     filters.sponsorsVisa === true
-                      ? 'border-[#10b981]/40 bg-[#10b981]/10 text-white font-bold'
-                      : 'border-white/[0.04] text-white/40 hover:border-white/10 bg-white/[0.01]'
+                      ? 'border-[#10b981]/40 bg-[#10b981]/10 text-[#10b981] dark:text-white font-bold'
+                      : 'border-slate-200 dark:border-white/[0.04] text-slate-500 dark:text-white/40 hover:border-slate-300 dark:hover:border-white/10 bg-slate-50/50 dark:bg-white/[0.01]'
                   }`}
                 >
                   <span className="text-sm">🛂</span>
@@ -930,27 +942,27 @@ function ResultsPageContent() {
           {isLoading ? (
             // Skeleton Loading States
             Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="bg-[#0c0c0e]/80 border border-white/[0.05] p-6 rounded-2xl space-y-4 animate-pulse">
+              <div key={i} className="bg-white dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.05] p-6 rounded-2xl space-y-4 animate-pulse">
                 <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 bg-white/5 rounded-xl border border-white/5" />
+                  <div className="w-11 h-11 bg-slate-100 dark:bg-white/5 rounded-xl border border-slate-200 dark:border-white/5" />
                   <div className="space-y-2 flex-1">
-                    <div className="h-4 bg-white/5 rounded w-1/3" />
-                    <div className="h-3 bg-white/5 rounded w-1/4" />
+                    <div className="h-4 bg-slate-100 dark:bg-white/5 rounded w-1/3" />
+                    <div className="h-3 bg-slate-100 dark:bg-white/5 rounded w-1/4" />
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <div className="h-5 bg-white/5 rounded w-16" />
-                  <div className="h-5 bg-white/5 rounded w-20" />
+                  <div className="h-5 bg-slate-100 dark:bg-white/5 rounded w-16" />
+                  <div className="h-5 bg-slate-100 dark:bg-white/5 rounded w-20" />
                 </div>
-                <div className="h-10 bg-white/5 rounded w-full mt-2" />
+                <div className="h-10 bg-slate-100 dark:bg-white/5 rounded w-full mt-2" />
               </div>
             ))
           ) : processedJobs.length === 0 ? (
-            <div className="bg-[#0c0c0e]/40 border border-white/[0.05] p-20 rounded-2xl text-center backdrop-blur-md">
-              <p className="font-display text-xl font-bold text-white/50 mb-2">
+            <div className="bg-white dark:bg-[#0c0c0e]/40 border border-slate-200 dark:border-white/[0.05] p-20 rounded-2xl text-center backdrop-blur-md">
+              <p className="font-display text-xl font-bold text-slate-400 dark:text-white/50 mb-2">
                 No matching jobs found
               </p>
-              <p className="text-xs text-white/25 mb-6 font-mono">
+              <p className="text-xs text-slate-400 dark:text-white/25 mb-6 font-mono">
                 Try expanding your search query or adjusting your filters.
               </p>
               <button
@@ -975,6 +987,7 @@ function ResultsPageContent() {
                     saved={savedJobIds.includes(item._id)}
                     savedJobIds={savedJobIds}
                     match={item.match}
+                    theme={theme}
                   />
                 ))}
               </div>
@@ -993,7 +1006,7 @@ export default function ResultsPage() {
     <Suspense fallback={
       <div className="flex items-center justify-center min-h-[60vh]">
         <Loader2 className="w-8 h-8 text-[#5b73ff] animate-spin" />
-        <span className="ml-3 text-sm text-white/50 font-mono">Loading board...</span>
+        <span className="ml-3 text-sm text-slate-400 dark:text-white/50 font-mono">Loading board...</span>
       </div>
     }>
       <ResultsPageContent />

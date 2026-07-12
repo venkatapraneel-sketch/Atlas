@@ -59,7 +59,7 @@ export default function ProfilePage() {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <Loader2 className="w-8 h-8 text-[#5b73ff] animate-spin" />
-        <span className="ml-3 text-sm text-white/50 font-mono">Loading profile...</span>
+        <span className="ml-3 text-sm text-slate-500 dark:text-white/50 font-mono">Loading profile...</span>
       </div>
     )
   }
@@ -67,11 +67,11 @@ export default function ProfilePage() {
   // If no verified profile exists
   if (profile === null) {
     return (
-      <div className="max-w-md mx-auto text-center py-20 bg-[#0c0c0e]/40 border border-white/[0.06] rounded-3xl p-8 backdrop-blur-xl shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-[#5b73ff]/2 rounded-full blur-2xl pointer-events-none -z-10" />
-        <FileText className="w-12 h-12 text-white/20 mx-auto mb-4 animate-pulse" />
-        <h2 className="text-xl font-bold mb-2 text-white/95">No profile records</h2>
-        <p className="text-white/40 text-xs mb-6 font-light leading-relaxed">
+      <div className="max-w-md mx-auto text-center py-20 bg-white/80 dark:bg-[#0c0c0e]/40 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-8 backdrop-blur-xl shadow-xl dark:shadow-2xl relative overflow-hidden transition-colors">
+        <div className="absolute top-0 right-0 w-32 h-32 bg-[#5b73ff]/5 dark:bg-[#5b73ff]/2 rounded-full blur-2xl pointer-events-none -z-10" />
+        <FileText className="w-12 h-12 text-slate-300 dark:text-white/20 mx-auto mb-4 animate-pulse" />
+        <h2 className="text-xl font-bold mb-2 text-slate-900 dark:text-white/95">No profile records</h2>
+        <p className="text-slate-500 dark:text-white/40 text-xs mb-6 font-light leading-relaxed">
           Complete your profile onboarding to generate direct ATS matches and track your applications.
         </p>
         <div className="flex flex-col gap-3">
@@ -83,7 +83,7 @@ export default function ProfilePage() {
           </button>
           <button
             onClick={() => router.push('/profile/review')}
-            className="w-full py-2.5 rounded-xl text-xs font-semibold text-white/60 hover:text-white border border-white/[0.06] hover:border-white/20 transition-all active:scale-98 cursor-pointer font-mono"
+            className="w-full py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.06] hover:border-slate-400 dark:hover:border-white/20 transition-all active:scale-98 cursor-pointer font-mono"
           >
             Check Unverified Drafts
           </button>
@@ -99,12 +99,12 @@ export default function ProfilePage() {
       <div className="absolute bottom-20 left-10 w-80 h-80 bg-[#00c781]/3 rounded-full blur-3xl pointer-events-none -z-10" />
 
       {/* Profile Header Card */}
-      <div className="profile-header relative bg-[#0c0c0e]/80 border border-white/[0.06] rounded-2xl p-6 md:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 overflow-hidden shadow-2xl backdrop-blur-xl hover:border-white/10 transition-all duration-300">
+      <div className="profile-header relative bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] rounded-2xl p-6 md:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 overflow-hidden shadow-md dark:shadow-2xl backdrop-blur-xl hover:border-slate-300 dark:hover:border-white/10 transition-all duration-300">
         <div className="absolute top-0 right-0 w-[200px] h-[200px] bg-[radial-gradient(circle_at_center,rgba(91,115,255,0.06),transparent_70%)] pointer-events-none -z-10" />
 
         <div className="space-y-3.5">
           <div className="flex items-center gap-3">
-            <h1 className="font-display text-2xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
+            <h1 className="font-display text-2xl font-extrabold tracking-tight bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-white/70 bg-clip-text text-transparent">
               Candidate Profile
             </h1>
             <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-mono font-bold text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/20 shadow-[0_0_10px_rgba(0,199,129,0.15)] animate-pulse">
@@ -112,11 +112,11 @@ export default function ProfilePage() {
             </span>
           </div>
           
-          <div className="flex flex-wrap gap-4 text-[10px] font-mono text-white/40">
-            <span>Experience: <strong className="text-white font-bold">{profile.experienceYears} Years</strong></span>
-            <span className="text-white/20">·</span>
-            <span>Extracted: <strong className="text-white font-bold">{new Date(profile.metadata.extractedAt * 1000).toLocaleDateString()}</strong></span>
-            <span className="text-white/20">·</span>
+          <div className="flex flex-wrap gap-4 text-[10px] font-mono text-slate-500 dark:text-white/40">
+            <span>Experience: <strong className="text-slate-900 dark:text-white font-bold">{profile.experienceYears} Years</strong></span>
+            <span className="text-slate-300 dark:text-white/20">·</span>
+            <span>Extracted: <strong className="text-slate-900 dark:text-white font-bold">{profile.metadata?.extractedAt ? new Date(profile.metadata.extractedAt * 1000).toLocaleDateString() : 'N/A'}</strong></span>
+            <span className="text-slate-300 dark:text-white/20">·</span>
             <span>Sync Status: <strong className="text-[#00c781] font-bold">Active</strong></span>
           </div>
         </div>
@@ -124,15 +124,15 @@ export default function ProfilePage() {
         <div className="flex items-center gap-3 w-full md:w-auto">
           <button
             onClick={() => router.push('/profile/review')}
-            className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-white/[0.08] text-xs text-white/80 bg-white/[0.02] hover:bg-white/[0.06] hover:text-white hover:border-white/25 active:scale-95 transition-all font-semibold cursor-pointer shadow-sm"
+            className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs text-slate-700 dark:text-white/80 bg-slate-50 dark:bg-white/[0.02] hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-white/25 active:scale-95 transition-all font-semibold cursor-pointer shadow-sm"
           >
-            <Edit3 className="w-3.5 h-3.5 text-white/40" /> Edit Details
+            <Edit3 className="w-3.5 h-3.5 text-slate-400 dark:text-white/40" /> Edit Details
           </button>
           <button
             onClick={() => router.push('/upload')}
             className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#5b73ff]/30 text-xs text-white bg-[#5b73ff]/10 hover:bg-[#5b73ff]/20 hover:border-[#5b73ff]/50 active:scale-95 transition-all font-semibold cursor-pointer shadow-sm shadow-[#5b73ff]/5"
           >
-            <Upload className="w-3.5 h-3.5 text-white/60" /> Re-upload
+            <Upload className="w-3.5 h-3.5 text-slate-500 dark:text-white/60" /> Re-upload
           </button>
         </div>
       </div>
@@ -144,19 +144,19 @@ export default function ProfilePage() {
         <div className="md:col-span-1 space-y-8">
           
           {/* Summary Box */}
-          <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-xl">
-            <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2">
-              <Briefcase className="w-3.5 h-3.5 text-white/40" /> Summary
+          <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-md dark:shadow-xl">
+            <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2">
+              <Briefcase className="w-3.5 h-3.5 text-slate-400 dark:text-white/40" /> Summary
             </h3>
-            <p className="text-xs text-white/50 leading-relaxed font-light">
+            <p className="text-xs text-slate-600 dark:text-white/50 leading-relaxed font-light">
               {profile.summary}
             </p>
           </div>
 
           {/* Links Box */}
-          <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-xl">
-            <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2">
-              <Link2 className="w-3.5 h-3.5 text-white/40" /> Socials & Links
+          <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-md dark:shadow-xl">
+            <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2">
+              <Link2 className="w-3.5 h-3.5 text-slate-400 dark:text-white/40" /> Socials & Links
             </h3>
             <div className="flex flex-col gap-2">
               {profile.githubUrl && (
@@ -164,7 +164,7 @@ export default function ProfilePage() {
                   href={profile.githubUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.01] border border-white/[0.05] text-xs text-white/60 hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.05] text-xs text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
                 >
                   <GithubIcon /> GitHub
                 </a>
@@ -174,7 +174,7 @@ export default function ProfilePage() {
                   href={profile.linkedinUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.01] border border-white/[0.05] text-xs text-white/60 hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.05] text-xs text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
                 >
                   <LinkedinIcon /> LinkedIn
                 </a>
@@ -184,9 +184,9 @@ export default function ProfilePage() {
                   href={profile.portfolioUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.01] border border-white/[0.05] text-xs text-white/60 hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.05] text-xs text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
                 >
-                  <Globe className="w-4 h-4 text-white/45" /> Portfolio
+                  <Globe className="w-4 h-4 text-slate-400 dark:text-white/45" /> Portfolio
                 </a>
               )}
               {profile.leetcodeUrl && (
@@ -194,7 +194,7 @@ export default function ProfilePage() {
                   href={profile.leetcodeUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.01] border border-white/[0.05] text-xs text-white/60 hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.05] text-xs text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
                 >
                   LeetCode
                 </a>
@@ -207,28 +207,28 @@ export default function ProfilePage() {
                   href={link.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.01] border border-white/[0.05] text-xs text-white/60 hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.05] text-xs text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:border-[#5b73ff]/30 hover:bg-[#5b73ff]/5 active:scale-[0.98] transition-all"
                 >
-                  <Globe className="w-4 h-4 text-white/45" /> {link.label || 'Link'}
+                  <Globe className="w-4 h-4 text-slate-400 dark:text-white/45" /> {link.label || 'Link'}
                 </a>
               ))}
             </div>
           </div>
 
           {/* Skills Badges */}
-          <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-xl">
-            <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2">
-              <Code className="w-3.5 h-3.5 text-white/40" /> Skills & Tech
+          <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-4 backdrop-blur-xl shadow-md dark:shadow-xl">
+            <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2">
+              <Code className="w-3.5 h-3.5 text-slate-400 dark:text-white/40" /> Skills & Tech
             </h3>
             <div className="space-y-5">
-              {profile.skills.map((skillCat: any, idx: number) => (
+              {(profile.skills || []).map((skillCat: any, idx: number) => (
                 <div key={idx} className="space-y-2">
-                  <p className="text-[9px] text-white/25 font-mono uppercase tracking-wider font-bold">{skillCat.category}</p>
+                  <p className="text-[9px] text-slate-400 dark:text-white/25 font-mono uppercase tracking-wider font-bold">{skillCat.category}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {skillCat.skills.map((skill: string, sIdx: number) => (
                       <span
                         key={sIdx}
-                        className="px-2.5 py-1 rounded-lg bg-[#5b73ff]/5 border border-[#5b73ff]/15 text-[10px] text-white/65 hover:border-[#5b73ff]/35 transition-colors font-mono"
+                        className="px-2.5 py-1 rounded-lg bg-[#5b73ff]/5 border border-[#5b73ff]/15 text-[10px] text-slate-600 dark:text-white/65 hover:border-[#5b73ff]/35 transition-colors font-mono"
                       >
                         {skill}
                       </span>
@@ -245,24 +245,24 @@ export default function ProfilePage() {
         <div className="md:col-span-2 space-y-8">
           
           {/* Education Timeline */}
-          <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-xl">
-            <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2 border-b border-white/[0.05] pb-3">
-              <GraduationCap className="w-4 h-4 text-white/40" /> Education
+          <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-md dark:shadow-xl">
+            <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2 border-b border-slate-200 dark:border-white/[0.05] pb-3">
+              <GraduationCap className="w-4 h-4 text-slate-400 dark:text-white/40" /> Education
             </h3>
             
             <div className="space-y-6 pl-1">
-              {profile.education.map((edu: any, idx: number) => (
+              {(profile.education || []).map((edu: any, idx: number) => (
                 <div key={idx} className="flex gap-4">
                   <div className="flex flex-col items-center">
                     <div className="w-2.5 h-2.5 rounded-full bg-[#5b73ff] mt-1.5 shadow-[0_0_8px_#5b73ff]" />
                     {idx < profile.education.length - 1 && (
-                      <div className="w-[1px] bg-white/[0.07] flex-1 mt-2.5 mb-2.5" />
+                      <div className="w-[1px] bg-slate-200 dark:bg-white/[0.07] flex-1 mt-2.5 mb-2.5" />
                     )}
                   </div>
                   <div className="space-y-1">
-                    <h4 className="text-xs font-bold text-white">{edu.institution}</h4>
-                    <p className="text-xs text-white/50 leading-relaxed font-light">{edu.degree} &middot; {edu.fieldOfStudy}</p>
-                    <div className="flex gap-3 text-[9px] font-mono text-white/30 pt-0.5">
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">{edu.institution}</h4>
+                    <p className="text-xs text-slate-500 dark:text-white/50 leading-relaxed font-light">{edu.degree} &middot; {edu.fieldOfStudy}</p>
+                    <div className="flex gap-3 text-[9px] font-mono text-slate-400 dark:text-white/30 pt-0.5">
                       <span>{edu.years}</span>
                       {edu.gpa && <span>·</span>}
                       {edu.gpa && <span className="text-[#00c781] font-bold">GPA: {edu.gpa}</span>}
@@ -274,16 +274,16 @@ export default function ProfilePage() {
           </div>
 
           {/* Projects List */}
-          <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-xl">
-            <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2 border-b border-white/[0.05] pb-3">
-              <Code className="w-4 h-4 text-white/40" /> Projects
+          <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-md dark:shadow-xl">
+            <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2 border-b border-slate-200 dark:border-white/[0.05] pb-3">
+              <Code className="w-4 h-4 text-slate-400 dark:text-white/40" /> Projects
             </h3>
             
             <div className="space-y-6">
-              {profile.projects.map((proj: any, idx: number) => (
-                <div key={idx} className="space-y-3 border-b border-white/[0.04] pb-5 last:border-b-0 last:pb-0">
+              {(profile.projects || []).map((proj: any, idx: number) => (
+                <div key={idx} className="space-y-3 border-b border-slate-100 dark:border-white/[0.04] pb-5 last:border-b-0 last:pb-0">
                   <div className="flex justify-between items-start">
-                    <h4 className="text-xs font-bold text-white tracking-tight">{proj.name}</h4>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">{proj.name}</h4>
                     {proj.url && (
                       <a
                         href={proj.url}
@@ -296,7 +296,7 @@ export default function ProfilePage() {
                     )}
                   </div>
                   
-                  <ul className="list-disc pl-4 space-y-1.5 text-xs text-white/45 font-light leading-relaxed">
+                  <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-500 dark:text-white/45 font-light leading-relaxed">
                     {proj.description.map((desc: string, descIdx: number) => (
                       <li key={descIdx}>{desc}</li>
                     ))}
@@ -306,7 +306,7 @@ export default function ProfilePage() {
                     {proj.technologies.map((tech: string, tIdx: number) => (
                       <span
                         key={tIdx}
-                        className="px-2 py-0.5 rounded-md bg-white/[0.02] border border-white/[0.05] text-[9px] text-[#5b73ff] font-mono font-medium"
+                        className="px-2 py-0.5 rounded-md bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.05] text-[9px] text-[#5b73ff] font-mono font-medium"
                       >
                         {tech}
                       </span>
@@ -319,21 +319,21 @@ export default function ProfilePage() {
 
           {/* Leadership Activities */}
           {profile.leadership && profile.leadership.length > 0 && (
-            <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-xl">
-              <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2 border-b border-white/[0.05] pb-3">
-                <Award className="w-4 h-4 text-white/40" /> Leadership & Activities
+            <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-md dark:shadow-xl">
+              <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2 border-b border-slate-200 dark:border-white/[0.05] pb-3">
+                <Award className="w-4 h-4 text-slate-400 dark:text-white/40" /> Leadership & Activities
               </h3>
               
               <div className="space-y-6">
-                {profile.leadership.map((lead: any, idx: number) => (
-                  <div key={idx} className="space-y-2 border-b border-white/[0.04] pb-5 last:border-b-0 last:pb-0">
+                {(profile.leadership || []).map((lead: any, idx: number) => (
+                  <div key={idx} className="space-y-2 border-b border-slate-100 dark:border-white/[0.04] pb-5 last:border-b-0 last:pb-0">
                     <div className="flex justify-between items-start">
-                      <h4 className="text-xs font-bold text-white tracking-tight">{lead.organization}</h4>
-                      <span className="text-[9px] font-mono text-white/30">{lead.years}</span>
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">{lead.organization}</h4>
+                      <span className="text-[9px] font-mono text-slate-400 dark:text-white/30">{lead.years}</span>
                     </div>
                     <p className="text-[10px] text-[#a78bfa] font-mono font-bold">{lead.role}</p>
                     
-                    <ul className="list-disc pl-4 space-y-1.5 text-xs text-white/45 font-light leading-relaxed">
+                    <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-500 dark:text-white/45 font-light leading-relaxed">
                       {lead.description.map((desc: string, descIdx: number) => (
                         <li key={descIdx}>{desc}</li>
                       ))}
@@ -346,17 +346,17 @@ export default function ProfilePage() {
 
           {/* Certifications */}
           {profile.certifications && profile.certifications.length > 0 && (
-            <div className="profile-card bg-[#0c0c0e]/80 border border-white/[0.06] hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-xl">
-              <h3 className="text-[10px] font-mono font-bold uppercase text-white/35 tracking-widest flex items-center gap-2 border-b border-white/[0.05] pb-3">
-                <Award className="w-4 h-4 text-white/40" /> Certifications
+            <div className="profile-card bg-white/80 dark:bg-[#0c0c0e]/80 border border-slate-200 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/10 transition-colors rounded-2xl p-6 space-y-6 backdrop-blur-xl shadow-md dark:shadow-xl">
+              <h3 className="text-[10px] font-mono font-bold uppercase text-slate-400 dark:text-white/35 tracking-widest flex items-center gap-2 border-b border-slate-200 dark:border-white/[0.05] pb-3">
+                <Award className="w-4 h-4 text-slate-400 dark:text-white/40" /> Certifications
               </h3>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {profile.certifications.map((cert: any, idx: number) => (
-                  <div key={idx} className="bg-white/[0.005] border border-white/[0.05] rounded-xl p-4 space-y-1 hover:border-white/10 transition-colors">
-                    <h4 className="text-xs font-bold text-white">{cert.name}</h4>
-                    <p className="text-[10px] text-white/40 font-light">{cert.issuer}</p>
-                    <div className="flex justify-between items-center text-[9px] font-mono text-white/25 pt-1.5">
+                {(profile.certifications || []).map((cert: any, idx: number) => (
+                  <div key={idx} className="bg-slate-50 dark:bg-white/[0.005] border border-slate-200 dark:border-white/[0.05] rounded-xl p-4 space-y-1 hover:border-slate-300 dark:hover:border-white/10 transition-colors">
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">{cert.name}</h4>
+                    <p className="text-[10px] text-slate-500 dark:text-white/40 font-light">{cert.issuer}</p>
+                    <div className="flex justify-between items-center text-[9px] font-mono text-slate-400 dark:text-white/25 pt-1.5">
                       <span>{cert.date || 'Active'}</span>
                       {cert.credentialId && (
                         <span className="truncate max-w-[120px]">ID: {cert.credentialId}</span>

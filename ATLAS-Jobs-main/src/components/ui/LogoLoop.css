@@ -1,0 +1,251 @@
+.logoloop {
+  position: relative;
+  overflow: hidden;
+
+  --logoloop-gap: 32px;
+  --logoloop-logoHeight: 28px;
+  --logoloop-fadeColorAuto: #f9fafb; /* Blends perfectly with bg-neutral-50/50 */
+}
+
+.logoloop--vertical {
+  height: 100%;
+  display: inline-block;
+}
+
+.logoloop--scale-hover {
+  padding-top: calc(var(--logoloop-logoHeight) * 0.1);
+  padding-bottom: calc(var(--logoloop-logoHeight) * 0.1);
+}
+
+:is(.dark) .logoloop {
+  --logoloop-fadeColorAuto: #0a0a0a;
+}
+
+.logoloop__track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  user-select: none;
+  position: relative;
+  z-index: 0;
+}
+
+.logoloop--vertical .logoloop__track {
+  flex-direction: column;
+  height: max-content;
+  width: 100%;
+}
+
+.logoloop__list {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.logoloop--vertical .logoloop__list {
+  flex-direction: column;
+}
+
+.logoloop__item {
+  flex: 0 0 auto;
+  margin-right: var(--logoloop-gap);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  list-style: none;
+  transition: transform 0.3s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.logoloop--vertical .logoloop__item {
+  margin-right: 0;
+  margin-bottom: var(--logoloop-gap);
+}
+
+/* Hover effect on logo item */
+.logoloop__item:hover {
+  transform: translateY(-2px) scale(1.08);
+}
+
+/* Active / Click state - pops out slightly on click, never fading or blacking out */
+.logoloop__item:active {
+  transform: translateY(0px) scale(1.15) !important;
+}
+
+.logoloop__link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+
+.logoloop__node {
+  display: inline-flex;
+  align-items: center;
+}
+
+.logoloop__item img {
+  display: block;
+  height: var(--logoloop-logoHeight);
+  width: auto;
+  pointer-events: none;
+  filter: grayscale(1) opacity(0.5);
+  transition: all 0.3s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.logoloop__item:hover img {
+  filter: grayscale(0) opacity(1);
+}
+
+/* In dark mode, make all logos white/light gray in their default state for contrast */
+:is(.dark) .logoloop__item img {
+  filter: grayscale(1) invert(0.85) opacity(0.5);
+}
+
+/* Standard hover in dark mode showing original colored branding */
+:is(.dark) .logoloop__item:hover img {
+  filter: grayscale(0) invert(0) opacity(1);
+}
+
+/* Natively black logos: on hover in dark mode, make them white (invert 1) instead of black (invert 0) */
+:is(.dark) .logoloop__item:hover img.logo-is-black {
+  filter: grayscale(0) invert(1) opacity(1) !important;
+}
+
+/* Click / Active state of the image inside */
+.logoloop__item:active img {
+  filter: grayscale(0) opacity(1) !important;
+}
+
+:is(.dark) .logoloop__item:active img {
+  filter: grayscale(0) opacity(1) !important;
+}
+
+:is(.dark) .logoloop__item:active img.logo-is-black {
+  filter: grayscale(0) invert(1) opacity(1) !important;
+}
+
+/* Fade Overlay */
+.logoloop--fade::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    var(--logoloop-fadeColor, var(--logoloop-fadeColorAuto)) 0%,
+    transparent 10%,
+    transparent 90%,
+    var(--logoloop-fadeColor, var(--logoloop-fadeColorAuto)) 100%
+  );
+}
+
+.logoloop--vertical.logoloop--fade::after {
+  background: linear-gradient(
+    180deg,
+    var(--logoloop-fadeColor, var(--logoloop-fadeColorAuto)) 0%,
+    transparent 10%,
+    transparent 90%,
+    var(--logoloop-fadeColor, var(--logoloop-fadeColorAuto)) 100%
+  );
+}
+
+.logoloop--scale-hover .logoloop__item {
+  transition: transform 0.2s ease-out;
+}
+
+.logoloop--scale-hover .logoloop__item:hover {
+  transform: scale(1.1);
+}
+
+/* ── Liquid Glassmorphism Navbar ── */
+.liquid-glass-header {
+  background: rgba(255, 255, 255, 0.45) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.3) !important;
+  
+  /* Blurs and refracts the background content using the SVG displacementFilter */
+  backdrop-filter: blur(20px) url(#displacementFilter) !important;
+  -webkit-backdrop-filter: blur(20px) url(#displacementFilter) !important;
+  
+  transition: background-color 0.3s ease, border-color 0.3s ease !important;
+}
+
+:is(.dark) .liquid-glass-header {
+  background: rgba(10, 10, 10, 0.35) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+  
+  backdrop-filter: blur(20px) url(#displacementFilter) !important;
+  -webkit-backdrop-filter: blur(20px) url(#displacementFilter) !important;
+}
+
+/* ── Premium Glassmorphism Dock ── */
+.premium-glass-dock {
+  background: rgba(255, 255, 255, 0.12) !important;
+  backdrop-filter: blur(28px) !important;
+  -webkit-backdrop-filter: blur(28px) !important;
+  
+  /* Reflective 3D glass borders - light sources from above */
+  border: 1px solid rgba(255, 255, 255, 0.4) !important;
+  border-top-color: rgba(255, 255, 255, 0.6) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.15) !important;
+  
+  box-shadow: 
+    inset 0 1px 1px rgba(255, 255, 255, 0.55), /* top edge reflection bevel */
+    inset 0 -1px 1px rgba(0, 0, 0, 0.05),       /* bottom edge inset bevel */
+    0 1px 2px rgba(0, 0, 0, 0.05),             /* crisp base shadow */
+    0 20px 40px -15px rgba(0, 0, 0, 0.15) !important; /* ambient soft drop shadow */
+}
+
+:is(.dark) .premium-glass-dock {
+  background: rgba(10, 10, 10, 0.35) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-top-color: rgba(255, 255, 255, 0.18) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.03) !important;
+  
+  box-shadow: 
+    inset 0 1px 1px rgba(255, 255, 255, 0.15),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.2),
+    0 20px 40px -15px rgba(0, 0, 0, 0.48) !important;
+}
+
+/* ── Premium Glassmorphism Dock Items (Pure CSS) ── */
+.dock-item {
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0);
+  position: relative;
+  will-change: transform, background-color;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.dock-item:hover {
+  transform: scale(1.32) !important;
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+:is(.dark) .dock-item:hover {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+}
+
+.dock-icon-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  will-change: transform;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.dock-item:hover .dock-icon-wrapper {
+  transform: scale(1.25) !important;
+}

@@ -56,3 +56,41 @@ internship-scraper-main/
 jobseeker-analytics-main/
 jobsync-main/
 
+# Python virtual environments
+.venv/
+**/.venv/
+
+# Scratch / temp scripts
+scratch/
+**/scratch/
+
+# Binary database files
+*.db
+
+# Clerk secrets
+.clerk/
+**/.clerk/
+
+# Resume files
+*.pdf
+*.docx
+
+# Fonts folder (large binary assets)
+Fonts/
+SVGS/
+
+# Duplicate outer project files (not part of ATLAS-Jobs-main)
+/src/
+/convex/
+/public/
+/next.config.ts
+/tsconfig.json
+/eslint.config.mjs
+/postcss.config.mjs
+/next-env.d.ts
+/mock_convex.py
+/CLAUDE.md
+/AGENTS.md
+/README.md
+/package.json
+/package-lock.json

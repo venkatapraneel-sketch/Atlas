@@ -149,7 +149,7 @@ export default function UploadPage() {
       if (!token) throw new Error('Not authenticated')
 
       // 1. Get Convex Upload URL
-      const uploadUrl = await generateUploadUrl()
+      const uploadUrl = await generateUploadUrl({})
 
       // 2. Upload file directly to Convex Storage
       const uploadResponse = await fetch(uploadUrl, {
@@ -289,12 +289,12 @@ export default function UploadPage() {
       {/* Scanned PDF Warning Modal */}
       {error === 'SCANNED_PDF' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[#0c0c0e]/95 border border-white/[0.08] max-w-md w-full rounded-2xl p-6 space-y-6 shadow-2xl relative select-text backdrop-blur-xl">
+          <div className="bg-white/95 dark:bg-[#0c0c0e]/95 border border-slate-200 dark:border-white/[0.08] max-w-md w-full rounded-2xl p-6 space-y-6 shadow-2xl relative select-text backdrop-blur-xl">
             <div className="flex items-center gap-3 text-[#f59e0b]">
               <AlertCircle className="w-8 h-8 flex-shrink-0" />
-              <h3 className="text-lg font-bold text-white tracking-tight">Scanned PDF Detected</h3>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Scanned PDF Detected</h3>
             </div>
-            <p className="text-xs text-white/50 leading-relaxed font-light">
+            <p className="text-xs text-slate-500 dark:text-white/50 leading-relaxed font-light">
               We detected that your resume is formatted as a flat image scan. To parse your profile details automatically, please upload a text-based PDF or DOCX file (e.g., exported directly from Word, Google Docs, or Canva).
             </p>
             <div className="flex flex-col gap-3">
@@ -311,7 +311,7 @@ export default function UploadPage() {
                   setJobId(null)
                   setResumeId(null)
                 }}
-                className="w-full py-2.5 rounded-xl text-xs font-semibold text-white/60 hover:text-white border border-white/[0.06] hover:border-white/20 transition-all active:scale-98 cursor-pointer"
+                className="w-full py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.06] hover:border-slate-400 dark:hover:border-white/20 transition-all active:scale-98 cursor-pointer"
               >
                 Try Re-upload
               </button>
@@ -322,13 +322,13 @@ export default function UploadPage() {
 
       {/* Header */}
       <div className="upload-header mb-10 text-center">
-        <p className="text-[10px] text-white/35 font-mono uppercase tracking-[0.25em] mb-2 font-bold">
+        <p className="text-[10px] text-slate-400 dark:text-white/35 font-mono uppercase tracking-[0.25em] mb-2 font-bold">
           PROFILE GENERATION CORE
         </p>
-        <h1 className="font-display text-4xl font-extrabold text-white tracking-tight bg-gradient-to-r from-white to-white/70 bg-clip-text text-transparent">
+        <h1 className="font-display text-4xl font-extrabold tracking-tight bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-white/70 bg-clip-text text-transparent">
           Upload Resume
         </h1>
-        <p className="text-white/40 mt-3 text-xs leading-relaxed max-w-md mx-auto font-light">
+        <p className="text-slate-500 dark:text-white/40 mt-3 text-xs leading-relaxed max-w-md mx-auto font-light">
           Upload your text-based PDF or DOCX. The system will extract your skills, experience, and projects to align with active company queues.
         </p>
       </div>
@@ -339,9 +339,9 @@ export default function UploadPage() {
           {...getRootProps({
             onDragEnter, onDragLeave,
           })}
-          className="drop-zone border-2 border-dashed border-white/[0.07] rounded-3xl p-16
-                     flex flex-col items-center text-center cursor-pointer bg-[#0c0c0e]/30 backdrop-blur-xl
-                     transition-all duration-300 hover:border-white/15"
+          className="drop-zone border-2 border-dashed border-slate-300 dark:border-white/[0.07] rounded-3xl p-16
+                     flex flex-col items-center text-center cursor-pointer bg-white/50 dark:bg-[#0c0c0e]/30 backdrop-blur-xl
+                     transition-all duration-300 hover:border-slate-400 dark:hover:border-white/15"
           suppressHydrationWarning
         >
           <input {...getInputProps()} />
@@ -351,10 +351,10 @@ export default function UploadPage() {
               <div className="w-20 h-20 bg-white/[0.02] border border-white/[0.06] rounded-2xl flex items-center justify-center mb-6 upload-icon transition-transform shadow-inner">
                 <FileText className="w-10 h-10 text-white/30" />
               </div>
-              <h3 className="font-display text-xl font-bold mb-2 text-white/90" suppressHydrationWarning>
+              <h3 className="font-display text-xl font-bold mb-2 text-slate-800 dark:text-white/90" suppressHydrationWarning>
                 {isDragActive ? 'Drop it here' : 'Select your Resume file'}
               </h3>
-              <p className="text-white/30 text-xs mb-6 font-mono font-medium">
+              <p className="text-slate-400 dark:text-white/30 text-xs mb-6 font-mono font-medium">
                 PDF or Word (.docx) · Max 10MB
               </p>
               <div className="flex items-center gap-2 px-5 py-2.5 rounded-xl border border-white/[0.08]
@@ -416,8 +416,8 @@ export default function UploadPage() {
               <div className="w-14 h-14 bg-[#00c781]/10 border border-[#00c781]/25 rounded-2xl flex items-center justify-center mb-2 animate-bounce">
                 <CheckCircle className="w-8 h-8 text-[#00c781]" />
               </div>
-              <h3 className="font-display text-xl font-bold text-white">Extraction Successful</h3>
-              <p className="text-white/40 text-xs font-mono">Building profile records... Redirecting in 1s</p>
+              <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">Extraction Successful</h3>
+              <p className="text-slate-500 dark:text-white/40 text-xs font-mono">Building profile records... Redirecting in 1s</p>
             </div>
           </div>
         </div>
