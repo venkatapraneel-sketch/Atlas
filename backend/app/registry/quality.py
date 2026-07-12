@@ -1,5 +1,5 @@
 import time
-from typing import Tuple, Dict
+from typing import Tuple, Dict, Any
 
 def compute_quality_score(
     company_metrics: Dict[str, Any]
@@ -15,8 +15,6 @@ def compute_quality_score(
     - Broken Link Rate (up to 20 pts)
     - Response Time/Latency (up to 20 pts)
     """
-    from typing import Any
-    
     breakdown = {}
 
     # 1. Careers Page (0-20 pts)

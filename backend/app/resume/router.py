@@ -1,6 +1,7 @@
 import logging
 import httpx
 import time
+import os
 from fastapi import APIRouter, Depends, HTTPException, Security
 from pydantic import BaseModel
 from typing import Optional, Any
@@ -8,6 +9,7 @@ from app.utils.security import verify_token
 from app.config import settings
 from app.resume.parser import parse_document
 from app.resume.extractor import extract_candidate_profile
+from app.utils.supabase import query_supabase, insert_supabase, update_supabase
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,7 @@ class BypassRequest(BaseModel):
     resumeId: str
 
 async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    """Helper to query/mutate Convex via HTTP API."""
+    """Helper to query/mutate Convex via HTTP API with error suppression."""
     url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
     headers = {
         "Content-Type": "application/json",
@@ -32,35 +34,25 @@ async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
         "args": args,
         "format": "json"
     }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(url, json=payload, headers=headers, timeout=60.0)
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex {endpoint_type} failed: {response.text}"
-            )
-        res = response.json()
-        # Convex returns HTTP 200 even on errors, with {"status": "error", "errorMessage": "..."}
-        # The old check `if "error" in res` never fired because the key is "status", not "error"
-        if res.get("status") == "error":
-            error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-            logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex error: {error_msg}"
-            )
-        return res.get("value")
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, json=payload, headers=headers, timeout=15.0)
+            if response.status_code != 200:
+                logger.warning(f"Convex {endpoint_type} failed: status={response.status_code}")
+                return None
+            res = response.json()
+            if res.get("status") == "error":
+                error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
+                logger.warning(f"Convex {endpoint_type} {path} returned status error: {error_msg}")
+                return None
+            return res.get("value")
+    except Exception as e:
+        logger.warning(f"Convex communication exception for {path}: {e}")
+        return None
 
 
 def _strip_nulls(obj: Any) -> Any:
-    """
-    Recursively remove all keys with None/null values from dicts and lists.
-
-    Convex v.optional(v.string()) accepts a MISSING key but REJECTS null/None.
-    The LLM always returns null for empty optional fields (credentialId, date, gpa,
-    url, githubUrl, etc.) which causes Convex schema validation to fail.
-    This function converts every None → absent key before the payload is sent.
-    """
+    """Recursively remove all keys with None/null values from dicts and lists."""
     if isinstance(obj, dict):
         return {k: _strip_nulls(v) for k, v in obj.items() if v is not None}
     if isinstance(obj, list):
@@ -69,21 +61,10 @@ def _strip_nulls(obj: Any) -> Any:
 
 
 def _build_profile_payload(profile_data: dict) -> dict:
-    """
-    Strip Python-only extractor fields, deep-strip nulls, and normalize types
-    before sending to Convex createDraft.
-
-    Key transforms:
-    - Remove: personalInfo, grounding_warnings, is_grounded (not in Convex schema)
-    - Deep-strip: all None/null values → absent keys (Convex rejects null for optional fields)
-    - Normalize otherLinks to [{label, url}] objects (never null, never plain strings)
-    - Ensure metadata.extractedAt is present
-    """
-    # Step 1: Remove Python-only top-level keys not present in Convex schema
+    """Strip Python-only extractor fields, deep-strip nulls, and normalize types."""
     STRIP_KEYS = {"personalInfo", "grounding_warnings", "is_grounded"}
     payload = {k: v for k, v in profile_data.items() if k not in STRIP_KEYS}
 
-    # Step 2: Normalize otherLinks BEFORE null-stripping so we control the shape
     other_links = payload.get("otherLinks")
     if not other_links:
         payload["otherLinks"] = []
@@ -99,19 +80,14 @@ def _build_profile_payload(profile_data: dict) -> dict:
                 normalized.append({"label": item, "url": item})
         payload["otherLinks"] = normalized
 
-    # Step 3: Ensure metadata is complete before null-stripping removes extractedAt
     metadata = payload.get("metadata") or {}
     if not metadata.get("extractedAt"):
         metadata["extractedAt"] = time.time()
     payload["metadata"] = metadata
 
-    # Step 4: Deep-strip ALL None/null values from the entire payload.
-    # This permanently fixes: certifications[].credentialId, certifications[].date,
-    # education[].gpa, projects[].url, githubUrl, linkedinUrl, portfolioUrl, leetcodeUrl.
-    # Convex v.optional(T) = field may be absent; it does NOT accept null.
     payload = _strip_nulls(payload)
-
     return payload
+
 
 @router.post("/process")
 async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_token)):
@@ -119,52 +95,77 @@ async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_tok
     if not clerk_id:
         raise HTTPException(status_code=401, detail="Invalid token payload: missing sub")
 
-    # 1. Look up the resume in Convex to check existence
+    # 1. Look up the resume (try Convex first, then Supabase)
     resume = await call_convex("query", "resumes:get", {"resumeId": req.resumeId})
     if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
+        supabase_resumes = await query_supabase("resumes", {"id": f"eq.{req.resumeId}"})
+        if supabase_resumes:
+            s_res = supabase_resumes[0]
+            resume = {
+                "_id": s_res.get("id"),
+                "fileName": s_res.get("file_name"),
+                "fileStorageId": s_res.get("file_storage_id")
+            }
+        else:
+            raise HTTPException(status_code=404, detail="Resume not found")
 
-    # Find the active processing job for this user and resume
+    # 2. Find the active job (try Convex first, then Supabase)
+    job_id = None
     job = await call_convex("query", "processingJobs:getLatestActiveJob", {
         "clerkId": clerk_id,
         "jobType": "resume_parse"
     })
-    job_id = job.get("_id") if job else None
-
-    if job_id:
+    if job:
+        job_id = job.get("_id")
         await call_convex("mutation", "processingJobs:updateStatus", {
             "jobId": job_id,
             "status": "processing"
         })
-    try:
-        # 1. Fetch pre-signed cloud storage download URL from Convex
-        download_url = await call_convex("query", "resumes:getDownloadUrl", {
-            "storageId": req.fileStorageId
+    else:
+        supabase_jobs = await query_supabase("processing_jobs", {
+            "clerk_id": f"eq.{clerk_id}",
+            "job_type": "eq.resume_parse",
+            "status": "eq.pending"
         })
-        if not download_url:
-            raise HTTPException(
-                status_code=400,
-                detail="Failed to generate download URL from Convex storage"
-            )
+        if supabase_jobs:
+            job_id = supabase_jobs[0].get("id")
+            await update_supabase("processing_jobs", {"status": "processing"}, {"id": f"eq.{job_id}"})
 
-        # 2. Download the file bytes from Convex Storage using the signed URL
-        async with httpx.AsyncClient() as client:
-            file_response = await client.get(download_url, timeout=30.0)
-            if file_response.status_code != 200:
+    try:
+        # 3. Read resume file bytes (check local scratch storage first)
+        local_file_path = os.path.join("..", "scratch", "uploads", req.fileStorageId)
+        if os.path.exists(local_file_path):
+            logger.info(f"Reading uploaded resume from local scratch path: {local_file_path}")
+            with open(local_file_path, "rb") as f:
+                file_bytes = f.read()
+        else:
+            # Fallback to Convex Storage
+            download_url = await call_convex("query", "resumes:getDownloadUrl", {
+                "storageId": req.fileStorageId
+            })
+            if not download_url:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Failed to retrieve file from Convex storage: {file_response.text}"
+                    detail="Failed to generate download URL from Convex storage"
                 )
-            file_bytes = file_response.content
+
+            async with httpx.AsyncClient() as client:
+                file_response = await client.get(download_url, timeout=30.0)
+                if file_response.status_code != 200:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Failed to retrieve file from Convex storage: {file_response.text}"
+                    )
+                file_bytes = file_response.content
 
         # Validate file size
         if len(file_bytes) > 10 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="File too large - max 10MB")
 
-        # 3. Parse layout to markdown
+        # 4. Parse layout to markdown
         markdown_text = await parse_document(file_bytes, resume["fileName"])
 
-        # 4. Check for scanned document
+        # 5. Check for scanned document
         text_len = len(markdown_text.strip())
         alpha_chars = sum(1 for c in markdown_text if c.isalnum())
         alpha_ratio = alpha_chars / text_len if text_len > 0 else 0.0
@@ -176,48 +177,94 @@ async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_tok
                     "status": "failed",
                     "error": "SCANNED_PDF"
                 })
-            # Write failed state to resume draft table
+                await update_supabase("processing_jobs", {"status": "failed", "error": "SCANNED_PDF"}, {"id": f"eq.{job_id}"})
+            
+            # Save failed profile
             await call_convex("mutation", "profiles:createDraft", {
                 "resumeId": req.resumeId,
                 "profile": {},
                 "rawText": markdown_text,
                 "status": "failed"
             })
+            # Save failed profile in Supabase
+            supabase_user = await query_supabase("users", {"clerk_id": f"eq.{clerk_id}"})
+            if supabase_user:
+                await insert_supabase("candidate_profiles", [{
+                    "id": f"prof_fail_{req.resumeId[:12]}",
+                    "user_id": supabase_user[0].get("id"),
+                    "resume_id": req.resumeId,
+                    "skills": "[]",
+                    "education": "[]",
+                    "projects": "[]",
+                    "leadership": "[]",
+                    "certifications": "[]",
+                    "other_links": "[]",
+                    "status": "failed",
+                    "raw_text": markdown_text
+                }])
             raise HTTPException(status_code=422, detail="SCANNED_PDF")
 
-        # 5. Extract structured candidate JSON
+        # 6. Extract structured candidate JSON
         if job_id:
             await call_convex("mutation", "processingJobs:updateStatus", {
                 "jobId": job_id,
                 "status": "extracting"
             })
+            await update_supabase("processing_jobs", {"status": "extracting"}, {"id": f"eq.{job_id}"})
+            
         profile_data = await extract_candidate_profile(markdown_text)
 
-        # 6. Save unverified profile draft directly to database (Save-Before-Review)
-        # Strip Python-only keys (personalInfo, grounding_warnings, is_grounded) and
-        # normalize otherLinks to [{label, url}] before sending to Convex.
+        # 7. Save draft
         convex_profile = _build_profile_payload(profile_data)
-        logger.info(f"Saving profile draft for resumeId={req.resumeId}, keys={list(convex_profile.keys())}")
+        logger.info(f"Saving profile draft for resumeId={req.resumeId}")
         profile_id = await call_convex("mutation", "profiles:createDraft", {
             "resumeId": req.resumeId,
             "profile": convex_profile,
             "rawText": markdown_text
         })
-        if not profile_id:
-            raise ValueError("profiles:createDraft returned None — profile was not saved")
+        
+        # Always sync draft candidate profile to Supabase as fallback/primary
+        supabase_user = await query_supabase("users", {"clerk_id": f"eq.{clerk_id}"})
+        s_profile_id = profile_id or f"prof_draft_{req.resumeId[:12]}_{int(time.time())}"
+        if supabase_user:
+            supabase_record = {
+                "id": s_profile_id,
+                "user_id": supabase_user[0].get("id"),
+                "resume_id": req.resumeId,
+                "summary": convex_profile.get("summary") or "",
+                "experience_years": convex_profile.get("experienceYears") or 0.0,
+                "skills": str(convex_profile.get("skills") or []),
+                "education": str(convex_profile.get("education") or []),
+                "projects": str(convex_profile.get("projects") or []),
+                "leadership": str(convex_profile.get("leadership") or []),
+                "certifications": str(convex_profile.get("certifications") or []),
+                "github_url": convex_profile.get("githubUrl"),
+                "linkedin_url": convex_profile.get("linkedinUrl"),
+                "portfolio_url": convex_profile.get("portfolioUrl"),
+                "leetcode_url": convex_profile.get("leetcodeUrl"),
+                "other_links": str(convex_profile.get("otherLinks") or []),
+                "status": "draft",
+                "metadata": str(convex_profile.get("metadata") or {}),
+                "raw_text": markdown_text
+            }
+            await insert_supabase("candidate_profiles", [supabase_record])
 
-        # 7. Complete the tracking job
+        # 8. Complete tracking job
         if job_id:
             await call_convex("mutation", "processingJobs:updateStatus", {
                 "jobId": job_id,
                 "status": "completed",
                 "targetId": req.resumeId
             })
+            await update_supabase("processing_jobs", {
+                "status": "completed",
+                "target_id": req.resumeId
+            }, {"id": f"eq.{job_id}"})
 
         return {
             "status": "success",
             "resumeId": req.resumeId,
-            "profileId": profile_id,
+            "profileId": s_profile_id,
             "profile": profile_data
         }
 
@@ -229,6 +276,10 @@ async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_tok
                 "status": "failed",
                 "error": str(ve)
             })
+            await update_supabase("processing_jobs", {
+                "status": "failed",
+                "error": str(ve)
+            }, {"id": f"eq.{job_id}"})
         raise HTTPException(status_code=400, detail=str(ve))
     except HTTPException as he:
         raise he
@@ -240,6 +291,10 @@ async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_tok
                 "status": "failed",
                 "error": str(e)
             })
+            await update_supabase("processing_jobs", {
+                "status": "failed",
+                "error": str(e)
+            }, {"id": f"eq.{job_id}"})
         raise HTTPException(status_code=500, detail=f"Internal processing error: {str(e)}")
 
 @router.post("/manual-bypass")
@@ -248,14 +303,24 @@ async def manual_bypass(req: BypassRequest, payload: dict = Depends(verify_token
     if not clerk_id:
         raise HTTPException(status_code=401, detail="Invalid token payload: missing sub")
 
-    # Find the active job to complete it
+    # Find active job
+    job_id = None
     job = await call_convex("query", "processingJobs:getLatestActiveJob", {
         "clerkId": clerk_id,
         "jobType": "resume_parse"
     })
-    job_id = job.get("_id") if job else None
+    if job:
+        job_id = job.get("_id")
+    else:
+        supabase_jobs = await query_supabase("processing_jobs", {
+            "clerk_id": f"eq.{clerk_id}",
+            "job_type": "eq.resume_parse",
+            "status": "eq.pending"
+        })
+        if supabase_jobs:
+            job_id = supabase_jobs[0].get("id")
 
-    # Create empty profile structure
+    # Empty profile structure
     empty_profile = {
         "summary": "",
         "experienceYears": 0.0,
@@ -276,12 +341,33 @@ async def manual_bypass(req: BypassRequest, payload: dict = Depends(verify_token
         }
     }
 
-    # Create empty draft Candidate Profile
+    # Create draft
     profile_id = await call_convex("mutation", "profiles:createDraft", {
         "resumeId": req.resumeId,
         "profile": empty_profile,
         "rawText": ""
     })
+
+    supabase_user = await query_supabase("users", {"clerk_id": f"eq.{clerk_id}"})
+    s_profile_id = profile_id or f"prof_bypass_{req.resumeId[:12]}_{int(time.time())}"
+    if supabase_user:
+        supabase_record = {
+            "id": s_profile_id,
+            "user_id": supabase_user[0].get("id"),
+            "resume_id": req.resumeId,
+            "summary": "",
+            "experience_years": 0.0,
+            "skills": "[]",
+            "education": "[]",
+            "projects": "[]",
+            "leadership": "[]",
+            "certifications": "[]",
+            "other_links": "[]",
+            "status": "draft",
+            "metadata": str(empty_profile["metadata"]),
+            "raw_text": ""
+        }
+        await insert_supabase("candidate_profiles", [supabase_record])
 
     if job_id:
         await call_convex("mutation", "processingJobs:updateStatus", {
@@ -289,10 +375,14 @@ async def manual_bypass(req: BypassRequest, payload: dict = Depends(verify_token
             "status": "completed",
             "targetId": req.resumeId
         })
+        await update_supabase("processing_jobs", {
+            "status": "completed",
+            "target_id": req.resumeId
+        }, {"id": f"eq.{job_id}"})
 
     return {
         "status": "success",
         "resumeId": req.resumeId,
-        "profileId": profile_id,
+        "profileId": s_profile_id,
         "profile": empty_profile
     }

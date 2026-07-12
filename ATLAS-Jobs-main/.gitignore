@@ -39,3 +39,18 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# clerk configuration (can include secrets)
+/.clerk/
+
+# python virtual environments
+.venv/
+backend/.venv/
+__pycache__/
+*.pyc
+
+# scratch/temp files
+scratch/
+
+# binary blobs
+*.db

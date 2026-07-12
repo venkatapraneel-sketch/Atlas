@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint"
   },
@@ -14,6 +14,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@gsap/react": "^2.1.2",
+    "@stripe/stripe-js": "^9.9.0",
     "@tabler/icons-react": "^3.44.0",
     "cobe": "^2.0.1",
     "convex": "^1.41.0",
@@ -23,10 +24,12 @@
     "lucide-react": "^1.18.0",
     "motion": "^12.40.0",
     "next": "16.2.9",
+    "postprocessing": "^6.39.2",
     "puppeteer": "^25.1.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-dropzone": "^15.0.0",
+    "stripe": "^22.3.1",
     "three": "^0.184.0"
   },
   "devDependencies": {

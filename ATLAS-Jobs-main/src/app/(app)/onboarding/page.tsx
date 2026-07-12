@@ -306,7 +306,7 @@ export default function OnboardingPage() {
 
     try {
       const token = (await getToken()) || 'bypass-token-for-testing'
-      const uploadUrl = await generateUploadUrl()
+      const uploadUrl = await generateUploadUrl({})
 
       console.log('Uploading file to URL:', uploadUrl)
       const uploadResponse = await fetch(uploadUrl, {
@@ -669,7 +669,7 @@ export default function OnboardingPage() {
         <div className="mb-10">
           <div className="flex items-center justify-between relative px-2 mb-8">
             {/* Background Line */}
-            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[2px] bg-white/[0.04] -z-10" />
+            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[2px] bg-slate-200 dark:bg-white/[0.04] -z-10" />
             <div 
               className="absolute left-0 top-1/2 -translate-y-1/2 h-[2px] bg-gradient-to-r from-[#5b73ff] to-[#00c781] transition-all duration-500 -z-10" 
               style={{ width: `${((step - 1) / 5) * 100}%` }}
@@ -694,14 +694,14 @@ export default function OnboardingPage() {
                       : isCompleted
                       ? 'bg-[#00c781] text-black shadow-[0_0_12px_rgba(0,199,129,0.3)] cursor-pointer'
                       : isClickable
-                      ? 'bg-[#121214] border border-white/[0.06] text-white/40 hover:border-white/20 hover:text-white/80 cursor-pointer'
-                      : 'bg-[#121214] border border-white/[0.03] text-white/20 cursor-not-allowed'
+                      ? 'bg-slate-100 dark:bg-[#121214] border border-slate-300 dark:border-white/[0.06] text-slate-500 dark:text-white/40 hover:border-slate-400 dark:hover:border-white/20 hover:text-slate-800 dark:hover:text-white/80 cursor-pointer'
+                      : 'bg-slate-100 dark:bg-[#121214] border border-slate-200 dark:border-white/[0.03] text-slate-400 dark:text-white/20 cursor-not-allowed'
                   }`}
                 >
                   {isCompleted ? <Check className="w-4 h-4 stroke-[3px]" /> : s}
                   
                   <span className={`absolute -bottom-6 left-1/2 -translate-x-1/2 text-[9px] font-medium tracking-tight whitespace-nowrap hidden sm:block ${
-                    isActive ? 'text-white font-bold' : isCompleted ? 'text-white/60' : isClickable ? 'text-white/40' : 'text-white/10'
+                    isActive ? 'text-slate-900 dark:text-white font-bold' : isCompleted ? 'text-slate-600 dark:text-white/60' : isClickable ? 'text-slate-500 dark:text-white/40' : 'text-slate-400 dark:text-white/20'
                   }`}>
                     {s === 1 && 'Profile'}
                     {s === 2 && 'Field'}
@@ -720,23 +720,23 @@ export default function OnboardingPage() {
 
       {/* Screen 1: Who You Are */}
       {step === 1 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-8 shadow-2xl backdrop-blur-xl">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-8 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff] animate-ping" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 1: IDENTITY</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 1: IDENTITY</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Let's customize your profile.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               ATLAS matches jobs dynamically based on your specific career phase and requirements.
             </p>
           </div>
 
           {/* Journey Phase Cards */}
           <div className="space-y-4">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Where are you currently in your career?
             </span>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -755,18 +755,18 @@ export default function OnboardingPage() {
                     onClick={() => setJourneyStage(j.id)}
                     className={`flex items-start text-left p-4 rounded-2xl border transition-all active:scale-[0.99] cursor-pointer relative overflow-hidden group ${
                       isSelected
-                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)]'
-                        : 'border-white/[0.04] bg-[#09090b]/40 hover:border-white/10 hover:bg-white/[0.02]'
+                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)] text-[#5b73ff]'
+                        : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 hover:bg-slate-100/50 dark:hover:bg-white/[0.02] text-slate-600 dark:text-white/50'
                     }`}
                   >
                     <div className={`w-8 h-8 rounded-xl flex items-center justify-center mr-3.5 shrink-0 transition-all ${
-                      isSelected ? 'bg-[#5b73ff]/20 text-[#5b73ff]' : 'bg-white/[0.03] text-white/40 group-hover:text-white/60'
+                      isSelected ? 'bg-[#5b73ff]/20 text-[#5b73ff]' : 'bg-slate-200/50 dark:bg-white/[0.03] text-slate-450 dark:text-white/40 group-hover:text-slate-700 dark:group-hover:text-white/70'
                     }`}>
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="space-y-1">
-                      <span className={`text-xs font-bold block ${isSelected ? 'text-white' : 'text-white/70 group-hover:text-white/90'}`}>{j.label}</span>
-                      <span className="text-[10px] text-white/35 block font-light leading-snug">{j.desc}</span>
+                      <span className={`text-xs font-bold block ${isSelected ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-white/70 group-hover:text-slate-800 dark:group-hover:text-white/90'}`}>{j.label}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-white/35 block font-light leading-snug">{j.desc}</span>
                     </div>
                   </button>
                 )
@@ -777,12 +777,12 @@ export default function OnboardingPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
             {/* Academic Score Box */}
             <div className="space-y-4">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Academic Score (optional)
               </span>
-              <div className="bg-[#09090b]/40 border border-white/[0.04] p-4.5 rounded-2xl space-y-4">
+              <div className="bg-slate-50 dark:bg-[#09090b]/40 border border-slate-200 dark:border-white/[0.04] p-4.5 rounded-2xl space-y-4">
                 {/* Score Type Tabs Selector */}
-                <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#070709] border border-white/[0.04] rounded-xl">
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-[#070709] border border-slate-200/80 dark:border-white/[0.04] rounded-xl">
                   {[
                     { id: 'cgpa', label: '10.0 CGPA' },
                     { id: 'gpa', label: '4.0 GPA' },
@@ -797,8 +797,8 @@ export default function OnboardingPage() {
                       }}
                       className={`py-2 px-1 rounded-lg text-[9px] font-bold text-center transition-all cursor-pointer ${
                         scoreType === tab.id
-                          ? 'bg-[#5b73ff]/15 text-[#5b73ff] border border-[#5b73ff]/20 shadow-[0_0_10px_rgba(91,115,255,0.15)]'
-                          : 'text-white/40 hover:text-white/70 border border-transparent'
+                          ? 'bg-white dark:bg-[#5b73ff]/15 text-[#5b73ff] border border-slate-200 dark:border-[#5b73ff]/20 shadow-sm dark:shadow-[0_0_10px_rgba(91,115,255,0.15)]'
+                          : 'text-slate-500 dark:text-white/40 hover:text-slate-800 dark:hover:text-white/70 border border-transparent'
                       }`}
                     >
                       {tab.label}
@@ -816,13 +816,13 @@ export default function OnboardingPage() {
                       placeholder={scoreType === 'cgpa' ? "8.5" : scoreType === 'gpa' ? "3.6" : "85"}
                       value={cgpa}
                       onChange={(e) => setCgpa(e.target.value)}
-                      className="bg-[#070709] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl pl-4 pr-10 py-3 text-sm text-white/80 text-center w-28 font-mono transition-all"
+                      className="bg-white dark:bg-[#070709] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl pl-4 pr-10 py-3 text-sm text-slate-800 dark:text-white/80 text-center w-28 font-mono transition-all"
                     />
-                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-white/30">
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-slate-400 dark:text-white/30">
                       {scoreType === 'percentage' ? '%' : scoreType === 'gpa' ? '/4' : '/10'}
                     </span>
                   </div>
-                  <div className="text-[10px] text-white/30 font-light leading-relaxed">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-white/30 font-light leading-relaxed">
                     Used to pass auto-reject filters for academic cutoffs.
                   </div>
                 </div>
@@ -837,7 +837,7 @@ export default function OnboardingPage() {
 
             {/* Core Goal Box */}
             <div className="space-y-4">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Your Primary Goal
               </span>
               <div className="grid grid-cols-2 gap-2">
@@ -854,8 +854,8 @@ export default function OnboardingPage() {
                     onClick={() => setPrimaryGoal(g.id)}
                     className={`py-2.5 px-3 rounded-xl border text-[10px] font-bold text-center transition-all cursor-pointer ${
                       primaryGoal === g.id
-                        ? 'border-[#00c781] bg-[#00c781]/5 text-white shadow-[0_0_15px_rgba(0,199,129,0.08)]'
-                        : 'border-white/[0.04] bg-white/[0.005] hover:border-white/10 text-white/50'
+                        ? 'border-[#00c781] bg-[#00c781]/5 text-[#00c781] dark:text-white font-bold shadow-[0_0_15px_rgba(0,199,129,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-white/[0.005] hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/50'
                     }`}
                   >
                     {g.label}
@@ -866,7 +866,7 @@ export default function OnboardingPage() {
           </div>
 
           {/* Stepper Actions */}
-          <div className="flex justify-end pt-4 border-t border-white/[0.04]">
+          <div className="flex justify-end pt-4 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => {
                 if (isStep1Valid()) {
@@ -877,7 +877,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold text-white transition-all ${
                 isStep1Valid()
                   ? 'bg-gradient-to-r from-[#5b73ff] to-[#485eff] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_20px_rgba(91,115,255,0.25)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Continue <ArrowRight className="w-4 h-4" />
@@ -888,16 +888,16 @@ export default function OnboardingPage() {
 
       {/* Screen 2: Academic Discipline */}
       {step === 2 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl backdrop-blur-xl">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff]" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 2: EDUCATION</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 2: EDUCATION</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Select your academic discipline.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               This helps ATLAS isolate branch-specific opportunities (e.g. core electrical vs software dev).
             </p>
           </div>
@@ -916,13 +916,13 @@ export default function OnboardingPage() {
                   }`}
                 >
                   <div className={`w-9 h-9 rounded-xl flex items-center justify-center mr-3.5 shrink-0 transition-all ${
-                    isSelected ? 'bg-[#5b73ff]/20 text-[#5b73ff] scale-105' : 'bg-white/[0.03] text-white/40 group-hover:text-white/60'
+                    isSelected ? 'bg-[#5b73ff]/20 text-[#5b73ff] scale-105' : 'bg-slate-200/50 dark:bg-white/[0.03] text-slate-450 dark:text-white/40 group-hover:text-slate-700 dark:group-hover:text-white/70'
                   }`}>
                     {getAcademicIcon(f.id)}
                   </div>
                   <div className="space-y-1">
-                    <span className={`text-xs font-bold block ${isSelected ? 'text-white' : 'text-white/70 group-hover:text-white/90'}`}>{f.label}</span>
-                    <span className="text-[10px] text-white/35 block font-light leading-relaxed">{f.desc}</span>
+                    <span className={`text-xs font-bold block ${isSelected ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-white/70 group-hover:text-slate-800 dark:group-hover:text-white/90'}`}>{f.label}</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-white/35 block font-light leading-relaxed">{f.desc}</span>
                   </div>
                   {isSelected && (
                     <div className="absolute right-3.5 top-3.5 w-1.5 h-1.5 bg-[#00c781] rounded-full" />
@@ -933,8 +933,8 @@ export default function OnboardingPage() {
           </div>
 
           {academicField === 'Other' && (
-            <div className="space-y-2.5 p-4 bg-white/[0.01] border border-white/[0.04] rounded-2xl animate-fadeIn">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <div className="space-y-2.5 p-4 bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.04] rounded-2xl animate-fadeIn">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Specify Academic Field
               </span>
               <input
@@ -942,16 +942,16 @@ export default function OnboardingPage() {
                 placeholder="Enter your field (e.g. Aerospace Engineering, Finance, Biotech)..."
                 value={customAcademicField}
                 onChange={(e) => setCustomAcademicField(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl px-4 py-3.5 text-xs text-white/80 transition-all"
+                className="w-full bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] text-slate-800 dark:focus:outline-none rounded-xl px-4 py-3.5 text-xs text-slate-800 dark:text-white/80 transition-all"
               />
             </div>
           )}
 
           {/* Stepper Actions */}
-          <div className="flex justify-between items-center pt-5 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => setStep(1)}
-              className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
             >
               ← Back
             </button>
@@ -965,7 +965,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold text-white transition-all ${
                 isStep2Valid()
                   ? 'bg-gradient-to-r from-[#5b73ff] to-[#485eff] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_20px_rgba(91,115,255,0.25)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Continue <ArrowRight className="w-4 h-4" />
@@ -976,23 +976,23 @@ export default function OnboardingPage() {
 
       {/* Screen 3: DNA & Domains */}
       {step === 3 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl backdrop-blur-xl">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff]" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 3: DRIVERS & SKILLS</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 3: DRIVERS & SKILLS</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Tell us what excites you.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               Select your career archetype and core domains to fine-tune recommendations.
             </p>
           </div>
 
           {/* Career DNA */}
           <div className="space-y-3">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Career DNA (Select all that fit your vibe)
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1011,12 +1011,12 @@ export default function OnboardingPage() {
                     onClick={() => toggleDNA(dna.id)}
                     className={`flex flex-col text-left p-4 rounded-2xl border transition-all active:scale-[0.99] cursor-pointer relative ${
                       active
-                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)]'
-                        : 'border-white/[0.04] bg-[#09090b]/40 hover:border-white/10 hover:bg-white/[0.02]'
+                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)] text-[#5b73ff]'
+                        : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 hover:bg-slate-100/50 dark:hover:bg-white/[0.02] text-slate-600 dark:text-white/50'
                     }`}
                   >
-                    <span className="text-xs font-bold text-white/95">{dna.label}</span>
-                    <span className="text-[10px] text-white/35 mt-1 font-light leading-relaxed">{dna.desc}</span>
+                    <span className="text-xs font-bold text-slate-800 dark:text-white/95">{dna.label}</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-white/35 mt-1 font-light leading-relaxed">{dna.desc}</span>
                     {active && (
                       <div className="absolute right-3 top-3 w-1.5 h-1.5 bg-[#5b73ff] rounded-full" />
                     )}
@@ -1028,7 +1028,7 @@ export default function OnboardingPage() {
 
           {/* Technical Domains */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Technical Domains
             </span>
             <div className="flex flex-wrap gap-2">
@@ -1041,8 +1041,8 @@ export default function OnboardingPage() {
                     onClick={() => toggleDomain(cleanName)}
                     className={`py-2 px-3.5 rounded-xl border text-[10px] font-bold text-center transition-all cursor-pointer flex items-center gap-1.5 ${
                       active
-                        ? 'border-[#00c781] bg-[#00c781]/5 text-white shadow-[0_0_15px_rgba(0,199,129,0.08)]'
-                        : 'border-white/[0.05] bg-white/[0.01] hover:border-white/10 hover:bg-white/[0.02] text-white/60'
+                        ? 'border-[#00c781] bg-[#00c781]/5 text-slate-900 dark:text-white font-bold shadow-[0_0_15px_rgba(0,199,129,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 hover:bg-slate-100/50 dark:hover:bg-white/[0.02] text-slate-500 dark:text-white/60'
                     }`}
                   >
                     {domain}
@@ -1054,8 +1054,8 @@ export default function OnboardingPage() {
           </div>
 
           {targetDomains.includes('Other') && (
-            <div className="space-y-2 p-4 bg-white/[0.01] border border-white/[0.04] rounded-2xl animate-fadeIn">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <div className="space-y-2 p-4 bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.04] rounded-2xl animate-fadeIn">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Specify Domain
               </span>
               <input
@@ -1063,14 +1063,14 @@ export default function OnboardingPage() {
                 placeholder="Enter custom technical domain (e.g. Embedded Firmware, Game Engine Dev)..."
                 value={customDomainName}
                 onChange={(e) => setCustomDomainName(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl px-4 py-3 text-xs text-white/80 transition-all"
+                className="w-full bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] text-slate-800 dark:focus:outline-none rounded-xl px-4 py-3 text-xs text-slate-800 dark:text-white/80 transition-all"
               />
             </div>
           )}
 
           {/* Industry Sectors */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Preferred Industry Sectors
             </span>
             <div className="flex flex-wrap gap-2">
@@ -1082,8 +1082,8 @@ export default function OnboardingPage() {
                     onClick={() => toggleIndustry(ind)}
                     className={`py-2 px-3.5 rounded-xl border text-[10px] font-bold text-center transition-all cursor-pointer flex items-center gap-1.5 ${
                       active
-                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-white shadow-[0_0_15px_rgba(91,115,255,0.08)]'
-                        : 'border-white/[0.05] bg-white/[0.01] hover:border-white/10 hover:bg-white/[0.02] text-white/60'
+                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-slate-900 dark:text-white font-bold shadow-[0_0_15px_rgba(91,115,255,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 hover:bg-slate-100/50 dark:hover:bg-white/[0.02] text-slate-500 dark:text-white/60'
                     }`}
                   >
                     {ind === 'Other' ? '❓ Other' : ind}
@@ -1095,8 +1095,8 @@ export default function OnboardingPage() {
           </div>
 
           {targetIndustries.includes('Other') && (
-            <div className="space-y-2 p-4 bg-white/[0.01] border border-white/[0.04] rounded-2xl animate-fadeIn">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <div className="space-y-2 p-4 bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.04] rounded-2xl animate-fadeIn">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Specify Sector
               </span>
               <input
@@ -1104,16 +1104,16 @@ export default function OnboardingPage() {
                 placeholder="Enter custom industry sector (e.g. CleanTech, SpaceTech)..."
                 value={customIndustryName}
                 onChange={(e) => setCustomIndustryName(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl px-4 py-3 text-xs text-white/80 transition-all"
+                className="w-full bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] text-slate-800 dark:focus:outline-none rounded-xl px-4 py-3 text-xs text-slate-800 dark:text-white/80 transition-all"
               />
             </div>
           )}
 
           {/* Stepper Actions */}
-          <div className="flex justify-between items-center pt-5 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => setStep(2)}
-              className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
             >
               ← Back
             </button>
@@ -1127,7 +1127,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold text-white transition-all ${
                 isStep3Valid()
                   ? 'bg-gradient-to-r from-[#5b73ff] to-[#485eff] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_20px_rgba(91,115,255,0.25)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Continue <ArrowRight className="w-4 h-4" />
@@ -1138,23 +1138,23 @@ export default function OnboardingPage() {
 
       {/* Screen 4: Target Companies */}
       {step === 4 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl backdrop-blur-xl">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff]" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 4: TARGET CORPORATES</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 4: TARGET CORPORATES</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Company types & sizes.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               This helps ATLAS match you to the right team environment, from 3-person setups to giant MNC structures.
             </p>
           </div>
 
           {/* Company Type Preference */}
           <div className="space-y-3">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Preferred Company Structures (Select all)
             </span>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1173,12 +1173,12 @@ export default function OnboardingPage() {
                     onClick={() => toggleCompanyType(type.id)}
                     className={`flex flex-col text-left p-4 rounded-2xl border transition-all active:scale-[0.99] cursor-pointer relative ${
                       active
-                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)]'
-                        : 'border-white/[0.04] bg-[#09090b]/40 hover:border-white/10 hover:bg-white/[0.02]'
+                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_20px_rgba(91,115,255,0.1)] text-[#5b73ff]'
+                        : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 hover:bg-slate-100/50 dark:hover:bg-white/[0.02] text-slate-600 dark:text-white/50'
                     }`}
                   >
-                    <span className="text-xs font-bold text-white/95">{type.label}</span>
-                    <span className="text-[10px] text-white/35 mt-1 font-light leading-snug">{type.desc}</span>
+                    <span className="text-xs font-bold text-slate-800 dark:text-white/95">{type.label}</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-white/35 mt-1 font-light leading-snug">{type.desc}</span>
                     {active && (
                       <div className="absolute right-3.5 top-3.5 w-1.5 h-1.5 bg-[#5b73ff] rounded-full" />
                     )}
@@ -1190,7 +1190,7 @@ export default function OnboardingPage() {
 
           {/* Company Size Selector */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Company Size Preference
             </span>
             <div className="grid grid-cols-5 gap-2">
@@ -1208,12 +1208,12 @@ export default function OnboardingPage() {
                     onClick={() => setCompanySizes(prev => prev.includes(size.id) ? prev.filter(s => s !== size.id) : [...prev, size.id])}
                     className={`flex flex-col items-center py-3 px-1.5 rounded-xl border text-center transition-all cursor-pointer ${
                       active
-                        ? 'border-[#00c781] bg-[#00c781]/5 text-white shadow-[0_0_12px_rgba(0,199,129,0.08)]'
-                        : 'border-white/[0.05] bg-white/[0.01] hover:border-white/10 text-white/50'
+                        ? 'border-[#00c781] bg-[#00c781]/5 text-slate-900 dark:text-white font-bold shadow-[0_0_12px_rgba(0,199,129,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-white/[0.01] hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/50'
                     }`}
                   >
                     <span className="text-xs font-extrabold">{size.label}</span>
-                    <span className="text-[9px] font-mono text-white/30 mt-0.5">{size.desc}</span>
+                    <span className="text-[9px] font-mono text-slate-400 dark:text-slate-400 dark:text-white/30 mt-0.5">{size.desc}</span>
                   </button>
                 )
               })}
@@ -1222,15 +1222,15 @@ export default function OnboardingPage() {
 
           {/* Dream Companies Selector */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Dream Companies (ATLAS locks/filters matching options)
             </span>
             <div className="space-y-3">
-              <div className="flex flex-wrap gap-2 min-h-[46px] p-2 bg-[#0a0a0c] border border-white/[0.08] hover:border-white/15 focus-within:border-[#5b73ff] rounded-xl transition-all items-center">
+              <div className="flex flex-wrap gap-2 min-h-[46px] p-2 bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/15 focus-within:border-[#5b73ff] rounded-xl transition-all items-center">
                 {dreamCompanies.map(c => (
-                  <span key={c} className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#5b73ff]/10 border border-[#5b73ff]/20 text-[10px] text-white font-mono rounded-lg">
+                  <span key={c} className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#5b73ff]/10 border border-[#5b73ff]/20 text-[10px] text-slate-800 dark:text-white font-mono rounded-lg">
                     {c}
-                    <button type="button" onClick={() => removeDreamCompany(c)} className="text-white/40 hover:text-white/80 font-bold">&times;</button>
+                    <button type="button" onClick={() => removeDreamCompany(c)} className="text-slate-500 dark:text-white/40 hover:text-slate-800 dark:text-white/80 font-bold">&times;</button>
                   </span>
                 ))}
                 <input
@@ -1244,20 +1244,20 @@ export default function OnboardingPage() {
                       addDreamCompany(companyInput)
                     }
                   }}
-                  className="flex-1 bg-transparent text-xs text-white focus:outline-none border-none py-1 min-w-[120px]"
+                  className="flex-1 bg-transparent text-xs text-slate-800 dark:text-white focus:outline-none border-none py-1 min-w-[120px]"
                 />
               </div>
 
               {/* Suggestions */}
               <div className="space-y-2">
-                <p className="text-[9px] font-mono text-white/30 font-bold uppercase tracking-wider">Suggestions:</p>
+                <p className="text-[9px] font-mono text-slate-450 dark:text-slate-400 dark:text-white/30 font-bold uppercase tracking-wider">Suggestions:</p>
                 <div className="flex flex-wrap gap-1.5">
                   {POPULAR_COMPANIES.filter(c => !dreamCompanies.includes(c)).map(c => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => addDreamCompany(c)}
-                      className="px-3 py-1.5 text-[9px] font-mono text-white/40 hover:text-white/85 border border-white/[0.05] bg-white/[0.01] hover:bg-white/[0.03] rounded-lg transition-colors cursor-pointer"
+                      className="px-3 py-1.5 text-[9px] font-mono text-slate-500 dark:text-slate-500 dark:text-white/40 hover:text-slate-800 dark:hover:text-white/85 border border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-white/[0.01] hover:bg-slate-100 dark:hover:bg-white/[0.03] rounded-lg transition-colors cursor-pointer"
                     >
                       + {c}
                     </button>
@@ -1268,10 +1268,10 @@ export default function OnboardingPage() {
           </div>
 
           {/* Stepper Actions */}
-          <div className="flex justify-between items-center pt-5 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => setStep(3)}
-              className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
             >
               ← Back
             </button>
@@ -1285,7 +1285,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold text-white transition-all ${
                 isStep4Valid()
                   ? 'bg-gradient-to-r from-[#5b73ff] to-[#485eff] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_20px_rgba(91,115,255,0.25)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Continue <ArrowRight className="w-4 h-4" />
@@ -1296,30 +1296,30 @@ export default function OnboardingPage() {
 
       {/* Screen 5: Your Situation */}
       {step === 5 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl backdrop-blur-xl animate-fadeIn">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white animate-fadeIn">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff]" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 5: LOCATION & SALARY</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 5: LOCATION & SALARY</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Location details & salary expectations.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               Establish geographical, immigration constraints, and set minimum acceptable compensation rates.
             </p>
           </div>
 
           {/* Target Country Custom Searchable Dropdown */}
           <div className="space-y-3">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Where do you want to work? (Target Country)
             </span>
             <div className="relative" ref={countryDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsCountryDropdownOpen(!isCountryDropdownOpen)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.08] hover:border-white/15 rounded-xl px-4 py-3.5 text-xs text-white/80 focus:border-[#5b73ff] focus:outline-none transition-all flex items-center justify-between cursor-pointer"
+                className="w-full bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/15 rounded-xl px-4 py-3.5 text-xs text-slate-800 dark:text-white/80 focus:border-[#5b73ff] focus:outline-none transition-all flex items-center justify-between cursor-pointer"
               >
                 <div className="flex items-center gap-2">
                   {selectedCountryCode ? (
@@ -1332,29 +1332,29 @@ export default function OnboardingPage() {
                       </span>
                     </>
                   ) : (
-                    <span className="text-white/35">Select Country...</span>
+                    <span className="text-slate-400 dark:text-white/35">Select Country...</span>
                   )}
                 </div>
-                <ChevronDown className={`w-4 h-4 text-white/40 transition-transform duration-200 ${isCountryDropdownOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-4 h-4 text-slate-500 dark:text-white/40 transition-transform duration-200 ${isCountryDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {isCountryDropdownOpen && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-[#0d0d10] border border-white/[0.1] rounded-xl shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-xl z-50 overflow-hidden animate-fadeIn">
-                  <div className="p-2 border-b border-white/[0.05] flex items-center gap-2">
-                    <Search className="w-3.5 h-3.5 text-white/35 shrink-0" />
+                <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-[#0d0d10] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-xl dark:shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-xl z-50 overflow-hidden animate-fadeIn">
+                  <div className="p-2 border-b border-slate-200 dark:border-white/[0.05] flex items-center gap-2">
+                    <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 dark:text-white/35 shrink-0" />
                     <input
                       type="text"
                       placeholder="Search country..."
                       value={countrySearchQuery}
                       onChange={(e) => setCountrySearchQuery(e.target.value)}
-                      className="w-full bg-transparent border-none text-xs text-white placeholder-white/20 focus:outline-none py-1"
+                      className="w-full bg-transparent border-none text-xs text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-white/20 focus:outline-none py-1"
                       autoFocus
                     />
                     {countrySearchQuery && (
                       <button
                         type="button"
                         onClick={() => setCountrySearchQuery('')}
-                        className="text-white/40 hover:text-white/85"
+                        className="text-slate-500 dark:text-white/40 hover:text-white/85"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1373,8 +1373,8 @@ export default function OnboardingPage() {
                           }}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs text-left transition-colors cursor-pointer ${
                             selectedCountryCode === country.code
-                              ? 'bg-[#5b73ff]/10 text-white font-bold'
-                              : 'hover:bg-white/[0.03] text-white/70 hover:text-white'
+                              ? 'bg-[#5b73ff]/10 text-[#5b73ff] dark:text-white font-bold'
+                              : 'hover:bg-slate-100 dark:hover:bg-white/[0.03] text-slate-600 dark:text-white/70 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           <div className="flex items-center gap-2">
@@ -1387,7 +1387,7 @@ export default function OnboardingPage() {
                         </button>
                       ))
                     ) : (
-                      <p className="text-[10px] text-white/30 font-mono text-center py-4">No countries found</p>
+                      <p className="text-[10px] text-slate-400 dark:text-white/30 font-mono text-center py-4">No countries found</p>
                     )}
                   </div>
                 </div>
@@ -1396,8 +1396,8 @@ export default function OnboardingPage() {
           </div>
 
           {selectedCountryCode === 'OTHER' && (
-            <div className="space-y-2 p-4 bg-white/[0.01] border border-white/[0.04] rounded-2xl animate-fadeIn">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <div className="space-y-2 p-4 bg-slate-50 dark:bg-white/[0.01] border border-slate-200 dark:border-white/[0.04] rounded-2xl animate-fadeIn">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Specify Country
               </span>
               <input
@@ -1405,25 +1405,25 @@ export default function OnboardingPage() {
                 placeholder="Enter country name..."
                 value={customCountryName}
                 onChange={(e) => setCustomCountryName(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl px-4 py-3 text-xs text-white/80 transition-all"
+                className="w-full bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] text-slate-800 dark:focus:outline-none rounded-xl px-4 py-3 text-xs text-slate-800 dark:text-white/80 transition-all"
               />
             </div>
           )}
 
           {/* Preferred Cities Searchable Selector */}
           <div className="space-y-3 animate-fadeIn">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Preferred Cities in {AVAILABLE_COUNTRIES.find(c => c.code === selectedCountryCode)?.name || 'target country'}
             </span>
             <div className="relative" ref={cityDropdownRef}>
-              <div className="flex flex-wrap gap-2 min-h-[46px] p-2 bg-[#0a0a0c] border border-white/[0.08] hover:border-white/15 focus-within:border-[#5b73ff] rounded-xl transition-all items-center">
+              <div className="flex flex-wrap gap-2 min-h-[46px] p-2 bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/15 focus-within:border-[#5b73ff] rounded-xl transition-all items-center">
                 {preferredCities.map(city => (
-                  <span key={city} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#00c781]/15 border border-[#00c781]/20 text-[10px] text-white font-mono rounded-lg">
+                  <span key={city} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#00c781]/10 dark:bg-[#00c781]/15 border border-[#00c781]/20 text-[10px] text-slate-800 dark:text-white font-mono rounded-lg">
                     {city}
                     <button
                       type="button"
                       onClick={() => setPreferredCities(preferredCities.filter(c => c !== city))}
-                      className="text-white/40 hover:text-white/80 font-bold"
+                      className="text-slate-500 dark:text-white/40 hover:text-slate-800 dark:text-white/80 font-bold"
                     >
                       &times;
                     </button>
@@ -1439,17 +1439,17 @@ export default function OnboardingPage() {
                       setCitySearchQuery(e.target.value)
                       setIsCityDropdownOpen(true)
                     }}
-                    className="w-full bg-transparent text-xs text-white focus:outline-none border-none py-1 pr-6"
+                    className="w-full bg-transparent text-xs text-slate-800 dark:text-white focus:outline-none border-none py-1 pr-6"
                   />
                   <ChevronDown 
-                    className="w-4 h-4 text-white/30 cursor-pointer absolute right-1 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 text-slate-400 dark:text-white/30 cursor-pointer absolute right-1 top-1/2 -translate-y-1/2"
                     onClick={() => setIsCityDropdownOpen(!isCityDropdownOpen)}
                   />
                 </div>
               </div>
 
               {isCityDropdownOpen && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-[#0d0d10] border border-white/[0.1] rounded-xl shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-xl z-50 overflow-hidden animate-fadeIn">
+                <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-[#0d0d10] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-xl dark:shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-xl z-50 overflow-hidden animate-fadeIn">
                   <div className="max-h-[200px] overflow-y-auto p-1.5 space-y-0.5">
                     {cityDropdownOptions.map((city) => {
                       const isChosen = preferredCities.includes(city)
@@ -1468,8 +1468,8 @@ export default function OnboardingPage() {
                           }}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs text-left transition-colors cursor-pointer ${
                             isChosen
-                              ? 'bg-[#00c781]/15 text-white font-bold'
-                              : 'hover:bg-white/[0.03] text-white/70 hover:text-white'
+                              ? 'bg-[#00c781]/15 text-slate-800 dark:text-white font-bold'
+                              : 'hover:bg-slate-100 dark:hover:bg-white/[0.03] text-slate-600 dark:text-white/70 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           <span>{city}</span>
@@ -1501,7 +1501,7 @@ export default function OnboardingPage() {
                         setShowCustomCityInput(true)
                         setIsCityDropdownOpen(false)
                       }}
-                      className="w-full flex items-center gap-2 px-3.5 py-2.5 text-white/40 hover:bg-white/[0.03] hover:text-white text-xs rounded-lg cursor-pointer"
+                      className="w-full flex items-center gap-2 px-3.5 py-2.5 text-slate-500 dark:text-white/40 hover:bg-white/[0.03] hover:text-white text-xs rounded-lg cursor-pointer"
                     >
                       <span>➕ Add Custom City...</span>
                     </button>
@@ -1518,7 +1518,7 @@ export default function OnboardingPage() {
                 placeholder="Enter custom city..."
                 value={customCityName}
                 onChange={(e) => setCustomCityName(e.target.value)}
-                className="flex-1 bg-[#0a0a0c] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none rounded-xl px-4 py-3.5 text-xs text-white/80 transition-all"
+                className="flex-1 bg-slate-50 dark:bg-[#0a0a0c] border border-slate-200 dark:border-white/[0.08] focus:border-[#5b73ff] text-slate-800 dark:focus:outline-none rounded-xl px-4 py-3.5 text-xs text-slate-800 dark:text-white/80 transition-all"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
@@ -1555,7 +1555,7 @@ export default function OnboardingPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
             {/* Work Style Selection */}
             <div className="space-y-3">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Work Style
               </span>
               <div className="grid grid-cols-3 gap-2">
@@ -1569,8 +1569,8 @@ export default function OnboardingPage() {
                     onClick={() => setWorkStyle(ws.id)}
                     className={`py-3 px-2 rounded-xl border text-[10px] font-bold text-center transition-all cursor-pointer ${
                       workStyle === ws.id
-                        ? 'border-[#00c781] bg-[#00c781]/5 text-white shadow-[0_0_15px_rgba(0,199,129,0.08)]'
-                        : 'border-white/[0.05] bg-[#09090b]/40 hover:border-white/10 text-white/60'
+                        ? 'border-[#00c781] bg-[#00c781]/5 text-slate-900 dark:text-white font-bold shadow-[0_0_15px_rgba(0,199,129,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/60'
                     }`}
                   >
                     {ws.label}
@@ -1581,7 +1581,7 @@ export default function OnboardingPage() {
 
             {/* Target Timeline */}
             <div className="space-y-3">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 Start Search Timeline
               </span>
               <div className="grid grid-cols-2 gap-2">
@@ -1596,8 +1596,8 @@ export default function OnboardingPage() {
                     onClick={() => setTimeline(t.id)}
                     className={`py-3 px-2 rounded-xl border text-[10px] font-bold text-center transition-all cursor-pointer truncate ${
                       timeline === t.id
-                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-white shadow-[0_0_15px_rgba(91,115,255,0.08)]'
-                        : 'border-white/[0.05] bg-[#09090b]/40 hover:border-white/10 text-white/50'
+                        ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-slate-900 dark:text-white font-bold shadow-[0_0_15px_rgba(91,115,255,0.08)]'
+                        : 'border-slate-200 dark:border-white/[0.05] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/50'
                     }`}
                   >
                     {t.label}
@@ -1609,7 +1609,7 @@ export default function OnboardingPage() {
 
           {/* Work Authorization Selector */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Work Authorization Context
             </span>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1619,23 +1619,23 @@ export default function OnboardingPage() {
                   onClick={() => setWorkAuth(authOption.id)}
                   className={`flex items-center gap-2.5 p-3.5 rounded-2xl border transition-all text-left cursor-pointer ${
                     workAuth === authOption.id
-                      ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-white font-bold'
-                      : 'border-white/[0.04] bg-[#09090b]/40 hover:border-white/10 text-white/60'
+                      ? 'border-[#5b73ff] bg-[#5b73ff]/5 text-slate-900 dark:text-white font-bold'
+                      : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/60'
                   }`}
                 >
                   <span className="text-[10px] leading-snug">{authOption.label}</span>
                 </button>
               ))}
             </div>
-            <p className="text-[9px] font-mono text-white/25 mt-1 flex items-start gap-1">
-              <InfoIcon className="w-3.5 h-3.5 text-white/40 shrink-0" />
+            <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 dark:text-white/25 mt-1 flex items-start gap-1">
+              <InfoIcon className="w-3.5 h-3.5 text-slate-500 dark:text-white/40 shrink-0" />
               <span>Used dynamically to bypass roles with sponsorship constraints — never disclosed to recruiters.</span>
             </p>
           </div>
 
           {/* Salary Expectations Glassmorphic Panel */}
-          <div className="space-y-5 bg-white/[0.01] border border-white/[0.04] rounded-2xl p-5 pt-4">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+          <div className="space-y-5 bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/80 dark:border-white/[0.04] rounded-2xl p-5 pt-4">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Salary Expectations Thresholds
             </span>
             
@@ -1643,8 +1643,8 @@ export default function OnboardingPage() {
               {/* Internship monthly range */}
               <div className="space-y-3.5">
                 <div className="flex justify-between items-center">
-                  <span className="text-[10px] text-white/45">Monthly Internship (₹/mo)</span>
-                  <span className="text-[11px] font-mono text-[#00c781] font-bold px-2 py-0.5 bg-[#00c781]/10 rounded border border-[#00c781]/20">
+                  <span className="text-[10px] text-slate-500 dark:text-white/45">Monthly Internship (₹/mo)</span>
+                  <span className="text-[11px] font-mono text-[#00c781] font-bold px-2 py-0.5 bg-[#00c781]/5 dark:bg-[#00c781]/10 rounded border border-[#00c781]/20">
                     {salaryInternship === 0 ? 'Unpaid / Open' : `₹${salaryInternship.toLocaleString()}/mo`}
                   </span>
                 </div>
@@ -1655,9 +1655,9 @@ export default function OnboardingPage() {
                   step="5000"
                   value={salaryInternship}
                   onChange={(e) => setSalaryInternship(parseInt(e.target.value))}
-                  className="w-full h-1 bg-white/10 rounded-lg appearance-none cursor-pointer accent-[#5b73ff]"
+                  className="w-full h-1 bg-slate-200 dark:bg-white/10 rounded-lg appearance-none cursor-pointer accent-[#5b73ff]"
                 />
-                <div className="flex justify-between text-[9px] text-white/20 font-mono">
+                <div className="flex justify-between text-[9px] text-slate-300 dark:text-white/20 font-mono">
                   <span>₹0 (Open)</span>
                   <span>₹1.5L/mo</span>
                 </div>
@@ -1666,8 +1666,8 @@ export default function OnboardingPage() {
               {/* Full-time LPA range */}
               <div className="space-y-3.5">
                 <div className="flex justify-between items-center">
-                  <span className="text-[10px] text-white/45">Full-time Base (LPA)</span>
-                  <span className="text-[11px] font-mono text-[#00c781] font-bold px-2 py-0.5 bg-[#00c781]/10 rounded border border-[#00c781]/20">
+                  <span className="text-[10px] text-slate-500 dark:text-white/45">Full-time Base (LPA)</span>
+                  <span className="text-[11px] font-mono text-[#00c781] font-bold px-2 py-0.5 bg-[#00c781]/5 dark:bg-[#00c781]/10 rounded border border-[#00c781]/20">
                     ₹{salaryFulltime} LPA
                   </span>
                 </div>
@@ -1678,9 +1678,9 @@ export default function OnboardingPage() {
                   step="1"
                   value={salaryFulltime}
                   onChange={(e) => setSalaryFulltime(parseInt(e.target.value))}
-                  className="w-full h-1 bg-white/10 rounded-lg appearance-none cursor-pointer accent-[#5b73ff]"
+                  className="w-full h-1 bg-slate-200 dark:bg-white/10 rounded-lg appearance-none cursor-pointer accent-[#5b73ff]"
                 />
-                <div className="flex justify-between text-[9px] text-white/20 font-mono">
+                <div className="flex justify-between text-[9px] text-slate-300 dark:text-white/20 font-mono">
                   <span>₹3L (Min)</span>
                   <span>₹35L+ LPA</span>
                 </div>
@@ -1689,10 +1689,10 @@ export default function OnboardingPage() {
           </div>
 
           {/* Stepper Actions */}
-          <div className="flex justify-between items-center pt-5 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => setStep(4)}
-              className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
             >
               ← Back
             </button>
@@ -1706,7 +1706,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold text-white transition-all ${
                 isStep5Valid()
                   ? 'bg-gradient-to-r from-[#5b73ff] to-[#485eff] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_20px_rgba(91,115,255,0.25)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Continue <ArrowRight className="w-4 h-4" />
@@ -1717,16 +1717,16 @@ export default function OnboardingPage() {
 
       {/* Screen 6: Resume Upload + Skill Verification */}
       {step === 6 && (
-        <div className="onboarding-card bg-[#0d0d11]/85 border border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl backdrop-blur-xl">
+        <div className="onboarding-card bg-white/85 dark:bg-[#0d0d11]/85 border border-slate-200 dark:border-white/[0.06] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl backdrop-blur-xl text-slate-800 dark:text-white">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/[0.02] border border-white/[0.06] rounded-full">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-[#5b73ff]" />
-              <span className="text-[10px] font-mono text-white/50 tracking-wider">STEP 6: INGESTION CHECK</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-white/50 tracking-wider">STEP 6: INGESTION CHECK</span>
             </div>
-            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Upload resume & confirm skills.
             </h1>
-            <p className="text-white/40 text-xs font-light">
+            <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light">
               Uploading activates resume skill extraction to cross-reference targets. You can also self-rate confidence.
             </p>
           </div>
@@ -1736,19 +1736,19 @@ export default function OnboardingPage() {
             {...getRootProps()}
             className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center text-center cursor-pointer transition-all ${
               isDragActive 
-                ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_25px_rgba(91,115,255,0.12)]' 
-                : 'border-white/[0.08] bg-[#09090b]/20 hover:border-white/15'
+                ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_25px_rgba(91,115,255,0.12)]'
+                : 'border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09090b]/20 hover:border-slate-300 dark:hover:border-white/15'
             }`}
           >
             <input {...getInputProps()} />
             
             {uploadPhase === 'idle' && (
               <>
-                <div className="w-12 h-12 bg-white/[0.02] border border-white/[0.06] rounded-xl flex items-center justify-center mb-3 transition-transform hover:scale-105">
-                  <Upload className="w-6 h-6 text-white/30" />
+                <div className="w-12 h-12 bg-slate-100 dark:bg-white/[0.02] border border-slate-200 dark:border-white/[0.06] rounded-xl flex items-center justify-center mb-3 transition-transform hover:scale-105">
+                  <Upload className="w-6 h-6 text-slate-400 dark:text-slate-400 dark:text-white/30" />
                 </div>
-                <h3 className="text-xs font-bold mb-1 text-white/90">Drop your resume here or click to browse files</h3>
-                <p className="text-[9px] text-white/30 font-mono">PDF, DOCX accepted · Max 5MB</p>
+                <h3 className="text-xs font-bold mb-1 text-slate-800 dark:text-white/90">Drop your resume here or click to browse files</h3>
+                <p className="text-[9px] text-slate-400 dark:text-white/30 font-mono">PDF, DOCX accepted · Max 5MB</p>
               </>
             )}
 
@@ -1761,17 +1761,17 @@ export default function OnboardingPage() {
                 <div className="h-1 bg-white/[0.05] rounded-full overflow-hidden relative">
                   <div className="h-full bg-gradient-to-r from-[#5b73ff] to-[#00c781] rounded-full animate-pulse" style={{ width: '75%' }} />
                 </div>
-                <span className="text-[9px] text-white/30 font-mono truncate block max-w-full">{fileName}</span>
+                <span className="text-[9px] text-slate-400 dark:text-white/30 font-mono truncate block max-w-full">{fileName}</span>
               </div>
             )}
 
             {uploadPhase === 'done' && (
               <div className="flex flex-col items-center gap-2.5">
-                <div className="w-11 h-11 bg-[#00c781]/15 border border-[#00c781]/30 rounded-xl flex items-center justify-center">
+                <div className="w-11 h-11 bg-[#00c781]/10 dark:bg-[#00c781]/15 border border-[#00c781]/25 dark:border-[#00c781]/30 rounded-xl flex items-center justify-center">
                   <CheckCircle className="w-5 h-5 text-[#00c781]" />
                 </div>
-                <h3 className="text-xs font-bold text-white/95">Resume Processed Successfully!</h3>
-                <span className="text-[9px] text-white/35 font-mono">{fileName}</span>
+                <h3 className="text-xs font-bold text-slate-800 dark:text-white/95">Resume Processed Successfully!</h3>
+                <span className="text-[9px] text-slate-400 dark:text-white/35 font-mono">{fileName}</span>
               </div>
             )}
 
@@ -1779,14 +1779,14 @@ export default function OnboardingPage() {
               <div className="flex flex-col items-center gap-2.5">
                 <AlertCircle className="w-6 h-6 text-[#ff4545]" />
                 <p className="text-[10px] text-[#ff4545] font-mono">{uploadError}</p>
-                <span className="text-[9px] text-white/35 hover:underline font-bold">Click to try again</span>
+                <span className="text-[9px] text-slate-400 dark:text-white/35 hover:underline font-bold">Click to try again</span>
               </div>
             )}
           </div>
 
           {/* Stretch Selection Preferences */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Search Tolerance Range
             </span>
             <div className="grid grid-cols-1 gap-2.5">
@@ -1800,12 +1800,12 @@ export default function OnboardingPage() {
                   onClick={() => setStretchPref(s.id)}
                   className={`flex flex-col text-left p-4 rounded-2xl border transition-all active:scale-[0.99] cursor-pointer ${
                     stretchPref === s.id
-                      ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_25px_rgba(91,115,255,0.1)]'
-                      : 'border-white/[0.04] bg-[#09090b]/40 hover:border-white/10'
+                      ? 'border-[#5b73ff] bg-[#5b73ff]/5 shadow-[0_0_25px_rgba(91,115,255,0.1)] text-[#5b73ff]'
+                      : 'border-slate-200 dark:border-white/[0.04] bg-slate-50 dark:bg-[#09090b]/40 hover:border-slate-300 dark:hover:border-white/10 text-slate-500 dark:text-white/50'
                   }`}
                 >
-                  <span className="text-xs font-bold text-white/95">{s.label}</span>
-                  <span className="text-[10px] text-white/35 mt-1 font-light leading-snug">{s.desc}</span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-white/95">{s.label}</span>
+                  <span className="text-[10px] text-slate-400 dark:text-white/35 mt-1 font-light leading-snug">{s.desc}</span>
                 </button>
               ))}
             </div>
@@ -1813,17 +1813,17 @@ export default function OnboardingPage() {
 
           {/* Skill Confidence Rating Grid */}
           <div className="space-y-3 pt-2">
-            <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
               Skill Confidence Audit
             </span>
-            <p className="text-[10px] text-white/30 leading-normal font-light">
+            <p className="text-[10px] text-slate-400 dark:text-white/30 leading-normal font-light">
               Self-rating helps ATLAS weights matching scores to avoid suggesting roles you are not ready for.
             </p>
 
-            <div className="space-y-2 bg-[#09090b]/50 border border-white/[0.04] p-4.5 rounded-2xl max-h-[220px] overflow-y-auto pr-1">
+            <div className="space-y-2 bg-slate-50 dark:bg-[#09090b]/50 border border-slate-200 dark:border-white/[0.04] p-4.5 rounded-2xl max-h-[220px] overflow-y-auto pr-1">
               {skillsList.map((skillItem, index) => (
-                <div key={skillItem.skill} className="flex items-center justify-between py-2 border-b border-white/[0.03] last:border-0">
-                  <span className="text-xs font-mono font-bold text-white/80">{skillItem.skill}</span>
+                <div key={skillItem.skill} className="flex items-center justify-between py-2 border-b border-slate-200/60 dark:border-white/[0.03] last:border-0">
+                  <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-800 dark:text-white/80">{skillItem.skill}</span>
                   
                   <div className="flex items-center gap-4">
                     <div className="flex items-center gap-0.5">
@@ -1841,12 +1841,12 @@ export default function OnboardingPage() {
                           <Star className={`w-3.5 h-3.5 ${
                             star <= skillItem.confidence 
                               ? 'text-[#f59e0b] fill-[#f59e0b] drop-shadow-[0_0_5px_rgba(245,158,11,0.4)]' 
-                              : 'text-white/20'
+                              : 'text-slate-300 dark:text-white/20'
                           }`} />
                         </button>
                       ))}
                     </div>
-                    <span className="text-[9px] font-mono text-white/35 w-16 text-right font-medium">
+                    <span className="text-[9px] font-mono text-slate-400 dark:text-white/35 w-16 text-right font-medium">
                       {skillItem.confidence === 1 && 'Basic'}
                       {skillItem.confidence === 2 && 'Learning'}
                       {skillItem.confidence === 3 && 'Comfortable'}
@@ -1860,10 +1860,10 @@ export default function OnboardingPage() {
           </div>
 
           {/* Stepper Actions */}
-          <div className="flex justify-between items-center pt-5 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
             <button
               onClick={() => setStep(5)}
-              className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
             >
               ← Back
             </button>
@@ -1877,7 +1877,7 @@ export default function OnboardingPage() {
               className={`flex items-center gap-2 px-7 py-3.5 rounded-xl text-xs font-extrabold text-white transition-all ${
                 isStep6Valid()
                   ? 'bg-gradient-to-r from-[#00c781] to-[#00b072] hover:opacity-95 active:scale-[0.98] cursor-pointer shadow-[0_4px_22px_rgba(0,199,129,0.35)]'
-                  : 'bg-white/[0.04] border border-white/[0.08] text-white/20 cursor-not-allowed'
+                  : 'bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] text-slate-400 dark:text-slate-300 dark:text-white/20 cursor-not-allowed'
               }`}
             >
               Assemble My Dashboard <ArrowRight className="w-4 h-4" />
@@ -1890,32 +1890,32 @@ export default function OnboardingPage() {
       {step === 'reveal' && (
         <div className="onboarding-card space-y-6 animate-fadeIn">
           
-          <div className="bg-gradient-to-br from-[#0c0c0f]/95 to-[#08080c]/98 border border-white/[0.08] rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl relative overflow-hidden backdrop-blur-xl">
+          <div className="bg-gradient-to-br from-white to-slate-50 dark:from-[#0c0c0f]/95 dark:to-[#08080c]/98 border border-slate-200 dark:border-white/[0.08] rounded-3xl p-6 md:p-8 space-y-6 shadow-xl dark:shadow-2xl relative overflow-hidden backdrop-blur-xl text-slate-800 dark:text-white">
             <div className="absolute top-0 right-0 w-[350px] h-[350px] bg-[radial-gradient(circle_at_center,rgba(0,199,129,0.07),transparent_70%)] pointer-events-none -z-10" />
             
             <div className="text-center space-y-3.5">
               <div className="w-12 h-12 bg-[#00c781]/15 border border-[#00c781]/30 rounded-2xl flex items-center justify-center mx-auto mb-1 shadow-[0_0_15px_rgba(0,199,129,0.2)] animate-pulse">
                 <Sparkles className="w-5 h-5 text-[#00c781]" />
               </div>
-              <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight leading-tight">
+              <h1 className="font-display text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
                 Your Career Match Intel is live!
               </h1>
-              <p className="text-white/40 text-xs font-light max-w-md mx-auto leading-relaxed">
+              <p className="text-slate-500 dark:text-slate-500 dark:text-white/40 text-xs font-light max-w-md mx-auto leading-relaxed">
                 We've combined your onboarding preferences with our active global job databases to map optimal matches.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
               {/* 1. Market Percentile */}
-              <div className="bg-[#09090b]/50 border border-white/[0.04] p-5 rounded-2xl space-y-3.5">
-                <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <div className="bg-slate-50 dark:bg-[#09090b]/50 border border-slate-200/80 dark:border-white/[0.04] p-5 rounded-2xl space-y-3.5">
+                <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                   📊 Match Percentile Score
                 </span>
                 <div className="space-y-2">
-                  <p className="text-xs text-white/70 font-light leading-relaxed">
-                    You rank stronger than <strong className="text-white font-extrabold">{percentile}%</strong> of active {targetDomains[0] || 'engineering'} job seekers.
+                  <p className="text-xs text-slate-700 dark:text-white/70 font-light leading-relaxed">
+                    You rank stronger than <strong className="text-slate-900 dark:text-white font-extrabold">{percentile}%</strong> of active {targetDomains[0] || 'engineering'} job seekers.
                   </p>
-                  <div className="h-2.5 bg-white/5 border border-white/[0.04] rounded-full overflow-hidden relative">
+                  <div className="h-2.5 bg-slate-100 dark:bg-white/5 border border-slate-200/60 dark:border-white/[0.04] rounded-full overflow-hidden relative">
                     <div 
                       className="h-full bg-gradient-to-r from-[#5b73ff] to-[#00c781] rounded-full shadow-[0_0_10px_rgba(0,199,129,0.4)]"
                       style={{ width: `${percentile}%` }}
@@ -1925,18 +1925,18 @@ export default function OnboardingPage() {
               </div>
 
               {/* 2. Key Gaps */}
-              <div className="bg-[#09090b]/50 border border-white/[0.04] p-5 rounded-2xl space-y-3.5">
-                <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <div className="bg-slate-50 dark:bg-[#09090b]/50 border border-slate-200/80 dark:border-white/[0.04] p-5 rounded-2xl space-y-3.5">
+                <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                   🎯 Strategic Skill Additions
                 </span>
-                <p className="text-[10px] text-white/45 font-light leading-relaxed">
+                <p className="text-[10px] text-slate-500 dark:text-white/45 font-light leading-relaxed">
                   Bridge these gaps to unlock high-tier matches:
                 </p>
                 <div className="space-y-2">
                   {missingSkills.map((sk) => (
                     <div key={sk.name} className="flex justify-between items-center">
-                      <span className="text-xs font-mono font-bold text-white/80">{sk.name}</span>
-                      <span className="text-[9px] font-mono text-white/30">{sk.relevance}</span>
+                      <span className="text-xs font-mono font-bold text-slate-800 dark:text-white/80">{sk.name}</span>
+                      <span className="text-[9px] font-mono text-slate-400 dark:text-white/30">{sk.relevance}</span>
                     </div>
                   ))}
                 </div>
@@ -1945,21 +1945,21 @@ export default function OnboardingPage() {
 
             {/* 3. Global Ingestion Categories */}
             <div className="space-y-3.5 pt-2">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block text-center">
+              <span className="text-[10px] text-slate-400 dark:text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block text-center">
                 Matches identified in active databases
               </span>
               
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: '⭐ Dream Roles', count: matchCounts.dream, fit: '90%+ fit · Apply', border: 'border-[#f59e0b]/20 hover:border-[#f59e0b]/40 bg-[#f59e0b]/5' },
-                  { label: '💪 Strong Fits', count: matchCounts.strong, fit: '75-89% fit', border: 'border-[#5b73ff]/20 hover:border-[#5b73ff]/40 bg-[#5b73ff]/5' },
-                  { label: '🎯 Reach Roles', count: matchCounts.reach, fit: '60-74% fit', border: 'border-[#a78bfa]/20 hover:border-[#a78bfa]/40 bg-[#a78bfa]/5' },
-                  { label: '🛡️ Safe Targets', count: matchCounts.safe, fit: 'High interview odds', border: 'border-[#00c781]/20 hover:border-[#00c781]/40 bg-[#00c781]/5' },
+                  { label: '⭐ Dream Roles', count: matchCounts.dream, fit: '90%+ fit · Apply', border: 'border-[#f59e0b]/20 hover:border-[#f59e0b]/40 bg-[#f59e0b]/5 text-slate-800 dark:text-white' },
+                  { label: '💪 Strong Fits', count: matchCounts.strong, fit: '75-89% fit', border: 'border-[#5b73ff]/20 hover:border-[#5b73ff]/40 bg-[#5b73ff]/5 text-slate-800 dark:text-white' },
+                  { label: '🎯 Reach Roles', count: matchCounts.reach, fit: '60-74% fit', border: 'border-[#a78bfa]/20 hover:border-[#a78bfa]/40 bg-[#a78bfa]/5 text-slate-800 dark:text-white' },
+                  { label: '🛡️ Safe Targets', count: matchCounts.safe, fit: 'High interview odds', border: 'border-[#00c781]/20 hover:border-[#00c781]/40 bg-[#00c781]/5 text-slate-800 dark:text-white' },
                 ].map(tile => (
-                  <div key={tile.label} className={`border rounded-2xl p-4 flex flex-col justify-between transition-colors ${tile.border}`}>
-                    <span className="text-[10px] text-white/45 font-bold leading-tight">{tile.label}</span>
-                    <h2 className="text-2xl font-extrabold text-white mt-1.5 font-display">{tile.count}</h2>
-                    <span className="text-[9px] text-white/30 font-mono mt-1.5 leading-none">{tile.fit}</span>
+                  <div key={tile.label} className={`border rounded-2xl p-4 flex flex-col justify-between transition-colors ${tile.border} ${tile.border.includes('text-') ? '' : 'text-slate-800 dark:text-white'}`}>
+                    <span className="text-[10px] text-slate-500 dark:text-white/45 font-bold leading-tight">{tile.label}</span>
+                    <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5 font-display">{tile.count}</h2>
+                    <span className="text-[9px] text-slate-400 dark:text-white/30 font-mono mt-1.5 leading-none">{tile.fit}</span>
                   </div>
                 ))}
               </div>
@@ -1967,44 +1967,44 @@ export default function OnboardingPage() {
 
             {/* 4. Top Recommended Jobs list */}
             <div className="space-y-4 pt-2">
-              <span className="text-[10px] text-white/35 font-mono uppercase tracking-wider font-bold block">
+              <span className="text-[10px] text-slate-400 dark:text-white/35 font-mono uppercase tracking-wider font-bold block">
                 🔥 Top 3 Direct Recommendations
               </span>
 
               <div className="space-y-3">
                 {topJobs.map((job, idx) => (
-                  <div key={idx} className="bg-[#09090b]/80 border border-white/[0.06] rounded-2xl p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-white/15 transition-all">
+                  <div key={idx} className="bg-white/90 dark:bg-[#09090b]/80 border border-slate-200 dark:border-white/[0.06] rounded-2xl p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 dark:hover:border-white/15 transition-all">
                     
                     <div className="flex gap-4">
                       {/* Logo container */}
                       <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${job.logoColor} p-[1px] shrink-0`}>
-                        <div className="w-full h-full bg-black rounded-[10px] flex items-center justify-center text-white text-[10px] font-extrabold font-mono tracking-wider">
+                        <div className="w-full h-full bg-slate-900 dark:bg-black rounded-[10px] flex items-center justify-center text-white text-[10px] font-extrabold font-mono tracking-wider">
                           {job.company.substring(0, 2).toUpperCase()}
                         </div>
                       </div>
 
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold text-white">{job.company}</h4>
-                          <span className="text-[8px] font-mono font-medium text-white/30">via {job.ats}</span>
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-white">{job.company}</h4>
+                          <span className="text-[8px] font-mono font-medium text-slate-400 dark:text-white/30">via {job.ats}</span>
                         </div>
-                        <h3 className="text-sm font-extrabold text-white">{job.title}</h3>
-                        <div className="flex gap-3 text-[10px] font-mono text-white/40">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">{job.title}</h3>
+                        <div className="flex gap-3 text-[10px] font-mono text-slate-500 dark:text-white/40">
                           <span>{job.location}</span>
                           <span>·</span>
-                          <span className="text-white/60 font-semibold">{job.meta}</span>
+                          <span className="text-slate-600 dark:text-white/60 font-semibold">{job.meta}</span>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex sm:flex-col items-end gap-2 justify-between shrink-0">
                       <div className="text-right">
-                        <span className="text-[10px] font-mono text-white/30 block">{job.confidence}</span>
+                        <span className="text-[10px] font-mono text-slate-400 dark:text-white/30 block">{job.confidence}</span>
                         <div className="flex items-center gap-1.5 justify-end mt-1">
                           <div className="w-20 h-1.5 bg-white/5 rounded-full overflow-hidden">
                             <div className="h-full bg-gradient-to-r from-[#5b73ff] to-[#00c781]" style={{ width: `${job.score}%` }} />
                           </div>
-                          <span className="text-xs font-extrabold text-white font-mono">{job.score}%</span>
+                          <span className="text-xs font-extrabold text-slate-800 dark:text-white font-mono">{job.score}%</span>
                         </div>
                       </div>
                     </div>
@@ -2015,7 +2015,7 @@ export default function OnboardingPage() {
             </div>
 
             {/* Launch Dashboard action routing to Results page */}
-            <div className="flex justify-center pt-4 border-t border-white/[0.04]">
+            <div className="flex justify-center pt-4 border-t border-slate-200/80 dark:border-white/[0.04]">
               <button
                 onClick={() => router.push('/results')}
                 className="group flex items-center gap-2 px-8 py-4 rounded-2xl text-sm font-extrabold text-white bg-gradient-to-r from-[#5b73ff] to-[#485eff] active:scale-[0.98] transition-all cursor-pointer shadow-[0_4px_25px_rgba(91,115,255,0.4)]"

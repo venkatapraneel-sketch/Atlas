@@ -567,7 +567,9 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                                 className={`flex items-center gap-1.5 px-3 py-2 border rounded-xl text-xs font-medium transition-all ${
                                   opSaved
                                     ? 'border-[#f59e0b]/30 text-[#f59e0b] bg-[#f59e0b]/10 hover:border-[#f59e0b]/40'
-                                    : 'border-white/10 hover:border-white/20 text-white/50'
+                                    : theme === 'light'
+                                      ? 'border-slate-200 text-slate-500 bg-white hover:text-slate-700 hover:bg-slate-50'
+                                      : 'border-white/10 hover:border-white/20 text-white/50 bg-white/[0.01]'
                                 }`}
                               >
                                 <Bookmark className="w-3.5 h-3.5" fill={opSaved ? 'currentColor' : 'none'} />
@@ -608,9 +610,7 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                   ) : (
                     <div className="space-y-4">
                       {/* Score Meter */}
-                      <div className={`flex flex-col md:flex-row md:items-center gap-6 p-4 rounded-xl border ${
-                        theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#151515] border-white/[0.05]'
-                      }`}>
+                      <div className="flex flex-col md:flex-row md:items-center gap-6 p-4 rounded-xl border bg-slate-50 dark:bg-[#151515] border-slate-200 dark:border-white/[0.05] transition-colors duration-300">
                         <div className="flex items-center gap-3 flex-shrink-0">
                           <div className="relative flex items-center justify-center w-16 h-16 rounded-full border-2 border-white/[0.08]"
                                style={{
@@ -618,16 +618,14 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                                    atsResult.atsScoreEstimate >= 80 ? '#00c781' : atsResult.atsScoreEstimate >= 60 ? '#f59e0b' : '#ef4444'
                                  } ${atsResult.atsScoreEstimate * 3.6}deg, transparent 0deg)`
                                }}>
-                            <div className={`absolute w-[56px] h-[56px] rounded-full flex flex-col items-center justify-center ${
-                              theme === 'light' ? 'bg-white' : 'bg-[#121212]'
-                            }`}>
+                            <div className="absolute w-[56px] h-[56px] rounded-full flex flex-col items-center justify-center bg-white dark:bg-[#121212]">
                               <span className="text-base font-mono font-bold">{atsResult.atsScoreEstimate}%</span>
-                              <span className={`text-[7px] uppercase tracking-wider ${theme === 'light' ? 'text-slate-400' : 'text-white/30'}`}>Score</span>
+                              <span className="text-[7px] uppercase tracking-wider text-slate-400 dark:text-white/30">Score</span>
                             </div>
                           </div>
                           <div>
                             <div className="text-xs font-bold">Estimated ATS Fit</div>
-                            <div className={`text-[10px] ${theme === 'light' ? 'text-slate-400' : 'text-white/40'}`}>
+                            <div className="text-[10px] text-slate-400 dark:text-white/40">
                               {atsResult.atsScoreEstimate >= 80 
                                 ? 'Strong Match: Highly optimized for this description.' 
                                 : atsResult.atsScoreEstimate >= 60 
@@ -639,8 +637,8 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                         
                         {/* Missing Skills tags */}
                         {atsResult.missingSkills && atsResult.missingSkills.length > 0 && (
-                          <div className="flex-1">
-                            <div className={`text-[10px] font-mono uppercase tracking-wider mb-1.5 ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                           <div className="flex-1">
+                            <div className="text-[10px] font-mono uppercase tracking-wider mb-1.5 text-slate-400 dark:text-white/35">
                               Missing Keywords / Skills
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -657,34 +655,28 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                       {/* Bullet Rewrites */}
                       {atsResult.bulletSuggestions && atsResult.bulletSuggestions.length > 0 && (
                         <div className="space-y-3">
-                          <h6 className={`text-[10px] font-mono uppercase tracking-wider ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>
+                          <h6 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 dark:text-white/35">
                             Grounded Bullet Point Rewrites
                           </h6>
                           <div className="space-y-3">
                             {atsResult.bulletSuggestions.map((s: any, idx: number) => (
-                              <div key={idx} className={`p-4 rounded-xl border space-y-3 ${
-                                theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#151515] border-white/[0.04]'
-                              }`}>
+                              <div key={idx} className="p-4 rounded-xl border space-y-3 bg-slate-50 dark:bg-[#151515] border-slate-200 dark:border-white/[0.04]">
                                 <div className="space-y-1">
-                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Reason & Impact:</div>
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-white/35">Reason & Impact:</div>
                                   <div className="text-xs italic text-[#f59e0b]/80">{s.reason}</div>
                                 </div>
                                 <div className="space-y-1">
-                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Original Bullet:</div>
-                                  <div className={`text-xs ${theme === 'light' ? 'text-slate-600' : 'text-white/50'}`}>
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-white/35">Original Bullet:</div>
+                                  <div className="text-xs text-slate-600 dark:text-white/50">
                                     "{s.originalText}"
                                   </div>
                                 </div>
                                 <div className="space-y-2">
-                                  <div className={`text-[10px] font-mono ${theme === 'light' ? 'text-slate-400' : 'text-white/35'}`}>Suggested Bullet (Editable):</div>
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-white/35">Suggested Bullet (Editable):</div>
                                   <textarea
                                     value={editedBullets[idx] !== undefined ? editedBullets[idx] : s.suggestedText}
                                     onChange={(e) => setEditedBullets(prev => ({ ...prev, [idx]: e.target.value }))}
-                                    className={`w-full min-h-[50px] p-2.5 rounded-lg text-xs font-mono border outline-none resize-y transition-colors ${
-                                      theme === 'light' 
-                                        ? 'bg-white border-slate-300 text-slate-700 focus:border-[#5b73ff]' 
-                                        : 'bg-white/[0.01] border-white/10 text-white/80 focus:border-[#5b73ff]'
-                                    }`}
+                                    className="w-full min-h-[50px] p-2.5 rounded-lg text-xs font-mono border outline-none resize-y transition-colors bg-white dark:bg-white/[0.01] border-slate-300 dark:border-white/10 text-slate-700 dark:text-white/80 focus:border-[#5b73ff] dark:focus:border-[#5b73ff]"
                                   />
                                 </div>
                                 <div className="flex items-center gap-2 justify-end">

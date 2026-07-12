@@ -9,7 +9,7 @@ const headers = {
   "Content-Type": "application/json"
 };
 
-const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const SUPABASE_KEY = typeof process !== 'undefined' && process.env.NEXT_PUBLIC_SUPABASE_KEY
   ? process.env.NEXT_PUBLIC_SUPABASE_KEY
   : "sb_secret_12fdqooy0MKcr1W56guGbA_ehjRxMNS";
@@ -1091,25 +1091,52 @@ async function executeSupabaseMutation(path: string, args: any, clerkId: string 
       const targetClerkId = args.clerkId || clerkId;
       const internalUserId = await getInternalUserId(targetClerkId);
       if (internalUserId) {
-        const careerRecord = {
-          id: `career_${internalUserId.substring(0, 16)}_${Math.random().toString(36).substring(2, 6)}`,
-          user_id: internalUserId,
-          overall_career_score: 80.0,
-          ats_score: 80.0,
-          resume_quality: 80.0,
-          interview_readiness: 80.0,
-          career_health: 80.0,
-          profile_completeness: 80.0,
-          updated_at: Date.now(),
-          creation_time: Date.now()
-        };
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/career_profiles?on_conflict=user_id`, {
-          method: "POST",
-          headers: { ...headers, "Prefer": "resolution=merge-duplicates" },
-          body: JSON.stringify([careerRecord])
-        });
-        if (!res.ok) {
-          console.error("Failed to upsert career profile to Supabase:", await res.text());
+        // Query to check if a profile already exists for this user
+        const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/career_profiles?user_id=eq.${internalUserId}&limit=1`, { headers });
+        const checkData = checkRes.ok ? await checkRes.json() : [];
+        
+        if (checkData && checkData.length > 0) {
+          // Update the existing profile
+          const existingProfile = checkData[0];
+          const updateRecord = {
+            overall_career_score: 80.0,
+            ats_score: 80.0,
+            resume_quality: 80.0,
+            interview_readiness: 80.0,
+            career_health: 80.0,
+            profile_completeness: 80.0,
+            updated_at: Date.now()
+          };
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/career_profiles?id=eq.${existingProfile.id}`, {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify(updateRecord)
+          });
+          if (!res.ok) {
+            console.error("Failed to update existing career profile in Supabase:", await res.text());
+          }
+        } else {
+          // Create a new profile
+          const careerRecord = {
+            id: `career_${internalUserId.substring(0, 16)}_${Math.random().toString(36).substring(2, 6)}`,
+            user_id: internalUserId,
+            overall_career_score: 80.0,
+            ats_score: 80.0,
+            resume_quality: 80.0,
+            interview_readiness: 80.0,
+            career_health: 80.0,
+            profile_completeness: 80.0,
+            updated_at: Date.now(),
+            creation_time: Date.now()
+          };
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/career_profiles`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify([careerRecord])
+          });
+          if (!res.ok) {
+            console.error("Failed to insert new career profile to Supabase:", await res.text());
+          }
         }
       }
       return true;

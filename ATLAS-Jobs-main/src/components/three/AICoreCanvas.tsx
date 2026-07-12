@@ -17,19 +17,236 @@ const PARTICLE_COUNT = 3000
 const MOUSE_REPULSION_RADIUS = 0.32    // Interaction area radius (lower makes the hover effect smaller/tighter)
 const MOUSE_REPULSION_STRENGTH = 0.21 // Push force strength of particles away from cursor
 
+const locations = [
+  {
+    name: "San Francisco",
+    shortName: "SF",
+    coords: [37.7749, -122.4194] as [number, number],
+    targetPhi: 2.14,
+    targetTheta: 0.65,
+    country: "USA",
+    coordsText: "37.7749° N, 122.4194° W",
+    jobs: [
+      "OpenAI is hiring (LLM Res)",
+      "Stripe is hiring (SDE)",
+      "Apple is hiring (Core ML)",
+      "Google is hiring (Silicon)"
+    ]
+  },
+  {
+    name: "New York",
+    shortName: "NYC",
+    coords: [40.7128, -74.0060] as [number, number],
+    targetPhi: 1.3,
+    targetTheta: 0.71,
+    country: "USA",
+    coordsText: "40.7128° N, 74.0060° W",
+    jobs: [
+      "JPMorgan is hiring (Quant)",
+      "Bloomberg is hiring (SDE)",
+      "Goldman Sachs is hiring",
+      "Spotify is hiring (ML Eng)"
+    ]
+  },
+  {
+    name: "London",
+    shortName: "LDN",
+    coords: [51.5074, -0.1278] as [number, number],
+    targetPhi: 0.0,
+    targetTheta: 0.9,
+    country: "UK",
+    coordsText: "51.5074° N, 0.1278° W",
+    jobs: [
+      "DeepMind is hiring (Res)",
+      "Revolut is hiring (Backend)",
+      "ARM is hiring (Silicon)",
+      "Monzo is hiring (SRE)"
+    ]
+  },
+  {
+    name: "Hyderabad",
+    shortName: "HYD",
+    coords: [17.3850, 78.4867] as [number, number],
+    targetPhi: -1.37,
+    targetTheta: 0.3,
+    country: "IND",
+    coordsText: "17.3850° N, 78.4867° E",
+    jobs: [
+      "Google is hiring (SDE-III)",
+      "Microsoft is hiring (Data)",
+      "ServiceNow is hiring",
+      "Amazon is hiring (DevOps)"
+    ]
+  },
+  {
+    name: "Bengaluru",
+    shortName: "BLR",
+    coords: [12.9716, 77.5946] as [number, number],
+    targetPhi: -1.35,
+    targetTheta: 0.22,
+    country: "IND",
+    coordsText: "12.9716° N, 77.5946° E",
+    jobs: [
+      "Flipkart is hiring (SDE-II)",
+      "Razorpay is hiring (Full)",
+      "Swiggy is hiring (Backend)",
+      "CRED is hiring (iOS)"
+    ]
+  },
+  {
+    name: "Tokyo",
+    shortName: "TKY",
+    coords: [35.6762, 139.6503] as [number, number],
+    targetPhi: -2.44,
+    targetTheta: 0.62,
+    country: "JPN",
+    coordsText: "35.6762° N, 139.6503° E",
+    jobs: [
+      "Sony is hiring (AI Eng)",
+      "Mercari is hiring (SDE)",
+      "LINE is hiring (Backend)",
+      "SmartNews is hiring (ML)"
+    ]
+  },
+  {
+    name: "Singapore",
+    shortName: "SG",
+    coords: [1.3521, 103.8198] as [number, number],
+    targetPhi: -1.81,
+    targetTheta: 0.02,
+    country: "SGP",
+    coordsText: "1.3521° N, 103.8198° E",
+    jobs: [
+      "Grab is hiring (SDE)",
+      "Shopee is hiring (ML Eng)",
+      "DBS is hiring (Full Stack)"
+    ]
+  },
+  {
+    name: "Berlin",
+    shortName: "BER",
+    coords: [52.5200, 13.4050] as [number, number],
+    targetPhi: -0.23,
+    targetTheta: 0.91,
+    country: "DEU",
+    coordsText: "52.5200° N, 13.4050° E",
+    jobs: [
+      "Zalando is hiring (Data)",
+      "N26 is hiring (Android)",
+      "Delivery Hero is hiring"
+    ]
+  },
+  {
+    name: "Sydney",
+    shortName: "SYD",
+    coords: [-33.8688, 151.2093] as [number, number],
+    targetPhi: -2.64,
+    targetTheta: -0.59,
+    country: "AUS",
+    coordsText: "33.8688° S, 151.2093° E",
+    jobs: [
+      "Canva is hiring (UI Dev)",
+      "Atlassian is hiring (SDE)",
+      "Optus is hiring (ML)"
+    ]
+  },
+  {
+    name: "Toronto",
+    shortName: "TOR",
+    coords: [43.6532, -79.3832] as [number, number],
+    targetPhi: 1.39,
+    targetTheta: 0.76,
+    country: "CAN",
+    coordsText: "43.6532° N, 79.3832° W",
+    jobs: [
+      "Shopify is hiring (Ruby)",
+      "Wattpad is hiring (Backend)",
+      "TD Bank is hiring"
+    ]
+  },
+  {
+    name: "Paris",
+    shortName: "PAR",
+    coords: [48.8566, 2.3522] as [number, number],
+    targetPhi: -0.04,
+    targetTheta: 0.85,
+    country: "FRA",
+    coordsText: "48.8566° N, 2.3522° E",
+    jobs: [
+      "Mistral AI is hiring (Res)",
+      "Datadog is hiring (Go)",
+      "Deezer is hiring"
+    ]
+  }
+]
+
 export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const cobeCanvasRef = useRef<HTMLCanvasElement>(null)
+  const tagsWrapperRef = useRef<HTMLDivElement>(null)
+  
+  // Starry Nebula Refs
+  const starryRef1 = useRef<THREE.Points | null>(null)
+  const starryRef2 = useRef<THREE.Points | null>(null)
+  const starryRef3 = useRef<THREE.Points | null>(null)
+
   const [hasWebGL, setHasWebGL] = useState(true)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const activeIndexRef = useRef(0)
+  const userInteractedRef = useRef(0)
+  const tagsRef = useRef<(HTMLDivElement | null)[]>([])
+
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
+  const hoveredIndexRef = useRef<number | null>(null)
+
+  const setHovered = (idx: number | null) => {
+    setHoveredIndex(idx)
+    hoveredIndexRef.current = idx
+  }
+
   const scrollProgressRef = useRef(scrollProgress)
   const startTimeRef = useRef<number>(0)
   const landPoints = useRef<{ phi: number; theta: number; isLand: boolean }[]>([])
+
+  const isDarkRef = useRef(true)
+
+  const setActiveNode = (idx: number) => {
+    setActiveIndex(idx)
+    activeIndexRef.current = idx
+    userInteractedRef.current = Date.now()
+  }
+
+  useEffect(() => {
+    const cycleInterval = setInterval(() => {
+      // Only auto-cycle if the user hasn't interacted recently (e.g. in the last 8 seconds)
+      if (Date.now() - userInteractedRef.current > 8000) {
+        const nextIdx = (activeIndexRef.current + 1) % locations.length
+        setActiveIndex(nextIdx)
+        activeIndexRef.current = nextIdx
+      }
+    }, 4000)
+    return () => clearInterval(cycleInterval)
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const checkDark = () => {
+      isDarkRef.current = document.documentElement.classList.contains('dark')
+    }
+    const observer = new MutationObserver(() => {
+      checkDark()
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    checkDark()
+    return () => observer.disconnect()
+  }, [])
 
   // State refs for animation loop updates
   const sceneRef = useRef<THREE.Scene | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const pointsRef = useRef<THREE.Points | null>(null)
+  const mapPointsRef = useRef<THREE.Points | null>(null)
 
   // Stable positions arrays
   const currentPositions = useRef<Float32Array>(new Float32Array(PARTICLE_COUNT * 3))
@@ -794,13 +1011,18 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     const baseIndex = Math.floor(p)
     const factor = p - baseIndex
 
+    const isDark = isDarkRef.current
+    const getAdaptiveColor = (darkColor: string, lightColor: string) => {
+      return isDark ? darkColor : lightColor
+    }
+
     // Color definitions for each morph state
     const c1 = new THREE.Color()
     const pt = landPoints.current[index]
     if (pt && pt.isLand) {
-      c1.set('#38bdf8') // Electric Blue Land
+      c1.set(getAdaptiveColor('#38bdf8', '#3b82f6')) // Electric Blue / Royal Blue Land
     } else {
-      c1.set('#010204') // Sub-black Ocean
+      c1.set(getAdaptiveColor('#010204', '#e2e8f0')) // Sub-black / Light Slate Ocean
     }
 
     const c2 = new THREE.Color()
@@ -810,9 +1032,9 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     if (group === 0) {
       c2.set('#0081fb') // Meta blue
     } else if (group === 1) {
-      c2.set('#e0aa3e') // Anthropic warm copper/gold
+      c2.set(getAdaptiveColor('#e0aa3e', '#b45309')) // Anthropic warm copper/gold / darker amber
     } else if (group === 2) {
-      c2.set('#39ff14') // NVIDIA neon green
+      c2.set(getAdaptiveColor('#39ff14', '#15803d')) // NVIDIA neon green / forest green
     } else if (group === 3) {
       // Google: Multi-colored circular segment 'G'
       if (idx >= 380) {
@@ -830,16 +1052,16 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         }
       }
     } else if (group === 4) {
-      c2.set('#ffffff') // OpenAI clean white
+      c2.set(getAdaptiveColor('#ffffff', '#1e293b')) // OpenAI clean white / dark slate
     } else {
-      c2.set('#ffffff') // SpaceX clean white
+      c2.set(getAdaptiveColor('#ffffff', '#1e293b')) // SpaceX clean white / dark slate
     }
 
     const c3 = new THREE.Color()
     if (index < 700) {
-      c3.set('#9ca3af') // Resume page outline
+      c3.set(getAdaptiveColor('#9ca3af', '#475569')) // Resume page outline
     } else {
-      c3.set('#ffffff') // Resume text lines
+      c3.set(getAdaptiveColor('#ffffff', '#1e293b')) // Resume text lines
     }
 
     const c4 = new THREE.Color('#10b981') // Green Tick
@@ -848,48 +1070,48 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     if (index < 150) {
       // Speech Bubble & Dots
       if (index >= 130) {
-        c5.set('#ffffff') // Dots: white
+        c5.set(getAdaptiveColor('#ffffff', '#1e293b')) // Dots: white / dark slate
       } else {
-        c5.set('#0d9488') // Bubble: teal/cyan
+        c5.set(getAdaptiveColor('#0d9488', '#0f766e')) // Bubble: teal/cyan / dark teal
       }
     } else if (index < 450) {
-      c5.set('#818cf8') // Torso & Arms: Purple shirt
+      c5.set(getAdaptiveColor('#818cf8', '#4f46e5')) // Torso & Arms: Purple shirt / Indigo
     } else if (index < 550) {
-      c5.set('#ffffff') // Face/Skin: White
+      c5.set(getAdaptiveColor('#ffffff', '#1e293b')) // Face/Skin: White / dark slate
     } else if (index < 700) {
-      c5.set('#1e293b') // Hair: Black/dark slate
+      c5.set(getAdaptiveColor('#1e293b', '#e2e8f0')) // Hair: Black/dark slate / light gray
     } else if (index < 810) {
-      c5.set('#ffffff') // Pants: White
+      c5.set(getAdaptiveColor('#ffffff', '#1e293b')) // Pants: White / dark slate
     } else if (index < 850) {
-      c5.set('#475569') // Shoes: Slate grey
+      c5.set(getAdaptiveColor('#475569', '#cbd5e1')) // Shoes: Slate grey / light slate
     } else if (index < 1150) {
       c5.set('#3b82f6') // Magnifying glass: Blue
     } else if (index < 1550) {
-      c5.set('#e2e8f0') // Clipboard paper outline & board: White/gray
+      c5.set(getAdaptiveColor('#e2e8f0', '#94a3b8')) // Clipboard paper outline & board
     } else if (index < 1650) {
       c5.set('#3b82f6') // Clipboard Clip: Blue
     } else if (index < 1850) {
-      c5.set('#1e293b') // "Recruitment" text: Black/dark slate
+      c5.set(getAdaptiveColor('#1e293b', '#64748b')) // "Recruitment" text
     } else if (index < 2150) {
-      c5.set('#94a3b8') // Slate gray text lines
+      c5.set(getAdaptiveColor('#94a3b8', '#475569')) // Slate gray text lines
     } else if (index < 2400) {
       // Profile 1 (Magnified, inside magnifying glass)
       if (index >= 2310) {
-        c5.set('#ffffff') // White head/shoulders
+        c5.set(getAdaptiveColor('#ffffff', '#1e293b')) // White head/shoulders
       } else {
         c5.set('#ef4444') // Red circle background
       }
     } else if (index < 2700) {
       // Profile 2: Yellow/orange circle, white head/shoulders
       if (index >= 2580) {
-        c5.set('#ffffff')
+        c5.set(getAdaptiveColor('#ffffff', '#1e293b'))
       } else {
         c5.set('#f59e0b')
       }
     } else {
       // Profile 3: Green circle, white head/shoulders
       if (index >= 2880) {
-        c5.set('#ffffff')
+        c5.set(getAdaptiveColor('#ffffff', '#1e293b'))
       } else {
         c5.set('#10b981')
       }
@@ -1092,11 +1314,59 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     scene.add(points)
     pointsRef.current = points
 
+    // 4b. Three-Layer Parallax Starry Nebula Background Dust (twinkles and rotates independently)
+    const createStarryNebula = (count: number, size: number, colorHex: string, opacity: number) => {
+      const geom = new THREE.BufferGeometry()
+      const pos = new Float32Array(count * 3)
+      const col = new Float32Array(count * 3)
+      const color = new THREE.Color(colorHex)
+
+      for (let i = 0; i < count; i++) {
+        const theta = Math.random() * Math.PI * 2
+        const phi = Math.acos(Math.random() * 2 - 1)
+        const radius = 3.8 + Math.random() * 5.2 // shell from 3.8 to 9.0
+
+        pos[i * 3] = radius * Math.sin(phi) * Math.sin(theta)
+        pos[i * 3 + 1] = radius * Math.cos(phi)
+        pos[i * 3 + 2] = radius * Math.sin(phi) * Math.cos(theta)
+
+        const brightness = 0.5 + Math.random() * 0.5
+        col[i * 3] = color.r * brightness
+        col[i * 3 + 1] = color.g * brightness
+        col[i * 3 + 2] = color.b * brightness
+      }
+
+      geom.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+      geom.setAttribute('color', new THREE.BufferAttribute(col, 3))
+
+      const mat = new THREE.PointsMaterial({
+        size: size,
+        vertexColors: true,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        opacity: opacity,
+        map: glowTexture || undefined,
+      })
+
+      const starPoints = new THREE.Points(geom, mat)
+      scene.add(starPoints)
+      return starPoints
+    }
+
+    const isDark = isDarkRef.current
+    const starColor = isDark ? '#a5b4fc' : '#3b82f6' // soft indigo / blue
+
+    starryRef1.current = createStarryNebula(300, 0.015, starColor, isDark ? 0.35 : 0.25)
+    starryRef2.current = createStarryNebula(300, 0.024, isDark ? '#ffffff' : '#60a5fa', isDark ? 0.4 : 0.3)
+    starryRef3.current = createStarryNebula(200, 0.035, isDark ? '#ffffff' : '#3b82f6', isDark ? 0.5 : 0.35)
+
     // Init targets
     updateTargets(scrollProgress)
 
     // Initialize Cobe Globe
     let cobeGlobe: any = null
+    let lastActiveIdx = -1
     const initCobe = () => {
       const canvas = cobeCanvasRef.current
       if (!canvas) return
@@ -1128,9 +1398,11 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         baseColor: [0.4, 0.6509, 1], // sky blue landmasses for visible continents
         markerColor: [1, 1, 1],
         glowColor: [0.2745, 0.5765, 0.898], // glowing blue atmosphere
-        opacity: 1,
-        offset: [0, 0],
-        markers: [],
+        markers: locations.map((loc, idx) => ({
+          location: loc.coords,
+          size: idx === activeIndexRef.current ? 0.095 : 0.04,
+          color: idx === activeIndexRef.current ? [0.0, 0.98, 0.6] : [0.6, 0.7, 0.85] as [number, number, number],
+        })),
       } as any)
     }
 
@@ -1201,6 +1473,11 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate)
 
+      // Frame-rate independent rotation update
+      const now = Date.now()
+      const delta = (now - lastTimeRef.current) * 0.001
+      lastTimeRef.current = now
+
       const positionsAttr = geometry.attributes.position as THREE.BufferAttribute
       const colorsAttr = geometry.attributes.color as THREE.BufferAttribute
       const posArr = positionsAttr.array as Float32Array
@@ -1222,13 +1499,155 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
       const factor = currentProgress - base
       const targetShiftX = shifts[base] + (shifts[next] - shifts[base]) * factor
 
-      // Smoothly slide the points container x position
+      // Smoothly slide the points container x position and scale it dynamically based on scroll progress
       points.position.x += (targetShiftX - points.position.x) * 0.05
+      const targetScale = 1.0 + Math.min(0.35, currentProgress * 0.12)
+      points.scale.setScalar(targetScale)
 
       if (cobeCanvasRef.current) {
         const shiftX_vh = points.position.x * 12.3718
-        cobeCanvasRef.current.style.transform = `translate(-50%, -50%) translate3d(${shiftX_vh}vh, 0, 0)`
+        const cobeScale = 1.0 + Math.min(0.25, currentProgress * 0.08)
+        const transformStr = `translate(-50%, -50%) translate3d(${shiftX_vh}vh, 0, 0) scale(${cobeScale})`
+        cobeCanvasRef.current.style.transform = transformStr
+        if (tagsWrapperRef.current) {
+          tagsWrapperRef.current.style.transform = transformStr
+        }
       }
+
+      // 🌌 Rotate and twinkle three-layer starry nebula background opposite to the globe
+      const timeSec = now * 0.001
+
+      if (starryRef1.current) {
+        starryRef1.current.rotation.y += delta * 0.015
+        starryRef1.current.rotation.x += delta * 0.008
+        if (starryRef1.current.material) {
+          const base = isDarkRef.current ? 0.35 : 0.25
+          const pulse = 0.6 + 0.4 * Math.sin(timeSec * 2.0)
+          const scrollFade = Math.max(0, 1 - currentProgress * 1.5)
+          ;(starryRef1.current.material as THREE.PointsMaterial).opacity = base * pulse * scrollFade
+        }
+      }
+
+      if (starryRef2.current) {
+        starryRef2.current.rotation.y -= delta * 0.025
+        starryRef2.current.rotation.x -= delta * 0.01
+        if (starryRef2.current.material) {
+          const base = isDarkRef.current ? 0.4 : 0.3
+          const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.2 + 1.0)
+          const scrollFade = Math.max(0, 1 - currentProgress * 1.5)
+          ;(starryRef2.current.material as THREE.PointsMaterial).opacity = base * pulse * scrollFade
+        }
+      }
+
+      if (starryRef3.current) {
+        starryRef3.current.rotation.y += delta * 0.008
+        starryRef3.current.rotation.x += delta * 0.004
+        if (starryRef3.current.material) {
+          const base = isDarkRef.current ? 0.5 : 0.35
+          const pulse = 0.3 + 0.7 * Math.sin(timeSec * 1.5 + 2.0)
+          const scrollFade = Math.max(0, 1 - currentProgress * 1.5)
+          ;(starryRef3.current.material as THREE.PointsMaterial).opacity = base * pulse * scrollFade
+        }
+      }
+      // Smoothly interpolate phi and theta towards the active node if the user is NOT dragging
+      if (!isDragging.current) {
+        if (hoveredIndexRef.current !== null) {
+          // Lock rotation completely when hovering!
+        } else {
+          const timeSinceInteraction = Date.now() - userInteractedRef.current
+          if (timeSinceInteraction > 8000) {
+            const targetPhi = locations[activeIndexRef.current].targetPhi
+            const targetTheta = locations[activeIndexRef.current].targetTheta
+            
+            let diffPhi = targetPhi - phiRef.current
+            diffPhi = Math.atan2(Math.sin(diffPhi), Math.cos(diffPhi))
+            
+            phiRef.current += diffPhi * 0.05
+            thetaRef.current += (targetTheta - thetaRef.current) * 0.05
+          } else {
+            phiRef.current += delta * 0.03
+          }
+        }
+      }
+
+      // Check if active index changed, and update Cobe globe markers
+      const currentActiveIdx = activeIndexRef.current
+      if (currentActiveIdx !== lastActiveIdx && cobeGlobe) {
+        cobeGlobe.update({
+          markers: locations.map((loc, idx) => ({
+            location: loc.coords,
+            size: idx === currentActiveIdx ? 0.095 : 0.04,
+            color: idx === currentActiveIdx ? [0.0, 0.98, 0.6] : [0.6, 0.7, 0.85] as [number, number, number],
+          }))
+        })
+        lastActiveIdx = currentActiveIdx
+      }
+
+      // 📡 Project coordinates for the city floating tags inside the local wrapper
+      locations.forEach((loc, idx) => {
+        const tagEl = tagsRef.current[idx]
+        if (!tagEl) return
+
+        if (currentProgress >= 0.8 || !cobeCanvasRef.current) {
+          tagEl.style.display = 'none'
+          return
+        }
+
+        const lat = loc.coords[0]
+        const lon = loc.coords[1]
+        const latRad = lat * Math.PI / 180
+        const lonRad = lon * Math.PI / 180
+
+        // Unit spherical coordinates
+        const x0 = Math.cos(latRad) * Math.sin(lonRad)
+        const y0 = Math.sin(latRad)
+        const z0 = Math.cos(latRad) * Math.cos(lonRad)
+
+        const phiG = phiRef.current
+        const thetaG = thetaRef.current
+
+        // Rotate Y (phi) - Correct rotation with COBE 180-degree texture and mapping offset
+        const phiG_adjusted = phiG + Math.PI
+        const cosP = Math.cos(phiG_adjusted)
+        const sinP = Math.sin(phiG_adjusted)
+        const x1 = x0 * cosP - z0 * sinP
+        const y1 = y0
+        const z1 = x0 * sinP + z0 * cosP
+
+        // Rotate X (theta) - tilt inclination
+        const cosT = Math.cos(thetaG)
+        const sinT = Math.sin(thetaG)
+        const x2 = x1
+        const y2 = y1 * cosT - z1 * sinT
+        const z2 = y1 * sinT + z1 * cosT
+
+        const isFacing = z2 > 0.08
+
+        if (isFacing) {
+          const w = cobeCanvasRef.current.clientWidth
+          const h = cobeCanvasRef.current.clientHeight
+          
+          // In the local wrapper coordinates, the center is exactly w/2 and h/2
+          const centerX = w / 2
+          const centerY = h / 2
+          const radius = (w / 2) * 0.94
+
+          const pinX = centerX + x2 * radius
+          const pinY = centerY - y2 * radius
+
+          // Position the tag slightly centered on the marker pin
+          tagEl.style.transform = `translate3d(${pinX}px, ${pinY}px, 0) translate(-50%, -50%)`
+
+          const edgeFade = Math.min(1, (z2 - 0.08) * 5)
+          const scrollFade = Math.max(0, 1 - currentProgress * 1.5)
+          const opacity = edgeFade * scrollFade
+
+          tagEl.style.opacity = `${opacity}`
+          tagEl.style.display = opacity > 0 ? 'block' : 'none'
+        } else {
+          tagEl.style.display = 'none'
+        }
+      })
 
       // Smooth mouse coordinate tracking (increased to 0.2 for fast responsiveness)
       mouse.current.x += (mouse.current.targetX - mouse.current.x) * 0.2
@@ -1303,14 +1722,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
       positionsAttr.needsUpdate = true
       colorsAttr.needsUpdate = true
 
-      // Frame-rate independent rotation update
-      const now = Date.now()
-      const delta = (now - lastTimeRef.current) * 0.001
-      lastTimeRef.current = now
-
-      if (!isDragging.current) {
-        phiRef.current += delta * 0.15
-      }
+      // Rotation updated smoothly above
 
       // Three.js particles are aligned flat to the screen (FAANG, Resume, Tick, Emoji) so they remain stable and stationary.
       points.rotation.y = 0
@@ -1365,7 +1777,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     const shiftX = shifts[base] + (shifts[next] - shifts[base]) * factor
 
     return (
-      <div className="fixed inset-0 w-screen h-screen -z-10 pointer-events-none bg-[#030303] flex items-center justify-center overflow-hidden">
+      <div className="fixed inset-0 w-full h-full -z-10 pointer-events-none bg-transparent flex items-center justify-center overflow-hidden transition-colors duration-300">
         {/* Ambient background glows */}
         <div className="absolute w-[500px] h-[500px] rounded-full bg-blue-500/5 blur-[120px] animate-pulse duration-[8s]" />
 
@@ -1387,7 +1799,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
   }
 
   return (
-    <div className="fixed inset-0 w-screen h-screen -z-10 pointer-events-none bg-[#030303]">
+    <div className="fixed inset-0 w-full h-full -z-10 pointer-events-none bg-transparent transition-colors duration-300">
       <canvas
         ref={cobeCanvasRef}
         className="absolute transition-opacity duration-300"
@@ -1406,6 +1818,150 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         ref={containerRef}
         className="absolute inset-0 w-full h-full"
       />
+      
+      {/* ── Sleek Pinned Tags Local Wrapper ── */}
+      <div
+        ref={tagsWrapperRef}
+        className="absolute transition-all duration-300 pointer-events-none z-30"
+        style={{
+          width: '59.4vh',
+          height: '59.4vh',
+          left: 'calc(50vw - 2.5vh)',
+          top: '50%',
+          opacity: Math.max(0, 1 - scrollProgress * 1.5),
+          display: scrollProgress >= 0.8 ? 'none' : 'block',
+          transform: 'translate(-50%, -50%)',
+        }}
+      >
+        {locations.map((loc, idx) => {
+          const isActive = idx === activeIndex
+          const isHovered = idx === hoveredIndex
+
+          return (
+            <div
+              key={idx}
+              ref={(el) => {
+                tagsRef.current[idx] = el
+              }}
+              onMouseEnter={() => setHovered(idx)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => setActiveNode(idx)}
+              className="absolute pointer-events-auto cursor-pointer select-none"
+              style={{ display: 'none', left: 0, top: 0 }}
+            >
+              {/* Detailed Popover Card (visible when hovered or active) */}
+              <div 
+                className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-3 bg-neutral-950/90 border border-white/[0.08] backdrop-blur-md rounded-xl p-3.5 shadow-2xl w-[220px] transition-all duration-300 pointer-events-none flex flex-col gap-1.5 text-left z-50 ${
+                  isActive || isHovered
+                    ? 'opacity-100 translate-y-0 scale-100'
+                    : 'opacity-0 translate-y-2 scale-95'
+                }`}
+              >
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                  <span className="text-[10px] font-mono font-bold text-emerald-400 tracking-wider uppercase">
+                    {loc.name}
+                  </span>
+                  <span className="text-[8px] font-mono text-white/35">
+                    {loc.country}
+                  </span>
+                </div>
+                <div className="space-y-1.5 mt-1">
+                  {loc.jobs.map((job, jIdx) => (
+                    <div key={jIdx} className="text-[10px] text-white/90 font-mono tracking-tight leading-normal">
+                      ⚡ {job}
+                    </div>
+                  ))}
+                </div>
+                {/* Pointer arrow pointing down to the dot */}
+                <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-l-transparent border-r-4 border-r-transparent border-t-4 border-t-neutral-950/90" />
+              </div>
+
+              {/* Glowing hot spot dot itself */}
+              <div className="relative w-4 h-4 flex items-center justify-center">
+                {/* Pulsing ring */}
+                <span className={`absolute inset-0 rounded-full border transition-all duration-300 ${
+                  isActive || isHovered
+                    ? 'border-emerald-400/60 animate-ping'
+                    : 'border-white/10 hover:border-white/35'
+                }`} />
+                {/* Core dot */}
+                <span className={`w-2.5 h-2.5 rounded-full border border-white/40 shadow-lg transition-all duration-300 ${
+                  isActive || isHovered
+                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                    : 'bg-white/80 dark:bg-neutral-200'
+                }`} />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* ── Compact Live Telemetry Notification ── */}
+      <div 
+        className="absolute right-6 md:right-12 bottom-8 z-30 w-[300px] select-none pointer-events-auto transition-all duration-500"
+        style={{
+          opacity: Math.max(0, 1 - scrollProgress * 1.5),
+          display: scrollProgress >= 0.8 ? 'none' : 'block',
+        }}
+      >
+        <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] dark:border-white/[0.05] bg-black/60 backdrop-blur-xl p-4 shadow-[0_16px_48px_rgba(0,0,0,0.4)]">
+          {/* Ambient pulse */}
+          <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-xl pointer-events-none -z-10 animate-pulse" />
+          
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-2 mb-3">
+            <span className="text-[9px] font-mono font-bold tracking-[0.15em] text-emerald-400 flex items-center gap-1.5 uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping" />
+              Live Telemetry
+            </span>
+            <span className="text-[8px] font-mono text-white/30 uppercase tracking-wider">
+              {locations[activeIndex].coordsText}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded">
+                {locations[activeIndex].shortName}
+              </span>
+              <span className="text-xs font-semibold text-white tracking-tight">
+                {locations[activeIndex].name}
+              </span>
+            </div>
+            
+            <div className="bg-white/[0.02] border border-white/[0.04] rounded-lg p-2.5 space-y-1">
+              {locations[activeIndex].jobs.slice(0, 2).map((job, jIdx) => (
+                <div key={jIdx} className="flex items-center gap-2 text-[11px] text-white/80 font-medium">
+                  <span className="w-1 h-1 rounded-full bg-emerald-400/70" />
+                  <span className="font-mono tracking-tight">{job}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Quick Nav bar */}
+          <div className="mt-3 pt-2 border-t border-white/[0.06] flex items-center justify-between">
+            <span className="text-[8px] font-mono text-white/20 uppercase tracking-widest font-bold">
+              Cluster Node
+            </span>
+            <div className="flex flex-wrap items-center gap-1 max-w-[180px] justify-end">
+              {locations.map((loc, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => setActiveNode(idx)}
+                  className={`w-5 h-5 rounded flex items-center justify-center text-[9px] font-mono font-bold transition-all duration-200 cursor-pointer active:scale-90 ${
+                    idx === activeIndex
+                      ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-400'
+                      : 'bg-white/[0.02] border border-white/[0.04] text-white/40 hover:text-white/70 hover:bg-white/[0.04]'
+                  }`}
+                  title={loc.name}
+                >
+                  {loc.shortName[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

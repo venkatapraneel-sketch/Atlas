@@ -1,5 +1,5 @@
 import re
-from typing import Optional, tuple
+from typing import Optional
 from bs4 import BeautifulSoup
 
 def clean_html(html: str) -> str:

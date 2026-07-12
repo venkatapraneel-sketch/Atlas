@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
@@ -8,9 +8,184 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { AICoreCanvas } from '@/components/three/AICoreCanvas'
 import { SmoothScrollProvider } from '@/components/ui/SmoothScrollProvider'
-import { ArrowRight, Sparkles, Upload, LayoutDashboard, ChevronDown } from 'lucide-react'
+import { ArrowRight, Sparkles, Upload, LayoutDashboard, ChevronDown, Check, Minus, ArrowUpRight, Zap } from 'lucide-react'
 import { NoiseBackground } from '@/components/ui/noise-background'
 import FloatingDockDemo from '@/components/floating-dock-demo'
+import ThemeToggle from '@/components/ui/ThemeToggle'
+import PixelBlast from '@/components/ui/PixelBlast'
+import SplitText from '@/components/ui/SplitText'
+import { motion, useInView } from 'motion/react'
+
+interface PlanFeature {
+  text: string;
+  included: boolean;
+  highlight?: boolean;
+}
+
+interface Plan {
+  id: string;
+  name: string;
+  tagline: string;
+  priceMonthly: number | null;
+  priceAnnual: number | null;
+  cta: string;
+  featured: boolean;
+  badge?: string;
+  features: PlanFeature[];
+}
+
+const plans: Plan[] = [
+  {
+    id: "explorer",
+    name: "Explorer",
+    tagline: "See the machine at work.",
+    priceMonthly: 0,
+    priceAnnual: 0,
+    cta: "Start free",
+    featured: false,
+    features: [
+      { text: "10 applications / month", included: true },
+      { text: "Top 20 job matches daily", included: true },
+      { text: "ATS score — 3 checks/mo", included: true },
+      { text: "1 resume profile", included: true },
+      { text: "Basic application tracker", included: true },
+      { text: "One-click ATS apply", included: false },
+      { text: "Cover letter generation", included: false },
+      { text: "Skill gap analysis", included: false },
+      { text: "Interview prep", included: false },
+    ],
+  },
+  {
+    id: "pro",
+    name: "Pro",
+    tagline: "For the serious job search.",
+    priceMonthly: 19,
+    priceAnnual: 12,
+    cta: "Go Pro",
+    featured: false,
+    features: [
+      { text: "100 applications / month", included: true },
+      { text: "Top 50 ranked matches daily", included: true },
+      { text: "ATS score — unlimited", included: true },
+      { text: "3 resume profiles", included: true },
+      { text: "One-click apply via Greenhouse, Lever, Ashby", included: true },
+      { text: "AI cover letter per job", included: true },
+      { text: "Skill gap analysis per role", included: true },
+      { text: "Full application tracker", included: true },
+      { text: "Interview prep & Q&A", included: false },
+    ],
+  },
+  {
+    id: "max",
+    name: "Max",
+    tagline: "Unlimited firepower. Land the offer.",
+    priceMonthly: 49,
+    priceAnnual: 32,
+    cta: "Go Max",
+    featured: true,
+    badge: "Most popular",
+    features: [
+      { text: "Unlimited applications", included: true, highlight: true },
+      { text: "Full ranked feed + real-time alerts", included: true },
+      { text: "ATS score — unlimited + deep breakdown", included: true },
+      { text: "Unlimited resume versions", included: true },
+      { text: "One-click apply — all platforms", included: true },
+      { text: "Ultra-personalized cover letters", included: true },
+      { text: "Skill gap across all saved jobs", included: true },
+      { text: "AI interview prep per company", included: true, highlight: true },
+      { text: "LinkedIn recruiter message drafts", included: true },
+    ],
+  },
+  {
+    id: "enterprise",
+    name: "Enterprise",
+    tagline: "For placement firms & universities.",
+    priceMonthly: null,
+    priceAnnual: null,
+    cta: "Talk to us",
+    featured: false,
+    features: [
+      { text: "Unlimited seats", included: true },
+      { text: "White-label dashboard", included: true },
+      { text: "Bulk resume ingestion", included: true },
+      { text: "Placement analytics & reporting", included: true },
+      { text: "Dedicated account manager", included: true },
+      { text: "Custom ATS integrations", included: true },
+      { text: "SLA + priority support", included: true },
+      { text: "API access for custom builds", included: true },
+      { text: "GDPR / data compliance pack", included: true },
+    ],
+  },
+];
+
+function OdometerDigit({ digit, className = "" }: { digit: string; className?: string }) {
+  if (!/\d/.test(digit)) {
+    return <span className={`inline-block ${className}`}>{digit}</span>;
+  }
+  const n = parseInt(digit, 10);
+  return (
+    <span
+      className={`inline-block overflow-hidden relative ${className}`}
+      style={{ height: "1.25em", width: "0.62em" }}
+    >
+      <span
+        className="inline-flex flex-col transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+        style={{ 
+          transform: `translateY(${-n * 10}%)`,
+          height: "12.5em"
+        }}
+      >
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
+          <span
+            key={d}
+            className="flex items-center justify-center text-center select-none"
+            style={{ height: "1.25em", lineHeight: "1" }}
+            aria-hidden={d !== n}
+          >
+            {d}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+// Roll independent counters
+function OdometerPrice({
+  value,
+  className = "",
+}: {
+  value: number;
+  className?: string;
+}) {
+  const chars = `$${value}`.split("");
+  return (
+    <span className={`inline-flex items-baseline font-display font-bold tracking-tight ${className}`}>
+      {chars.map((ch, i) => (
+        <OdometerDigit key={`pos-${i}-${chars.length}`} digit={ch} />
+      ))}
+    </span>
+  );
+}
+
+function StaggerCard({ children, index }: { children: React.ReactNode; index: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const isInView = useInView(ref, { once: true, margin: "-60px" });
+  return (
+    <motion.div
+      ref={ref}
+      initial={{ opacity: 0, y: 32 }}
+      animate={isInView ? { opacity: 1, y: 0 } : {}}
+      transition={{
+        duration: 0.6,
+        delay: index * 0.1,
+        ease: [0.25, 0.46, 0.45, 0.94],
+      }}
+    >
+      {children}
+    </motion.div>
+  );
+}
 
 // Register ScrollTrigger plugin
 gsap.registerPlugin(ScrollTrigger)
@@ -19,6 +194,53 @@ export default function Home() {
   const router = useRouter()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const [scrollProgress, setScrollProgress] = useState(0)
+
+  const [billing, setBilling] = useState<"monthly" | "annual">("annual");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [processing, setProcessing] = useState(false);
+
+  const price = (plan: Plan) =>
+    plan.priceMonthly === null ? null : billing === "monthly" ? plan.priceMonthly : plan.priceAnnual;
+
+  const handleSelect = async (plan: Plan) => {
+    if (plan.priceMonthly === 0) { 
+      router.push("/dashboard"); 
+      return; 
+    }
+    if (plan.priceMonthly === null) {
+      router.push("mailto:enterprise@atlas.io");
+      return;
+    }
+
+    setProcessing(true);
+    setErrorMsg("");
+
+    try {
+      const res = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: plan.id,
+          billing: billing,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to initialize Stripe checkout session");
+      }
+
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        throw new Error("Invalid checkout response");
+      }
+    } catch (err: any) {
+      console.error("Stripe Redirection Error:", err);
+      setErrorMsg(err.message || "Failed to connect to payment gateway. Please try again.");
+      setProcessing(false);
+    }
+  };
 
   useGSAP(() => {
     if (!scrollContainerRef.current) return
@@ -83,16 +305,60 @@ export default function Home() {
     }
   }, { scope: scrollContainerRef })
 
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  
+  useEffect(() => {
+    const checkDark = () => {
+      const isDark = document.documentElement.classList.contains('dark')
+      setTheme(isDark ? 'dark' : 'light')
+    }
+    
+    // Initial check
+    checkDark()
+
+    // Mutation observer for theme updates
+    const observer = new MutationObserver(checkDark)
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    })
+
+    return () => observer.disconnect()
+  }, [])
+
   return (
     <SmoothScrollProvider>
-      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-white">
+      <div ref={scrollContainerRef} className="relative min-h-screen bg-transparent text-neutral-900 dark:text-white transition-colors duration-300">
         
         {/* ── 3D Canvas Background ── */}
         <AICoreCanvas scrollProgress={scrollProgress} />
 
+        {/* ── PixelBlast Interactive Background ── */}
+        <div className="fixed inset-0 -z-20 pointer-events-none w-full h-full opacity-65 dark:opacity-40 transition-opacity duration-300">
+          <PixelBlast
+            variant="circle"
+            pixelSize={6}
+            color={theme === 'dark' ? '#5b73ff' : '#818cf8'}
+            patternScale={3}
+            patternDensity={1.2}
+            pixelSizeJitter={0.5}
+            enableRipples={false}
+            rippleSpeed={0.4}
+            rippleThickness={0.12}
+            rippleIntensityScale={1.5}
+            liquid={false}
+            liquidStrength={0.08}
+            liquidRadius={1.2}
+            liquidWobbleSpeed={4.5}
+            speed={0.4}
+            edgeFade={0.15}
+            transparent={true}
+          />
+        </div>
+
         {/* ── Premium Top Header ── */}
-        <header className="fixed top-0 left-0 w-full z-50 border-b border-white/[0.04] bg-[#030303]/40 backdrop-blur-md">
-          <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between relative">
+        <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/40 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
+          <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
             <Link href="/" className="flex items-center gap-2 group">
               <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <defs>
@@ -105,24 +371,32 @@ export default function Home() {
                 <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
                 <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
               </svg>
-              <span className="font-display font-bold text-lg text-white tracking-tight">
+              <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
                 ATLAS
               </span>
             </Link>
 
-            {/* Auth button on right */}
-            <NoiseBackground
-              containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
-              gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
-            >
-              <button
-                onClick={() => router.push('/results')}
-                className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
-                           text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+            {/* Center Floating Dock */}
+            <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
+              <FloatingDockDemo />
+            </div>
+
+            {/* Theme Toggle & How It Works button on right */}
+            <div className="flex items-center gap-4">
+              <ThemeToggle />
+              <NoiseBackground
+                containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
+                gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
               >
-                Launch Dashboard <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            </NoiseBackground>
+                <button
+                  onClick={() => router.push('/upgrade')}
+                  className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
+                             text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+                >
+                  Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </button>
+              </NoiseBackground>
+            </div>
           </div>
         </header>
 
@@ -131,14 +405,25 @@ export default function Home() {
         {/* Phase 0: Intro (Sphere) */}
         <section className="story-section min-h-screen flex items-center px-6 md:px-24">
           <div className="text-block max-w-xl space-y-6 pt-16">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#38bdf8]">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#38bdf8] transition-colors">
               <Sparkles className="w-3.5 h-3.5" /> Introducing ATLAS
             </div>
-            <h1 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] text-transparent bg-clip-text bg-gradient-to-r from-white via-white to-white/60">
-              Meet the AI Opportunity Core.
+            <h1 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] text-neutral-900 dark:text-white transition-colors">
+              <SplitText
+                text="Meet the AI Opportunity Core."
+                className="text-neutral-900 dark:text-white"
+                delay={20}
+                duration={0.7}
+                ease="power3.out"
+                splitType="chars"
+                textAlign="left"
+                tag="span"
+              />
             </h1>
-            <p className="text-sm md:text-base text-white/45 leading-relaxed">
-              ATLAS maps your career dynamically. Not a static portfolio. Not a dry list of keywords. A living, interactive constellation of your skills and target markets.
+            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed transition-colors">
+              ATLAS maps your career dynamically. Not a static portfolio. Not a dry list of keywords.{' '}
+              <span className="font-accent italic text-neutral-800 dark:text-white/70">A living, interactive constellation</span>{' '}
+              of your skills and target markets.
             </p>
             <div className="flex items-center gap-6 pt-4">
               <button
@@ -147,7 +432,7 @@ export default function Home() {
               >
                 Ingest Resume <Upload className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-1.5 text-xs text-white/30 font-mono">
+              <div className="flex items-center gap-1.5 text-xs text-neutral-400 dark:text-white/30 font-mono transition-colors">
                 Scroll to explore <ChevronDown className="w-3.5 h-3.5 animate-bounce" />
               </div>
             </div>
@@ -157,14 +442,32 @@ export default function Home() {
         {/* Phase 1: Vortex Ingestion */}
         <section className="story-section min-h-screen flex items-center px-6 md:px-24 justify-end">
           <div className="text-block max-w-xl space-y-6 text-right">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#5b73ff]">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#5b73ff] transition-colors">
               01 · INGESTION
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none">
-              Dissolve Your Profile.
+            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+              <SplitText
+                text="Dissolve Your Profile."
+                className="text-neutral-900 dark:text-white"
+                delay={20}
+                duration={0.7}
+                ease="power3.out"
+                splitType="chars"
+                textAlign="right"
+                tag="span"
+              />
             </h2>
-            <p className="text-sm md:text-base text-white/45 leading-relaxed ml-auto max-w-md">
-              Drop your PDF resume and watch the ATLAS Core swallow and dissolve your credentials. We extract the raw textual experience and prepare for synthesis.
+            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed ml-auto max-w-md transition-colors">
+              <SplitText
+                text="Drop your PDF resume and watch the ATLAS Core swallow and dissolve your credentials. We extract the raw textual experience and prepare for synthesis."
+                className="text-neutral-600 dark:text-white/45"
+                delay={8}
+                duration={0.55}
+                ease="power3.out"
+                splitType="words"
+                textAlign="right"
+                tag="span"
+              />
             </p>
           </div>
         </section>
@@ -172,14 +475,32 @@ export default function Home() {
         {/* Phase 2: Skills Extraction */}
         <section className="story-section min-h-screen flex items-center px-6 md:px-24">
           <div className="text-block max-w-xl space-y-6">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#a78bfa]">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#a78bfa] transition-colors">
               02 · GRAPH SYNTHESIS
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none">
-              Map the Skill Genome.
+            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+              <SplitText
+                text="Map the Skill Genome."
+                className="text-neutral-900 dark:text-white"
+                delay={20}
+                duration={0.7}
+                ease="power3.out"
+                splitType="chars"
+                textAlign="left"
+                tag="span"
+              />
             </h2>
-            <p className="text-sm md:text-base text-white/45 leading-relaxed max-w-md">
-              Particles explode into clusters representing your specific languages, frameworks, developer tools, and cloud skills. See your professional identity mapped visually.
+            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
+              <SplitText
+                text="Particles explode into clusters representing your specific languages, frameworks, developer tools, and cloud skills. See your professional identity mapped visually."
+                className="text-neutral-600 dark:text-white/45"
+                delay={8}
+                duration={0.55}
+                ease="power3.out"
+                splitType="words"
+                textAlign="left"
+                tag="span"
+              />
             </p>
           </div>
         </section>
@@ -187,14 +508,32 @@ export default function Home() {
         {/* Phase 3: Job Mapping */}
         <section className="story-section min-h-screen flex items-center px-6 md:px-24 justify-end">
           <div className="text-block max-w-xl space-y-6 text-right">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#00c781]">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#00c781] transition-colors">
               03 · MARKET ALIGNMENT
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none">
-              Connect to Targets.
+            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+              <SplitText
+                text="Connect to Targets."
+                className="text-neutral-900 dark:text-white"
+                delay={20}
+                duration={0.7}
+                ease="power3.out"
+                splitType="chars"
+                textAlign="right"
+                tag="span"
+              />
             </h2>
-            <p className="text-sm md:text-base text-white/45 leading-relaxed ml-auto max-w-md">
-              Your skill nodes link directly to active openings across FAANG, Unicorns, and startup hubs. Evaluate match ratings, difficulty ratings, and skill gaps dynamically.
+            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed ml-auto max-w-md transition-colors">
+              <SplitText
+                text="Your skill nodes link directly to active openings across FAANG, Unicorns, and startup hubs. Evaluate match ratings, difficulty ratings, and skill gaps dynamically."
+                className="text-neutral-600 dark:text-white/45"
+                delay={8}
+                duration={0.55}
+                ease="power3.out"
+                splitType="words"
+                textAlign="right"
+                tag="span"
+              />
             </p>
           </div>
         </section>
@@ -203,14 +542,32 @@ export default function Home() {
         <section className="story-section min-h-screen flex items-center px-6 md:px-24">
           <div className="text-block max-w-xl space-y-8">
             <div className="space-y-4">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#ff4545]">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#ff4545] transition-colors">
                 04 · PIPELINE CONTROL
               </div>
-              <h2 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05]">
-                Propel Your Pipeline.
+              <h2 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] text-neutral-900 dark:text-white transition-colors">
+                <SplitText
+                  text="Propel Your Pipeline."
+                  className="text-neutral-900 dark:text-white"
+                  delay={20}
+                  duration={0.7}
+                  ease="power3.out"
+                  splitType="chars"
+                  textAlign="left"
+                  tag="span"
+                />
               </h2>
-              <p className="text-sm md:text-base text-white/45 leading-relaxed max-w-md">
-                One-click ATS-tailored cover letter generations, custom question answers, and an automated drag-and-drop kanban pipeline tracker.
+              <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
+                <SplitText
+                  text="One-click ATS-tailored cover letter generations, custom question answers, and an automated drag-and-drop kanban pipeline tracker."
+                  className="text-neutral-600 dark:text-white/45"
+                  delay={8}
+                  duration={0.55}
+                  ease="power3.out"
+                  splitType="words"
+                  textAlign="left"
+                  tag="span"
+                />
               </p>
             </div>
             <div className="pt-2">
@@ -232,6 +589,157 @@ export default function Home() {
         </section>
 
       </div>
+
+      {/* ── 05 · Pricing & Upgrades Section ── */}
+      {/* OUTSIDE scrollContainerRef so GSAP scroll timeline is untouched */}
+      <section className="relative min-h-screen py-24 flex flex-col items-center justify-center bg-[#050505] overflow-hidden z-10">
+        {/* Ambient Glows */}
+        <div className="absolute top-0 left-1/4 w-[500px] h-[500px] rounded-full bg-blue-950/10 blur-[130px] pointer-events-none" />
+        <div className="absolute bottom-0 right-1/4 w-[400px] h-[400px] rounded-full bg-indigo-950/10 blur-[120px] pointer-events-none" />
+
+        <div className="relative z-10 max-w-4xl mx-auto px-6 text-center mb-12">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-500 mb-6">
+            <Zap className="w-3.5 h-3.5 fill-emerald-500/20 animate-pulse" /> Membership Upgrade
+          </div>
+          
+          <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-white mb-5">
+            Pick your plan.
+          </h2>
+          
+          <p className="text-sm md:text-base text-white/40 max-w-md mx-auto leading-relaxed mb-8">
+            Start free. Upgrade when you need <span className="font-accent italic text-white/55">more muscle.</span> Cancel anytime with one click.
+          </p>
+
+          {/* Billing Toggle */}
+          <div className="inline-flex items-center gap-3 bg-white/[0.04] border border-white/[0.06] rounded-full px-1.5 py-1.5 select-none">
+            <button
+              onClick={() => setBilling("monthly")}
+              className={`px-5 py-1.5 rounded-full text-[13px] font-medium transition-all duration-200 cursor-pointer ${
+                billing === "monthly"
+                  ? "bg-white text-black shadow-sm"
+                  : "text-white/40 hover:text-white/60"
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              onClick={() => setBilling("annual")}
+              className={`px-5 py-1.5 rounded-full text-[13px] font-medium transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                billing === "annual"
+                  ? "bg-white text-black shadow-sm"
+                  : "text-white/40 hover:text-white/60"
+              }`}
+            >
+              Annual
+              <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-full leading-none font-sans">
+                −35%
+              </span>
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div className="mt-6 max-w-md mx-auto p-3.5 rounded-xl border border-red-500/25 bg-red-500/10 text-red-500 text-xs text-center font-medium">
+              {errorMsg}
+            </div>
+          )}
+        </div>
+
+        {/* ────── PRICING CARDS ────── */}
+        <div className="relative z-10 max-w-[1120px] mx-auto px-5 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {plans.map((plan, i) => {
+              const p = price(plan);
+              return (
+                <StaggerCard key={plan.id} index={i}>
+                  <div
+                    className={`
+                      group relative rounded-2xl p-5 flex flex-col h-full transition-all duration-300 text-left
+                      ${plan.featured
+                        ? "bg-neutral-900/60 border-[1.5px] border-white/20 shadow-[0_8px_40px_-8px_rgba(91,115,255,0.1)]"
+                        : "bg-white/[0.02] border border-white/[0.04] hover:border-white/[0.1] hover:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.06)]"
+                      }
+                    `}
+                  >
+                    {plan.badge && (
+                      <div className="absolute -top-2.5 left-5 bg-white text-black text-[10px] font-bold tracking-wide px-3 py-[3px] rounded-full font-sans">
+                        {plan.badge}
+                      </div>
+                    )}
+
+                    {/* Name */}
+                    <div className="mb-5 pt-1">
+                      <h3 className="text-base font-display font-bold tracking-tight text-white">{plan.name}</h3>
+                      <p className="text-[12px] text-white/30 mt-0.5">{plan.tagline}</p>
+                    </div>
+
+                    {/* Price */}
+                    <div className="mb-5 font-sans">
+                      {p === null ? (
+                        <span className="text-[26px] font-display font-bold tracking-tight text-white">Custom</span>
+                      ) : (
+                        <div className="flex items-baseline gap-1">
+                          <OdometerPrice value={p} className="text-[26px] text-white" />
+                          <span className="text-[12px] text-white/25 font-sans">/mo</span>
+                        </div>
+                      )}
+                      {billing === "annual" && plan.priceAnnual !== null && plan.priceAnnual > 0 && plan.priceMonthly !== null && plan.priceMonthly > 0 && (
+                        <p className="text-[11px] text-white/25 mt-1 font-sans">
+                          Billed ${plan.priceAnnual * 12}/year — save ${(plan.priceMonthly - plan.priceAnnual) * 12}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Divider */}
+                    <div className="h-px bg-white/[0.04] mb-4" />
+
+                    {/* Features */}
+                    <ul className="space-y-2 flex-1 mb-5">
+                      {plan.features.map((f, j) => (
+                        <li key={j} className="flex items-start gap-2">
+                          {f.included ? (
+                            <Check className="w-3.5 h-3.5 mt-[3px] flex-shrink-0 text-emerald-500" strokeWidth={2.5} />
+                          ) : (
+                            <Minus className="w-3.5 h-3.5 mt-[3px] flex-shrink-0 text-white/[0.08]" strokeWidth={2} />
+                          )}
+                          <span className={`text-[12.5px] leading-[1.5] ${
+                            f.included
+                              ? f.highlight
+                                ? "text-white font-medium"
+                                : "text-white/50"
+                              : "text-white/[0.12]"
+                          }`}>
+                            {f.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {/* CTA */}
+                    <button
+                      onClick={() => handleSelect(plan)}
+                      className={`
+                        w-full py-2.5 rounded-xl text-[13px] font-semibold tracking-[-0.01em] cursor-pointer transition-all duration-200 active:scale-[0.97]
+                        ${plan.featured
+                          ? "bg-white text-black hover:bg-neutral-100 shadow-sm"
+                          : "bg-white/[0.04] text-white/70 hover:bg-white/[0.08] border border-white/[0.06]"
+                        }
+                      `}
+                    >
+                      {plan.cta}
+                      {plan.priceMonthly !== null && <ArrowUpRight className="w-3.5 h-3.5 inline ml-1 -mt-0.5" />}
+                    </button>
+                  </div>
+                </StaggerCard>
+              );
+            })}
+          </div>
+
+          <p className="text-center text-[11px] text-white/20 mt-8 font-sans">
+            No contracts. 7-day free trial on all paid plans. Cancel anytime.
+          </p>
+        </div>
+      </section>
+
     </SmoothScrollProvider>
   )
 }
