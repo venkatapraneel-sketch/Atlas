@@ -1115,5 +1115,24 @@ export const getMatchCounts = query({
   }
 });
 
+export const deactivateForJobIds = mutation({
+  args: { jobIds: v.array(v.id("jobs")) },
+  handler: async (ctx, args) => {
+    let count = 0;
+    for (const jobId of args.jobIds) {
+      const matches = await ctx.db
+        .query("job_matches")
+        .withIndex("by_jobId", q => q.eq("jobId", jobId))
+        .collect();
+      for (const match of matches) {
+        await ctx.db.delete(match._id);
+        count++;
+      }
+    }
+    return count;
+  }
+});
+
+
 
 

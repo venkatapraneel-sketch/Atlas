@@ -107,3 +107,21 @@ def test_ranking_engine(base_config):
     assert final_score == 62.7
     assert tier == "Growth Opportunity"
     assert breakdown["Dealbreakers"] == -20.0
+
+def test_gap_engine_buckets(base_config, mock_candidate, mock_job):
+    from app.matching.engines.gap import GapEngine
+    engine = GapEngine(base_config)
+    
+    # Python is in canonicalSkills (directly met)
+    # MySQL is in requiredSkills but not candidate's canonicalSkills, but is transferable to Postgres (partially met)
+    # Let's add Docker to job requiredSkills (not in candidate) -> missing
+    mock_job.requiredSkills.append(JobSkill(name="Docker", category="DevOps", isCritical=False, surroundingTextSpan="Docker background"))
+    
+    _, details = engine.evaluate(mock_candidate, mock_job)
+    
+    assert "Python" in details["clearlyMet"]
+    # MySQL is transferable to Postgres, so it should be classified as partiallyMet
+    assert any("MySQL" in s for s in details["partiallyMet"])
+    # Docker is not matching directly or transferably, so it should be in missing
+    assert "Docker" in details["missing"]
+

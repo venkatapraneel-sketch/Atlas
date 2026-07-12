@@ -9,6 +9,11 @@ from app.connectors.darwinbox.connector import DarwinboxConnector
 from app.connectors.custom_api.connector import CustomCareerPageConnector
 from app.connectors.smartrecruiters.connector import SmartRecruitersConnector
 from app.connectors.public_apis.connector import PublicApisConnector
+from app.connectors.adzuna.connector import AdzunaConnector
+from app.connectors.my_careers_future.connector import MyCareersFutureConnector
+from app.connectors.bundesagentur.connector import BundesagenturConnector
+from app.connectors.google_careers.connector import GoogleCareersConnector
+from app.connectors.json_ld_scraper.connector import JsonLdScraperConnector
 
 CONNECTOR_CLASSES: Dict[str, Type[ATSConnector]] = {
     "greenhouse": GreenhouseConnector,
@@ -19,6 +24,11 @@ CONNECTOR_CLASSES: Dict[str, Type[ATSConnector]] = {
     "darwinbox": DarwinboxConnector,
     "smartrecruiters": SmartRecruitersConnector,
     "public_apis": PublicApisConnector,
+    "adzuna": AdzunaConnector,
+    "my_careers_future": MyCareersFutureConnector,
+    "bundesagentur": BundesagenturConnector,
+    "google_careers": GoogleCareersConnector,
+    "json_ld": JsonLdScraperConnector,
     "custom": CustomCareerPageConnector,
     "custom_api": CustomCareerPageConnector,
     "custom_rss": CustomCareerPageConnector,

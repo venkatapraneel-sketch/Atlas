@@ -1,0 +1,4325 @@
+ATLAS Job Data Acquisition Engine
+Engineering Specification — Part 3 of 4
+Scheduler · Normalization Pipeline · LLM Extraction · Embeddings · Convex Integration · Registry Automation
+
+PREAMBLE: HOW TO READ THIS DOCUMENT AS AN AI BUILDER
+This document is written for both human architects and AI coding assistants. Before writing a single line of code, read these rules:
+Rule 1: Build exactly what is specified.
+
+Every function signature, every field name, every table name in this document is the canonical implementation. Do not rename fields for clarity. Do not restructure for elegance. The names here match Part 1 schema and Part 2 connectors exactly. Drift in naming causes silent integration failures.
+Rule 2: Acceptance criteria are your test suite.
+
+Every numbered acceptance criterion in each section maps to exactly one test. Write the test before the implementation. If the implementation passes all acceptance criteria tests, it is correct.
+Rule 3: Integration points are contracts.
+
+Every section lists exact function names, table names, and endpoint URLs it touches. Do not touch anything not listed. If a feature needs something not listed, flag it — do not add silent dependencies.
+Rule 4: What This Must NOT Do is as important as what it does.
+
+These are the constraints that prevent architectural drift. Violating a Must NOT constraint silently breaks another system. Read them before writing code.
+Rule 5: Edge cases are not optional.
+
+Every edge case listed must be handled before the feature is considered complete. Edge cases are not stretch goals.
+
+SYSTEM BOUNDARY REMINDER
+This document owns:
+  backend/app/scheduler/         ← Part 3 owns
+  backend/app/normalization/     ← Part 3 owns
+  backend/app/extraction/        ← Part 3 owns
+  backend/app/embeddings/        ← Part 3 owns
+  backend/app/convex_client/     ← Part 3 owns
+  backend/app/analytics/         ← Part 3 owns
+  convex/jobs.ts                 ← Part 3 owns
+  convex/ingestion_runs.ts       ← Part 3 owns
+  convex/source_health.ts        ← Part 3 owns
+  convex/discovery_queue.ts      ← Part 3 owns
+
+This document reads from (does not modify):
+  backend/app/connectors/        ← Part 2 owns
+  backend/app/discovery/         ← Part 1 owns
+  convex/company_registry.ts     ← Part 1 owns
+  convex/career_profiles.ts      ← CPI spec owns
+
+This document never touches:
+  frontend/                      ← Frontend owns
+  convex/users.ts                ← Users module owns
+  convex/applications.ts         ← Tracker owns
+
+SECTION 1: SCHEDULER ARCHITECTURE
+1.1 What This Is
+The scheduler is the heartbeat of the ATLAS data acquisition system. It runs continuously inside the FastAPI process, reads the company registry to determine what to crawl and when, dispatches work to connectors, and records results. It also manages enrichment backfill, dead job pruning, health checks, and discovery queue processing.
+The scheduler uses APScheduler with AsyncIO backend. It is not a cron job. It is not a Celery task queue. It is a persistent async scheduler that survives restarts by persisting job state to Convex.
+1.2 Acceptance Criteria
+
+Scheduler starts automatically when FastAPI app starts via lifespan event
+Scheduler survives connector failures — one connector failing never stops others
+Scheduler never runs two concurrent crawls for the same company simultaneously
+Scheduler reads crawl schedule exclusively from company_registry.nextCrawlAt — no hardcoded intervals anywhere
+Scheduler updates company_registry after every crawl — success or failure
+Scheduler logs every crawl start, result, and duration to ingestion_runs table
+Scheduler respects global pause flag readable from Convex without restart
+Scheduler exposes current state (running/paused/stopped) via /api/pipeline/status endpoint
+All jobs process using asyncio — no blocking synchronous calls in scheduler loop
+Scheduler startup completes within 10 seconds even with 10,000+ companies in registry
+Scheduler batches company crawls in groups of 50 — never loads entire registry into memory at once
+If scheduler crashes and restarts, it resumes from current nextCrawlAt values in registry — no jobs are lost or double-processed
+
+1.3 Data Contract — Scheduler State
+python# backend/app/scheduler/state.py
+
+from dataclasses import dataclass, field
+from typing import Optional
+import asyncio
+
+@dataclass
+class SchedulerState:
+    """
+    Single source of truth for scheduler runtime state.
+    Shared across all scheduler components.
+    """
+    is_running: bool = False
+    is_paused: bool = False
+
+    # Current cycle statistics
+    current_cycle_id: Optional[str] = None
+    current_cycle_started_at: Optional[float] = None
+    current_cycle_companies_queued: int = 0
+    current_cycle_companies_processed: int = 0
+    current_cycle_jobs_inserted: int = 0
+    current_cycle_errors: int = 0
+
+    # Lifetime statistics (since last restart)
+    total_crawls_completed: int = 0
+    total_jobs_inserted: int = 0
+    total_errors: int = 0
+
+    # Active crawl tracking
+    # Prevents duplicate crawls for same company
+    active_crawls: set = field(default_factory=set)
+    # Set of canonicalIds currently being crawled
+    active_crawls_lock: asyncio.Lock = field(
+        default_factory=asyncio.Lock
+    )
+
+    def is_company_being_crawled(
+        self,
+        canonical_id: str
+    ) -> bool:
+        return canonical_id in self.active_crawls
+
+    async def mark_crawl_started(
+        self,
+        canonical_id: str
+    ):
+        async with self.active_crawls_lock:
+            self.active_crawls.add(canonical_id)
+
+    async def mark_crawl_finished(
+        self,
+        canonical_id: str
+    ):
+        async with self.active_crawls_lock:
+            self.active_crawls.discard(canonical_id)
+
+# Singleton — shared across all scheduler modules
+scheduler_state = SchedulerState()
+1.4 Implementation
+python# backend/app/scheduler/main.py
+
+import asyncio
+import time
+import uuid
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.interval import IntervalTrigger
+
+from app.scheduler.state import scheduler_state
+from app.scheduler.crawl_loop import run_crawl_cycle
+from app.scheduler.enrichment import run_enrichment_backfill
+from app.scheduler.pruning import run_dead_job_pruning
+from app.scheduler.health import run_health_checks
+from app.scheduler.discovery import run_discovery_processing
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+_scheduler = AsyncIOScheduler(timezone="UTC")
+
+
+def setup_scheduler():
+    """
+    Registers all scheduled jobs.
+    Called once during FastAPI startup.
+    """
+
+    # Primary crawl cycle — every 5 minutes
+    # Picks up any companies with nextCrawlAt <= now
+    # Processes in batches of 50
+    _scheduler.add_job(
+        run_crawl_cycle,
+        trigger=IntervalTrigger(minutes=5),
+        id="primary_crawl_cycle",
+        max_instances=1,
+        # CRITICAL: Never run two crawl cycles simultaneously
+        coalesce=True,
+        # If missed due to delay, run once not multiple times
+        replace_existing=True,
+        name="Primary Crawl Cycle",
+    )
+
+    # Enrichment backfill — every 2 hours
+    # Runs LLM extraction on FAST_INGEST jobs
+    _scheduler.add_job(
+        run_enrichment_backfill,
+        trigger=IntervalTrigger(hours=2),
+        id="enrichment_backfill",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        name="LLM Enrichment Backfill",
+    )
+
+    # Dead job pruning — every 6 hours
+    # Validates job URLs and archives closed listings
+    _scheduler.add_job(
+        run_dead_job_pruning,
+        trigger=IntervalTrigger(hours=6),
+        id="dead_job_pruning",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        name="Dead Job Pruning",
+    )
+
+    # Source health checks — every 30 minutes
+    # Pings all connectors and updates health table
+    _scheduler.add_job(
+        run_health_checks,
+        trigger=IntervalTrigger(minutes=30),
+        id="source_health_checks",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        name="Source Health Checks",
+    )
+
+    # Discovery queue processing — every 15 minutes
+    # Validates and promotes discovery candidates
+    _scheduler.add_job(
+        run_discovery_processing,
+        trigger=IntervalTrigger(minutes=15),
+        id="discovery_processing",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        name="Discovery Queue Processing",
+    )
+
+
+async def start_scheduler():
+    """
+    Starts the APScheduler.
+    Called from FastAPI lifespan startup.
+    """
+    setup_scheduler()
+    _scheduler.start()
+    scheduler_state.is_running = True
+    logger.info("ATLAS scheduler started")
+
+
+async def stop_scheduler():
+    """
+    Gracefully stops the scheduler.
+    Waits for active crawls to complete.
+    Called from FastAPI lifespan shutdown.
+    """
+    scheduler_state.is_paused = True
+    _scheduler.pause()
+
+    # Wait for active crawls to finish (max 60 seconds)
+    wait_start = time.time()
+    while (len(scheduler_state.active_crawls) > 0 and
+           time.time() - wait_start < 60):
+        logger.info(
+            f"Waiting for {len(scheduler_state.active_crawls)} "
+            f"active crawls to complete..."
+        )
+        await asyncio.sleep(2)
+
+    _scheduler.shutdown(wait=False)
+    scheduler_state.is_running = False
+    logger.info("ATLAS scheduler stopped")
+
+
+async def pause_scheduler():
+    """Pauses crawling without stopping the scheduler"""
+    scheduler_state.is_paused = True
+    _scheduler.pause()
+    logger.info("ATLAS scheduler paused")
+
+
+async def resume_scheduler():
+    """Resumes crawling after pause"""
+    scheduler_state.is_paused = False
+    _scheduler.resume()
+    logger.info("ATLAS scheduler resumed")
+1.5 FastAPI Lifespan Integration
+python# backend/app/main.py
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from app.scheduler.main import start_scheduler, stop_scheduler
+from app.embeddings.model import EmbeddingModel
+from app.convex_client.client import ConvexClient
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    FastAPI lifespan context.
+    Startup: initialize model singleton + start scheduler.
+    Shutdown: stop scheduler gracefully.
+    """
+    # Initialize embedding model singleton
+    # Must happen before scheduler starts
+    # because enrichment jobs need the model
+    logger.info("Loading embedding model...")
+    await EmbeddingModel.initialize()
+    logger.info("Embedding model loaded")
+
+    # Initialize Convex connection pool
+    await ConvexClient.initialize()
+    logger.info("Convex connection pool initialized")
+
+    # Start scheduler
+    await start_scheduler()
+
+    yield
+    # Application is running
+
+    # Shutdown sequence
+    await stop_scheduler()
+    await ConvexClient.close()
+    logger.info("ATLAS shutdown complete")
+
+
+app = FastAPI(
+    title="ATLAS Job Acquisition Engine",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+1.6 Pipeline Status Endpoint
+python# backend/app/routers/pipeline.py
+
+from fastapi import APIRouter, Depends
+from app.scheduler.state import scheduler_state
+from app.scheduler.main import (
+    pause_scheduler, resume_scheduler
+)
+from app.convex_client.client import ConvexClient
+
+router = APIRouter(prefix="/api/pipeline")
+
+@router.get("/status")
+async def get_pipeline_status(
+    _: str = Depends(verify_admin_key),
+):
+    """
+    Returns current scheduler state.
+    Used by /system dashboard.
+    """
+    # Get recent run stats from Convex
+    recent_runs = await ConvexClient.query(
+        "ingestion_runs:getRecent",
+        {"limit": 10}
+    )
+
+    # Get source health summary
+    health_summary = await ConvexClient.query(
+        "source_health:getSummary"
+    )
+
+    return {
+        "scheduler": {
+            "isRunning": scheduler_state.is_running,
+            "isPaused": scheduler_state.is_paused,
+            "activeCrawls": list(
+                scheduler_state.active_crawls
+            ),
+            "currentCycleId": (
+                scheduler_state.current_cycle_id
+            ),
+        },
+        "currentCycle": {
+            "id": scheduler_state.current_cycle_id,
+            "startedAt": (
+                scheduler_state.current_cycle_started_at
+            ),
+            "companiesQueued": (
+                scheduler_state.current_cycle_companies_queued
+            ),
+            "companiesProcessed": (
+                scheduler_state.current_cycle_companies_processed
+            ),
+            "jobsInserted": (
+                scheduler_state.current_cycle_jobs_inserted
+            ),
+            "errors": scheduler_state.current_cycle_errors,
+        },
+        "lifetime": {
+            "totalCrawlsCompleted": (
+                scheduler_state.total_crawls_completed
+            ),
+            "totalJobsInserted": (
+                scheduler_state.total_jobs_inserted
+            ),
+            "totalErrors": scheduler_state.total_errors,
+        },
+        "recentRuns": recent_runs,
+        "sourceHealth": health_summary,
+    }
+
+
+@router.post("/pause")
+async def pause_pipeline(
+    _: str = Depends(verify_admin_key)
+):
+    await pause_scheduler()
+    return {"status": "paused"}
+
+
+@router.post("/resume")
+async def resume_pipeline(
+    _: str = Depends(verify_admin_key)
+):
+    await resume_scheduler()
+    return {"status": "running"}
+
+
+@router.post("/trigger")
+async def trigger_cycle(
+    _: str = Depends(verify_admin_key)
+):
+    """
+    Manually triggers one crawl cycle.
+    Used by /system dashboard trigger button.
+    """
+    asyncio.create_task(run_crawl_cycle())
+    return {"status": "triggered"}
+1.7 Test Cases
+python# tests/scheduler/test_scheduler.py
+
+# Test 1: Scheduler starts and stops cleanly
+# Input: Call start_scheduler(), wait 2 seconds,
+#   call stop_scheduler()
+# Expected: scheduler_state.is_running = True after start,
+#   False after stop. No exceptions.
+
+# Test 2: Active crawl lock prevents duplicates
+# Input: Mark company "comp_001" as active,
+#   then check is_company_being_crawled("comp_001")
+# Expected: Returns True
+# Then mark_crawl_finished("comp_001"),
+#   check again → Returns False
+
+# Test 3: Scheduler reads from registry not hardcode
+# Input: Set company nextCrawlAt = now - 1 second
+# Expected: company appears in next cycle's batch
+
+# Test 4: Scheduler survives connector exception
+# Input: Mock one connector to throw RuntimeError
+# Expected: Other connectors continue,
+#   error logged, scheduler_state.total_errors += 1
+
+# Test 5: Status endpoint returns correct state
+# Input: GET /api/pipeline/status with valid admin key
+# Expected: 200, response contains scheduler object
+#   with isRunning, isPaused, activeCrawls fields
+
+# Test 6: Pause and resume work correctly
+# Input: POST /api/pipeline/pause
+# Expected: scheduler_state.is_paused = True
+# Then POST /api/pipeline/resume
+# Expected: scheduler_state.is_paused = False
+
+SECTION 2: CRAWL LOOP
+2.1 What This Is
+The crawl loop is the core execution function that runs every 5 minutes. It reads companies due for crawling from the registry, dispatches them to the correct connector, receives normalized jobs, and feeds them into the normalization pipeline. It processes companies in batches of 50 to avoid memory pressure.
+2.2 Acceptance Criteria
+
+Crawl loop reads only companies where isActive == true AND nextCrawlAt <= now
+Crawl loop processes companies in batches of 50 — never loads all at once
+Within each batch, companies are crawled concurrently with semaphore limit of 20
+Each company crawl is independently wrapped in try/except — one failure never stops others
+After each company crawl, registry is updated immediately — not at end of cycle
+Crawl cycle creates one ingestion_run record at start and updates it at end
+Crawl loop checks global pause flag from Convex every batch — can be paused mid-cycle
+Jobs returned by connectors go immediately to normalization pipeline before next company starts
+Crawl loop respects connector rate limits — connector enforces internally but loop adds 100ms buffer between companies from same connector
+Memory usage stays below 512MB regardless of database size
+Crawl loop logs duration for every individual company crawl
+Companies that produce 0 jobs for 3 consecutive crawls have their consecutive_zero_count incremented in registry
+
+2.3 Implementation
+python# backend/app/scheduler/crawl_loop.py
+
+import asyncio
+import time
+import uuid
+from typing import Optional
+
+from app.scheduler.state import scheduler_state
+from app.connectors import get_connector, CONNECTOR_REGISTRY
+from app.normalization.pipeline import NormalizationPipeline
+from app.convex_client.client import ConvexClient
+from app.analytics.logger import AnalyticsLogger
+
+convex = ConvexClient()
+normalization = NormalizationPipeline()
+analytics = AnalyticsLogger()
+
+# Maximum concurrent company crawls per batch
+BATCH_CONCURRENCY = asyncio.Semaphore(20)
+
+# Batch size — companies loaded per registry read
+BATCH_SIZE = 50
+
+
+async def run_crawl_cycle():
+    """
+    Main crawl cycle function.
+    Runs every 5 minutes via APScheduler.
+    Processes all companies due for crawling.
+    """
+
+    if scheduler_state.is_paused:
+        logger.info("Crawl cycle skipped — scheduler paused")
+        return
+
+    cycle_id = f"cycle_{uuid.uuid4().hex[:12]}"
+    cycle_start = time.time()
+
+    # Update scheduler state
+    scheduler_state.current_cycle_id = cycle_id
+    scheduler_state.current_cycle_started_at = cycle_start
+    scheduler_state.current_cycle_companies_queued = 0
+    scheduler_state.current_cycle_companies_processed = 0
+    scheduler_state.current_cycle_jobs_inserted = 0
+    scheduler_state.current_cycle_errors = 0
+
+    # Create ingestion run record
+    run_id = await convex.mutation(
+        "ingestion_runs:createRun",
+        {
+            "cycleId": cycle_id,
+            "startedAt": cycle_start,
+            "status": "running",
+        }
+    )
+
+    logger.info(f"Crawl cycle {cycle_id} started")
+
+    total_companies_processed = 0
+    total_jobs_inserted = 0
+    total_errors = 0
+    cursor = None
+
+    try:
+        # Process companies in batches
+        # Never load entire registry into memory
+        while True:
+
+            # Check pause flag each batch
+            if scheduler_state.is_paused:
+                logger.info(
+                    f"Cycle {cycle_id} paused mid-execution "
+                    f"after {total_companies_processed} companies"
+                )
+                break
+
+            # Load next batch of due companies
+            batch_result = await convex.query(
+                "company_registry:getDueCrawlsBatch",
+                {
+                    "limit": BATCH_SIZE,
+                    "cursor": cursor,
+                    "now": time.time(),
+                }
+            )
+
+            companies = batch_result.get("companies", [])
+            next_cursor = batch_result.get("nextCursor")
+
+            if not companies:
+                break
+            # No more companies due for crawling
+
+            scheduler_state.current_cycle_companies_queued += (
+                len(companies)
+            )
+
+            # Process batch concurrently
+            batch_results = await asyncio.gather(
+                *[
+                    _crawl_company_safe(company, cycle_id)
+                    for company in companies
+                    if not scheduler_state.is_company_being_crawled(
+                        company["canonicalId"]
+                    )
+                ],
+                return_exceptions=True
+            )
+
+            # Aggregate batch results
+            for result in batch_results:
+                if isinstance(result, Exception):
+                    total_errors += 1
+                    scheduler_state.current_cycle_errors += 1
+                elif isinstance(result, dict):
+                    total_companies_processed += 1
+                    total_jobs_inserted += result.get(
+                        "jobsInserted", 0
+                    )
+                    scheduler_state.current_cycle_companies_processed += 1
+                    scheduler_state.current_cycle_jobs_inserted += (
+                        result.get("jobsInserted", 0)
+                    )
+                    if result.get("error"):
+                        total_errors += 1
+
+            cursor = next_cursor
+            if not cursor:
+                break
+            # No more batches
+
+    except Exception as e:
+        logger.error(f"Crawl cycle {cycle_id} fatal error: {e}")
+        total_errors += 1
+
+    finally:
+        cycle_duration = time.time() - cycle_start
+
+        # Update ingestion run with final stats
+        await convex.mutation(
+            "ingestion_runs:completeRun",
+            {
+                "runId": run_id,
+                "status": "completed",
+                "companiesProcessed": total_companies_processed,
+                "jobsInserted": total_jobs_inserted,
+                "errors": total_errors,
+                "durationMs": int(cycle_duration * 1000),
+                "completedAt": time.time(),
+            }
+        )
+
+        # Update scheduler lifetime stats
+        scheduler_state.total_crawls_completed += 1
+        scheduler_state.total_jobs_inserted += total_jobs_inserted
+        scheduler_state.total_errors += total_errors
+
+        logger.info(
+            f"Crawl cycle {cycle_id} completed: "
+            f"{total_companies_processed} companies, "
+            f"{total_jobs_inserted} jobs, "
+            f"{total_errors} errors, "
+            f"{cycle_duration:.1f}s"
+        )
+
+
+async def _crawl_company_safe(
+    company: dict,
+    cycle_id: str,
+) -> dict:
+    """
+    Crawls one company safely.
+    Returns result dict on success or failure.
+    Never raises — all exceptions caught internally.
+    """
+    canonical_id = company["canonicalId"]
+    company_name = company["canonicalName"]
+    crawl_start = time.time()
+
+    await scheduler_state.mark_crawl_started(canonical_id)
+
+    try:
+        result = await _crawl_company(company, cycle_id)
+        return result
+    except Exception as e:
+        logger.error(
+            f"Unexpected error crawling "
+            f"{company_name}: {e}",
+            exc_info=True,
+        )
+
+        # Record failure in registry
+        await convex.mutation(
+            "company_registry:recordCrawlResult",
+            {
+                "canonicalId": canonical_id,
+                "success": False,
+                "jobsFound": 0,
+                "durationMs": int(
+                    (time.time() - crawl_start) * 1000
+                ),
+                "errorMessage": str(e),
+            }
+        )
+
+        return {
+            "canonicalId": canonical_id,
+            "jobsInserted": 0,
+            "error": str(e),
+        }
+    finally:
+        await scheduler_state.mark_crawl_finished(canonical_id)
+
+
+async def _crawl_company(
+    company: dict,
+    cycle_id: str,
+) -> dict:
+    """
+    Core crawl logic for one company.
+    Dispatches to correct connector(s).
+    Feeds results to normalization pipeline.
+    """
+    canonical_id = company["canonicalId"]
+    company_name = company["canonicalName"]
+    crawl_start = time.time()
+
+    async with BATCH_CONCURRENCY:
+        # Additional 100ms buffer between companies
+        # Reduces burst load on external APIs
+        await asyncio.sleep(0.1)
+
+        ats_connections = company.get("atsConnections", [])
+        active_connections = [
+            conn for conn in ats_connections
+            if conn.get("isActive", True)
+        ]
+
+        if not active_connections:
+            logger.warning(
+                f"No active ATS connections for "
+                f"{company_name}"
+            )
+            return {
+                "canonicalId": canonical_id,
+                "jobsInserted": 0,
+                "error": "no_active_connections",
+            }
+
+        all_normalized_jobs = []
+
+        # Crawl each ATS connection for this company
+        # (Some companies have Greenhouse US + Darwinbox IN)
+        for ats_connection in active_connections:
+            platform = ats_connection.get("platform")
+            connector = get_connector(platform)
+
+            if not connector:
+                logger.warning(
+                    f"No connector for platform: {platform}"
+                )
+                continue
+
+            try:
+                raw_jobs = await connector.fetch_for_company(
+                    company=company,
+                    ats_connection=ats_connection,
+                )
+                all_normalized_jobs.extend(raw_jobs)
+            except Exception as e:
+                logger.error(
+                    f"Connector {platform} failed for "
+                    f"{company_name}: {e}"
+                )
+                # Continue to next ATS connection
+                # Don't fail entire company crawl
+
+        # Feed to normalization pipeline
+        jobs_inserted = 0
+        if all_normalized_jobs:
+            jobs_inserted = await normalization.process_batch(
+                all_normalized_jobs,
+                source_company=company,
+            )
+
+        crawl_duration_ms = int(
+            (time.time() - crawl_start) * 1000
+        )
+
+        # Update registry with crawl result
+        await convex.mutation(
+            "company_registry:recordCrawlResult",
+            {
+                "canonicalId": canonical_id,
+                "success": True,
+                "jobsFound": jobs_inserted,
+                "durationMs": crawl_duration_ms,
+                "errorMessage": None,
+            }
+        )
+
+        # Log analytics event
+        await analytics.log_crawl_event(
+            cycle_id=cycle_id,
+            canonical_id=canonical_id,
+            company_name=company_name,
+            jobs_inserted=jobs_inserted,
+            duration_ms=crawl_duration_ms,
+        )
+
+        return {
+            "canonicalId": canonical_id,
+            "jobsInserted": jobs_inserted,
+            "durationMs": crawl_duration_ms,
+        }
+
+SECTION 3: NORMALIZATION PIPELINE
+3.1 What This Is
+The normalization pipeline receives raw NormalizedJob objects from connectors and transforms them into database-ready records. It handles language detection, translation, deduplication, URL validation, and batch upsert to Convex. It does NOT run LLM extraction — that happens in the enrichment backfill (Section 5).
+The pipeline has two modes:
+
+FAST_INGEST mode: Inserts basic fields immediately. No LLM. Job is visible but not fully enriched.
+ENRICHED mode: Used by background enrichment after FAST_INGEST.
+
+3.2 Acceptance Criteria
+
+Pipeline accepts list of NormalizedJob objects and processes all of them
+Language detection runs on every job where description_language is None
+Translation runs only when requires_translation == True AND detected language is not English
+Deduplication checks external_id against existing database before insert
+Deduplication is batched — one query for entire batch, not one query per job
+Jobs that already exist in database are skipped with status "skipped"
+Jobs with empty descriptions (< 30 words) are inserted with status = "needs_description"
+Jobs are inserted to Convex in batches of 100 — never one at a time
+FAST_INGEST path never makes LLM calls — only sets enriched = false
+Pipeline returns count of inserted, skipped, and failed jobs
+Pipeline never blocks on translation — uses asyncio.gather for concurrent translation
+A single malformed job never fails the entire batch — it is logged and skipped
+
+3.3 Pipeline Stages
+NormalizedJob[]
+      │
+      ▼
+Stage 1: Language Detection
+  - detect language for jobs where description_language is None
+  - batch process: all jobs in one asyncio.gather call
+  - updates: description_language field
+      │
+      ▼
+Stage 2: Translation
+  - translate jobs where requires_translation == True
+  - only translates if description_language != "en"
+  - batch concurrent: asyncio.gather with semaphore(5)
+  - updates: description_raw (replaced with English)
+  - sets: description_translated = True
+      │
+      ▼
+Stage 3: Text Normalization
+  - strip excessive whitespace
+  - remove null bytes and control characters
+  - truncate descriptions > 10,000 words
+  - extract word count
+      │
+      ▼
+Stage 4: Batch Deduplication
+  - collect all external_ids from batch
+  - single Convex query: which external_ids already exist?
+  - split batch into: new_jobs / existing_jobs
+      │
+      ▼
+Stage 5: URL Validation (sampling only)
+  - validate 10% of URLs to check for dead listings
+  - full URL validation happens in dead job pruning
+  - mark jobs with invalid URLs as needs_review
+      │
+      ▼
+Stage 6: Batch Upsert
+  - insert new_jobs in batches of 100
+  - update existing_jobs where content changed
+  - never insert duplicates
+  - all inserts set enriched = false
+      │
+      ▼
+PipelineResult
+  { inserted, updated, skipped, failed }
+3.4 Implementation
+python# backend/app/normalization/pipeline.py
+
+import asyncio
+import re
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+from app.connectors.base import NormalizedJob
+from app.normalization.language import LanguageProcessor
+from app.convex_client.client import ConvexClient
+from app.analytics.logger import AnalyticsLogger
+
+convex = ConvexClient()
+analytics = AnalyticsLogger()
+
+# Translation concurrency limit
+# Prevents overwhelming translation API
+TRANSLATION_SEMAPHORE = asyncio.Semaphore(5)
+
+# Convex batch insert size
+CONVEX_BATCH_SIZE = 100
+
+
+@dataclass
+class PipelineResult:
+    inserted: int = 0
+    updated: int = 0
+    skipped: int = 0
+    failed: int = 0
+    translated: int = 0
+    duration_ms: int = 0
+
+
+class NormalizationPipeline:
+
+    def __init__(self):
+        self.language_processor = LanguageProcessor(
+            cache={}
+        )
+
+    async def process_batch(
+        self,
+        jobs: list[NormalizedJob],
+        source_company: dict,
+    ) -> int:
+        """
+        Processes a batch of NormalizedJob objects
+        through all pipeline stages.
+        Returns count of jobs inserted to database.
+        """
+        if not jobs:
+            return 0
+
+        pipeline_start = time.time()
+        result = PipelineResult()
+
+        # ── Stage 1: Language Detection ────────────────
+        jobs = await self._detect_languages_batch(jobs)
+
+        # ── Stage 2: Translation ───────────────────────
+        jobs, translated_count = (
+            await self._translate_batch(jobs)
+        )
+        result.translated = translated_count
+
+        # ── Stage 3: Text Normalization ────────────────
+        jobs = [self._normalize_text(job) for job in jobs]
+
+        # Remove None values (malformed jobs)
+        jobs = [j for j in jobs if j is not None]
+
+        # ── Stage 4: Batch Deduplication ───────────────
+        new_jobs, existing_jobs = (
+            await self._deduplicate_batch(jobs)
+        )
+
+        # ── Stage 5: URL Sampling Validation ──────────
+        new_jobs = await self._validate_url_sample(new_jobs)
+
+        # ── Stage 6: Batch Upsert ──────────────────────
+        insert_result = await self._batch_upsert(
+            new_jobs, existing_jobs
+        )
+
+        result.inserted = insert_result["inserted"]
+        result.updated = insert_result["updated"]
+        result.skipped = len(existing_jobs)
+        result.failed = insert_result["failed"]
+        result.duration_ms = int(
+            (time.time() - pipeline_start) * 1000
+        )
+
+        logger.info(
+            f"Pipeline batch complete: "
+            f"{result.inserted} inserted, "
+            f"{result.updated} updated, "
+            f"{result.skipped} skipped, "
+            f"{result.failed} failed, "
+            f"{result.translated} translated, "
+            f"{result.duration_ms}ms"
+        )
+
+        return result.inserted
+
+    async def _detect_languages_batch(
+        self,
+        jobs: list[NormalizedJob],
+    ) -> list[NormalizedJob]:
+        """
+        Detects language for all jobs where
+        description_language is None.
+        Runs concurrently for entire batch.
+        """
+        needs_detection = [
+            j for j in jobs
+            if j.description_language is None
+                and j.description_raw
+        ]
+
+        if not needs_detection:
+            return jobs
+
+        # Concurrent language detection
+        # langdetect is CPU-bound but fast
+        # Run in thread pool to avoid blocking event loop
+        loop = asyncio.get_event_loop()
+
+        async def detect_one(job: NormalizedJob):
+            lang = await loop.run_in_executor(
+                None,
+                self.language_processor.detect_language,
+                f"{job.title} {job.description_raw[:500]}",
+            )
+            job.description_language = lang
+            job.requires_translation = (
+                self.language_processor.needs_translation(lang)
+            )
+            return job
+
+        detected = await asyncio.gather(
+            *[detect_one(job) for job in needs_detection],
+            return_exceptions=True
+        )
+
+        # Replace detected jobs in original list
+        detection_map = {}
+        for result in detected:
+            if isinstance(result, NormalizedJob):
+                detection_map[result.external_id] = result
+
+        return [
+            detection_map.get(j.external_id, j)
+            for j in jobs
+        ]
+
+    async def _translate_batch(
+        self,
+        jobs: list[NormalizedJob],
+    ) -> tuple[list[NormalizedJob], int]:
+        """
+        Translates jobs that require translation.
+        Runs with concurrency limit to respect quota.
+        """
+        needs_translation = [
+            j for j in jobs
+            if (j.requires_translation and
+                j.description_language and
+                j.description_language != "en" and
+                j.description_raw)
+        ]
+
+        if not needs_translation:
+            return jobs, 0
+
+        translated_count = 0
+
+        async def translate_one(job: NormalizedJob):
+            async with TRANSLATION_SEMAPHORE:
+                translated, success = (
+                    await self.language_processor.translate(
+                        job.description_raw,
+                        job.description_language,
+                    )
+                )
+                if success:
+                    job.description_raw = translated
+                    job.requires_translation = False
+                    return job, True
+                return job, False
+
+        results = await asyncio.gather(
+            *[translate_one(j) for j in needs_translation],
+            return_exceptions=True
+        )
+
+        translation_map = {}
+        for result in results:
+            if isinstance(result, tuple):
+                job, success = result
+                translation_map[job.external_id] = job
+                if success:
+                    translated_count += 1
+
+        final_jobs = [
+            translation_map.get(j.external_id, j)
+            for j in jobs
+        ]
+
+        return final_jobs, translated_count
+
+    def _normalize_text(
+        self,
+        job: NormalizedJob,
+    ) -> Optional[NormalizedJob]:
+        """
+        Cleans text fields.
+        Returns None if job is malformed beyond repair.
+        """
+        try:
+            # Clean title
+            job.title = self._clean_text(job.title)
+            if not job.title or len(job.title) < 3:
+                logger.debug(
+                    f"Skipping job with invalid title: "
+                    f"{job.external_id}"
+                )
+                return None
+
+            # Clean description
+            if job.description_raw:
+                job.description_raw = self._clean_text(
+                    job.description_raw
+                )
+                job.description_word_count = len(
+                    job.description_raw.split()
+                )
+                job.has_full_description = (
+                    job.description_word_count >= 30
+                )
+
+            # Clean location
+            if job.location_raw:
+                job.location_raw = self._clean_text(
+                    job.location_raw
+                )[:500]
+                # Cap location field at 500 chars
+                # Prevents column overflow
+
+            # Validate URL
+            if not job.url or not job.url.startswith("http"):
+                logger.debug(
+                    f"Job {job.external_id} has invalid URL"
+                )
+                return None
+
+            return job
+
+        except Exception as e:
+            logger.error(
+                f"Text normalization failed for "
+                f"{job.external_id}: {e}"
+            )
+            return None
+
+    def _clean_text(self, text: str) -> str:
+        if not text:
+            return ""
+
+        # Remove null bytes
+        text = text.replace("\x00", "")
+
+        # Remove other control characters except
+        # newline, tab, carriage return
+        text = re.sub(
+            r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]',
+            '',
+            text
+        )
+
+        # Normalize whitespace
+        # Multiple spaces to single space
+        text = re.sub(r'[ \t]+', ' ', text)
+
+        # Multiple newlines to max 2
+        text = re.sub(r'\n{3,}', '\n\n', text)
+
+        # Strip leading/trailing whitespace
+        text = text.strip()
+
+        # Truncate if excessively long
+        words = text.split()
+        if len(words) > 10000:
+            text = ' '.join(words[:10000])
+            logger.debug("Truncated description at 10k words")
+
+        return text
+
+    async def _deduplicate_batch(
+        self,
+        jobs: list[NormalizedJob],
+    ) -> tuple[list[NormalizedJob], list[NormalizedJob]]:
+        """
+        Checks which jobs already exist in database.
+        One query for entire batch — never one per job.
+        Returns (new_jobs, existing_jobs).
+        """
+        if not jobs:
+            return [], []
+
+        external_ids = [j.external_id for j in jobs]
+
+        # Single batch query to Convex
+        existing_ids_result = await convex.query(
+            "jobs:checkExternalIdsBatch",
+            {"externalIds": external_ids}
+        )
+
+        existing_ids = set(
+            existing_ids_result.get("existingIds", [])
+        )
+
+        new_jobs = [
+            j for j in jobs
+            if j.external_id not in existing_ids
+        ]
+        existing_jobs = [
+            j for j in jobs
+            if j.external_id in existing_ids
+        ]
+
+        return new_jobs, existing_jobs
+
+    async def _validate_url_sample(
+        self,
+        jobs: list[NormalizedJob],
+    ) -> list[NormalizedJob]:
+        """
+        Validates a 10% sample of URLs.
+        Full validation happens in dead job pruning.
+        Marks obviously dead URLs without blocking batch.
+        """
+        if not jobs:
+            return jobs
+
+        # Sample 10% — never more than 5 per batch
+        sample_count = min(
+            max(1, len(jobs) // 10),
+            5
+        )
+        sample_indices = set(
+            range(0, len(jobs), max(1, len(jobs) // sample_count))
+        )
+
+        async def check_url(idx: int, job: NormalizedJob):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=5.0
+                ) as client:
+                    resp = await client.head(
+                        job.url,
+                        follow_redirects=True,
+                    )
+                    if resp.status_code == 404:
+                        job.url_status = "dead"
+            except:
+                pass
+            # On timeout or error, assume URL is fine
+            # Dead job pruning will catch it later
+            return job
+
+        tasks = [
+            check_url(i, jobs[i])
+            for i in sample_indices
+        ]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        return jobs
+
+    async def _batch_upsert(
+        self,
+        new_jobs: list[NormalizedJob],
+        existing_jobs: list[NormalizedJob],
+    ) -> dict:
+        """
+        Inserts new jobs and updates changed existing jobs.
+        Processes in batches of 100 to prevent timeout.
+        """
+        inserted = 0
+        updated = 0
+        failed = 0
+
+        # Insert new jobs in batches
+        for i in range(0, len(new_jobs), CONVEX_BATCH_SIZE):
+            batch = new_jobs[i:i + CONVEX_BATCH_SIZE]
+            batch_records = [
+                self._job_to_convex_record(job)
+                for job in batch
+            ]
+
+            try:
+                result = await convex.mutation(
+                    "jobs:batchInsert",
+                    {"jobs": batch_records}
+                )
+                inserted += result.get("inserted", 0)
+                failed += result.get("failed", 0)
+            except Exception as e:
+                logger.error(
+                    f"Batch insert failed: {e}"
+                )
+                failed += len(batch)
+
+        # Update existing jobs where description changed
+        # Only update if content meaningfully changed
+        jobs_to_update = [
+            j for j in existing_jobs
+            if self._should_update_existing(j)
+        ]
+
+        for i in range(0, len(jobs_to_update), CONVEX_BATCH_SIZE):
+            batch = jobs_to_update[i:i + CONVEX_BATCH_SIZE]
+            batch_records = [
+                self._job_to_update_record(job)
+                for job in batch
+            ]
+
+            try:
+                result = await convex.mutation(
+                    "jobs:batchUpdate",
+                    {"jobs": batch_records}
+                )
+                updated += result.get("updated", 0)
+            except Exception as e:
+                logger.error(
+                    f"Batch update failed: {e}"
+                )
+
+        return {
+            "inserted": inserted,
+            "updated": updated,
+            "failed": failed,
+        }
+
+    def _job_to_convex_record(
+        self,
+        job: NormalizedJob,
+    ) -> dict:
+        """
+        Converts NormalizedJob to Convex insert record.
+        Sets all required fields including defaults.
+        """
+        return {
+            "externalId": job.external_id,
+            "source": job.source,
+            "title": job.title,
+            "companyCanonicalId": job.company_canonical_id,
+            "url": job.url,
+
+            # Location
+            "locationRaw": job.location_raw or "",
+            "locationCity": job.location_city,
+            "locationCountry": job.location_country,
+            "isRemote": job.is_remote,
+
+            # Content
+            "descriptionRaw": job.description_raw or "",
+            "descriptionLanguage": (
+                job.description_language or "en"
+            ),
+            "descriptionWordCount": (
+                job.description_word_count
+            ),
+
+            # Metadata
+            "employmentType": (
+                job.employment_type or "full_time"
+            ),
+            "datePosted": job.date_posted,
+            "dateCloses": job.date_closes,
+
+            # Salary
+            "salaryMin": job.salary_min,
+            "salaryMax": job.salary_max,
+            "salaryCurrency": job.salary_currency,
+
+            # Status flags
+            "active": True,
+            "enriched": False,
+            # FAST_INGEST: not yet enriched
+            "hasFullDescription": job.has_full_description,
+
+            # Embedding — empty until enrichment
+            "embedding": [],
+
+            # Timestamps
+            "insertedAt": time.time(),
+            "updatedAt": time.time(),
+        }
+
+    def _job_to_update_record(
+        self,
+        job: NormalizedJob,
+    ) -> dict:
+        """
+        Minimal update record for existing jobs.
+        Only updates fields that can meaningfully change.
+        """
+        return {
+            "externalId": job.external_id,
+            "active": True,
+            "dateCloses": job.date_closes,
+            "updatedAt": time.time(),
+        }
+
+    def _should_update_existing(
+        self,
+        job: NormalizedJob,
+    ) -> bool:
+        """
+        Determines if an existing job should be updated.
+        Only update if something meaningful changed.
+        Currently: always update active status.
+        Future: compare description hash.
+        """
+        return True
+        # Always refresh active status on re-crawl
+3.5 Convex Jobs Mutations
+typescript// convex/jobs.ts
+
+import { mutation, query, internalMutation } from "./_generated/server"
+import { v } from "convex/values"
+
+// ── Schema (part of convex/schema.ts) ────────────────────
+
+// jobs table fields:
+// externalId: v.string()        — unique per source
+// source: v.string()            — connector name
+// title: v.string()
+// companyCanonicalId: v.string()
+// url: v.string()
+// locationRaw: v.string()
+// locationCity: v.optional(v.string())
+// locationCountry: v.optional(v.string())
+// isRemote: v.boolean()
+// descriptionRaw: v.string()
+// descriptionLanguage: v.string()
+// descriptionWordCount: v.float()
+// employmentType: v.string()
+// datePosted: v.optional(v.float())
+// dateCloses: v.optional(v.float())
+// salaryMin: v.optional(v.float())
+// salaryMax: v.optional(v.float())
+// salaryCurrency: v.optional(v.string())
+// active: v.boolean()
+// enriched: v.boolean()         — false until LLM runs
+// hasFullDescription: v.boolean()
+// embedding: v.array(v.float()) — 384-dim, empty until enriched
+// insertedAt: v.float()
+// updatedAt: v.float()
+
+// ── Mutations ─────────────────────────────────────────────
+
+export const batchInsert = internalMutation({
+  args: {
+    jobs: v.array(v.object({
+      externalId: v.string(),
+      source: v.string(),
+      title: v.string(),
+      companyCanonicalId: v.string(),
+      url: v.string(),
+      locationRaw: v.string(),
+      locationCity: v.optional(v.string()),
+      locationCountry: v.optional(v.string()),
+      isRemote: v.boolean(),
+      descriptionRaw: v.string(),
+      descriptionLanguage: v.string(),
+      descriptionWordCount: v.float(),
+      employmentType: v.string(),
+      datePosted: v.optional(v.float()),
+      dateCloses: v.optional(v.float()),
+      salaryMin: v.optional(v.float()),
+      salaryMax: v.optional(v.float()),
+      salaryCurrency: v.optional(v.string()),
+      active: v.boolean(),
+      enriched: v.boolean(),
+      hasFullDescription: v.boolean(),
+      embedding: v.array(v.float()),
+      insertedAt: v.float(),
+      updatedAt: v.float(),
+    })),
+  },
+  handler: async (ctx, { jobs }) => {
+    let inserted = 0
+    let failed = 0
+
+    for (const job of jobs) {
+      try {
+        // Double-check for duplicate
+        // (race condition protection)
+        const existing = await ctx.db
+          .query("jobs")
+          .withIndex("by_externalId",
+            q => q.eq("externalId", job.externalId)
+          )
+          .first()
+
+        if (existing) {
+          continue
+          // Skip duplicate — already handled in pipeline
+        }
+
+        await ctx.db.insert("jobs", job)
+        inserted++
+
+      } catch (error) {
+        failed++
+        console.error(
+          `Failed to insert job ${job.externalId}:`,
+          error
+        )
+      }
+    }
+
+    return { inserted, failed }
+  }
+})
+
+
+export const checkExternalIdsBatch = query({
+  args: {
+    externalIds: v.array(v.string()),
+  },
+  handler: async (ctx, { externalIds }) => {
+    // Check which external IDs already exist
+    // Returns only the IDs that exist
+    const existingIds: string[] = []
+
+    // Process in chunks to avoid query size limits
+    const CHUNK_SIZE = 64
+
+    for (let i = 0; i < externalIds.length; i += CHUNK_SIZE) {
+      const chunk = externalIds.slice(i, i + CHUNK_SIZE)
+
+      const results = await Promise.all(
+        chunk.map(id =>
+          ctx.db
+            .query("jobs")
+            .withIndex("by_externalId",
+              q => q.eq("externalId", id)
+            )
+            .first()
+        )
+      )
+
+      results.forEach((result, idx) => {
+        if (result) {
+          existingIds.push(chunk[idx])
+        }
+      })
+    }
+
+    return { existingIds }
+  }
+})
+
+
+export const batchUpdate = internalMutation({
+  args: {
+    jobs: v.array(v.object({
+      externalId: v.string(),
+      active: v.boolean(),
+      dateCloses: v.optional(v.float()),
+      updatedAt: v.float(),
+    })),
+  },
+  handler: async (ctx, { jobs }) => {
+    let updated = 0
+
+    for (const job of jobs) {
+      const existing = await ctx.db
+        .query("jobs")
+        .withIndex("by_externalId",
+          q => q.eq("externalId", job.externalId)
+        )
+        .first()
+
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          active: job.active,
+          dateCloses: job.dateCloses,
+          updatedAt: job.updatedAt,
+        })
+        updated++
+      }
+    }
+
+    return { updated }
+  }
+})
+
+
+export const getUnenrichedJobs = query({
+  args: {
+    limit: v.number(),
+    minWordCount: v.optional(v.number()),
+  },
+  handler: async (ctx, { limit, minWordCount = 30 }) => {
+    return await ctx.db
+      .query("jobs")
+      .withIndex("by_enriched",
+        q => q.eq("enriched", false)
+      )
+      .filter(q =>
+        q.and(
+          q.eq(q.field("active"), true),
+          q.gte(
+            q.field("descriptionWordCount"),
+            minWordCount
+          )
+        )
+      )
+      .take(limit)
+  }
+})
+
+
+export const updateAfterEnrichment = internalMutation({
+  args: {
+    jobId: v.id("jobs"),
+    intelligence: v.object({
+      skills: v.array(v.string()),
+      experienceYears: v.optional(v.float()),
+      educationRequired: v.optional(v.string()),
+      seniorityLevel: v.optional(v.string()),
+      requiredSkills: v.array(v.string()),
+      preferredSkills: v.array(v.string()),
+      techStack: v.array(v.string()),
+      domain: v.optional(v.string()),
+      remotePolicy: v.optional(v.string()),
+      visaSponsorship: v.optional(v.boolean()),
+      salaryExtracted: v.optional(v.object({
+        min: v.optional(v.float()),
+        max: v.optional(v.float()),
+        currency: v.optional(v.string()),
+      })),
+    }),
+    embedding: v.array(v.float()),
+    enrichedAt: v.float(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.jobId, {
+      enriched: true,
+      embedding: args.embedding,
+      intelligence: args.intelligence,
+      enrichedAt: args.enrichedAt,
+      updatedAt: args.enrichedAt,
+    })
+  }
+})
+
+
+export const archiveBatch = internalMutation({
+  args: {
+    jobIds: v.array(v.id("jobs")),
+    reason: v.string(),
+  },
+  handler: async (ctx, { jobIds, reason }) => {
+    const now = Date.now()
+    let archived = 0
+
+    for (const jobId of jobIds) {
+      try {
+        await ctx.db.patch(jobId, {
+          active: false,
+          archivedAt: now,
+          archiveReason: reason,
+          updatedAt: now,
+        })
+        archived++
+      } catch (error) {
+        console.error(`Failed to archive ${jobId}:`, error)
+      }
+    }
+
+    return { archived }
+  }
+})
+3.6 Test Cases
+python# tests/normalization/test_pipeline.py
+
+# Test 1: Language detection runs on None language
+# Input: NormalizedJob with description_language=None,
+#   description_raw="Wir suchen einen Entwickler"
+# Expected: description_language="de",
+#   requires_translation=True
+
+# Test 2: English content skips translation
+# Input: NormalizedJob with description_language="en"
+# Expected: Translation never called,
+#   description_raw unchanged
+
+# Test 3: Deduplication uses batch query
+# Input: Batch of 50 jobs
+# Expected: Exactly 1 Convex query called,
+#   not 50 individual queries
+
+# Test 4: Malformed job doesn't fail batch
+# Input: Batch of 10 jobs, one with title=""
+# Expected: 9 jobs inserted, 1 skipped,
+#   no exception raised
+
+# Test 5: Description truncated at 10k words
+# Input: Job with description of 15,000 words
+# Expected: description_word_count = 10000,
+#   description_raw has exactly 10000 words
+
+# Test 6: Location raw capped at 500 chars
+# Input: Job with location_raw of 600 chars
+# Expected: location_raw.length == 500
+
+# Test 7: Batch insert called in chunks
+# Input: 250 new jobs
+# Expected: batchInsert called 3 times
+#   (100 + 100 + 50), not once with 250
+
+# Test 8: Null bytes removed from text
+# Input: description_raw = "Job desc\x00ription"
+# Expected: description_raw = "Job description"
+
+# Test 9: FAST_INGEST sets enriched=false
+# Input: Any normalized job through pipeline
+# Expected: All inserted records have enriched=false
+
+SECTION 4: LLM EXTRACTION LAYER
+4.1 What This Is
+The LLM extraction layer runs asynchronously after FAST_INGEST. It takes job descriptions and uses Groq to extract structured intelligence: required skills, preferred skills, tech stack, seniority level, education requirements, and more. This structured data powers the 14-engine matching coordinator.
+The extraction layer runs as a background backfill job every 2 hours, processing 50 unenriched jobs at a time.
+4.2 Acceptance Criteria
+
+Extraction only runs on jobs where enriched == false AND descriptionWordCount >= 30
+Extraction runs 50 jobs per backfill cycle — never all at once
+Extraction is rate-limited to 0.5 seconds between Groq calls — prevents 429 errors
+If Groq returns malformed JSON, fallback deterministic extraction runs
+Fallback deterministic extraction never makes LLM calls
+Pydantic validation runs on every LLM response before database write
+If Pydantic validation fails, deterministic fallback runs (not an error)
+Successful extraction immediately updates both jobs and job_intelligence tables
+Jobs that fail both LLM and deterministic extraction are marked enrichment_failed = true
+Extraction respects global pause flag — stops mid-batch if paused
+Extraction tracks tokens used per job for cost monitoring
+Groq model used: llama3-8b-8192 for speed, not quality — fast extraction matters more here
+
+4.3 The Extraction Prompt
+python# backend/app/extraction/prompts.py
+
+EXTRACTION_SYSTEM_PROMPT = """
+You are a structured job description parser.
+Your only job is to extract information from job descriptions
+and return it as valid JSON.
+
+You must return ONLY a valid JSON object.
+No explanation. No markdown code blocks. No preamble.
+Just the raw JSON object.
+
+If a field cannot be determined from the description,
+set it to null.
+Never invent information not present in the description.
+"""
+
+EXTRACTION_USER_PROMPT = """
+Parse this job description and return a JSON object with
+exactly these fields:
+
+{
+  "required_skills": [],
+  "preferred_skills": [],
+  "tech_stack": [],
+  "seniority_level": null,
+  "experience_years_min": null,
+  "experience_years_max": null,
+  "education_required": null,
+  "domain": null,
+  "remote_policy": null,
+  "visa_sponsorship": null,
+  "employment_type": null,
+  "salary_min": null,
+  "salary_max": null,
+  "salary_currency": null
+}
+
+Field definitions:
+- required_skills: Skills explicitly stated as required/must have
+- preferred_skills: Skills stated as preferred/nice to have/bonus
+- tech_stack: All specific technologies, frameworks, tools mentioned
+- seniority_level: One of: "intern", "entry", "mid", "senior", "staff", "principal", "lead", "manager", "director" or null
+- experience_years_min: Minimum years of experience (number or null)
+- experience_years_max: Maximum years of experience (number or null)
+- education_required: One of: "high_school", "bachelors", "masters", "phd", "any", null
+- domain: Primary technical domain. One of: "backend", "frontend", "fullstack", "ml_ai", "data", "devops", "security", "mobile", "systems", "product", "research" or null
+- remote_policy: One of: "remote", "hybrid", "onsite", "flexible" or null
+- visa_sponsorship: true if company sponsors visas, false if they explicitly don't, null if not mentioned
+- employment_type: One of: "full_time", "part_time", "internship", "contract" or null
+- salary_min: Minimum salary as number (no currency symbol, no commas) or null
+- salary_max: Maximum salary as number or null
+- salary_currency: ISO 4217 code (USD, GBP, INR, EUR) or null
+
+Job Title: {title}
+Company: {company}
+
+Job Description:
+{description}
+"""
+4.4 Implementation
+python# backend/app/extraction/extractor.py
+
+import asyncio
+import json
+import re
+import time
+from typing import Optional
+
+from groq import AsyncGroq
+from pydantic import BaseModel, validator, ValidationError
+
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+
+# Rate limiting between Groq calls
+GROQ_RATE_LIMIT_DELAY = 0.5
+# 2 calls per second max
+
+# Groq model selection
+# llama3-8b-8192: fast, cheap, good enough for extraction
+# Do NOT use larger models — latency matters here
+GROQ_MODEL = "llama3-8b-8192"
+GROQ_MAX_TOKENS = 800
+# Extraction output is compact JSON — 800 tokens is plenty
+
+
+class JobIntelligence(BaseModel):
+    """
+    Pydantic schema for extracted job intelligence.
+    Validates every LLM response before database write.
+    """
+    required_skills: list[str] = []
+    preferred_skills: list[str] = []
+    tech_stack: list[str] = []
+    seniority_level: Optional[str] = None
+    experience_years_min: Optional[float] = None
+    experience_years_max: Optional[float] = None
+    education_required: Optional[str] = None
+    domain: Optional[str] = None
+    remote_policy: Optional[str] = None
+    visa_sponsorship: Optional[bool] = None
+    employment_type: Optional[str] = None
+    salary_min: Optional[float] = None
+    salary_max: Optional[float] = None
+    salary_currency: Optional[str] = None
+
+    @validator("seniority_level")
+    def validate_seniority(cls, v):
+        valid = {
+            "intern", "entry", "mid", "senior",
+            "staff", "principal", "lead",
+            "manager", "director", None
+        }
+        if v and v not in valid:
+            return None
+        return v
+
+    @validator("education_required")
+    def validate_education(cls, v):
+        valid = {
+            "high_school", "bachelors", "masters",
+            "phd", "any", None
+        }
+        if v and v not in valid:
+            return None
+        return v
+
+    @validator("domain")
+    def validate_domain(cls, v):
+        valid = {
+            "backend", "frontend", "fullstack",
+            "ml_ai", "data", "devops", "security",
+            "mobile", "systems", "product",
+            "research", None
+        }
+        if v and v not in valid:
+            return None
+        return v
+
+    @validator("remote_policy")
+    def validate_remote(cls, v):
+        valid = {"remote", "hybrid", "onsite",
+                 "flexible", None}
+        if v and v not in valid:
+            return None
+        return v
+
+    @validator("required_skills", "preferred_skills",
+               "tech_stack", each_item=True)
+    def clean_skill(cls, v):
+        # Normalize skill strings
+        if not v or not isinstance(v, str):
+            return None
+        v = v.strip()
+        # Cap individual skill length
+        return v[:100] if len(v) <= 100 else None
+
+    @validator("required_skills", "preferred_skills",
+               "tech_stack")
+    def deduplicate_skills(cls, v):
+        # Remove None values and duplicates
+        seen = set()
+        result = []
+        for item in v:
+            if item and item.lower() not in seen:
+                seen.add(item.lower())
+                result.append(item)
+        return result[:50]
+        # Cap at 50 skills per list
+
+    @validator("salary_min", "salary_max")
+    def validate_salary(cls, v):
+        if v is None:
+            return v
+        # Sanity check: no salary above 10M
+        if v > 10_000_000:
+            return None
+        # No salary below 1000 (unless it's monthly INR)
+        if v < 1000:
+            return None
+        return v
+
+
+class LLMExtractionService:
+
+    def __init__(self, groq_api_key: str):
+        self.groq = AsyncGroq(api_key=groq_api_key)
+        self.deterministic = DeterministicExtractor()
+
+    async def extract_job(
+        self,
+        job_id: str,
+        title: str,
+        company: str,
+        description: str,
+    ) -> Optional[JobIntelligence]:
+        """
+        Extracts structured intelligence from job description.
+        Tries LLM first, falls back to deterministic.
+        Returns None if both fail.
+        """
+
+        # Truncate description for LLM
+        # First 3000 words is enough for extraction
+        words = description.split()
+        truncated = " ".join(words[:3000])
+
+        # Try LLM extraction first
+        llm_result = await self._try_llm_extraction(
+            title, company, truncated
+        )
+
+        if llm_result:
+            return llm_result
+
+        # LLM failed or returned bad JSON
+        # Fall back to deterministic
+        logger.info(
+            f"Using deterministic extraction for {job_id}"
+        )
+        return self.deterministic.extract(
+            title, description
+        )
+
+    async def _try_llm_extraction(
+        self,
+        title: str,
+        company: str,
+        description: str,
+    ) -> Optional[JobIntelligence]:
+        """
+        Attempts LLM extraction via Groq.
+        Returns validated JobIntelligence or None.
+        """
+        from app.extraction.prompts import (
+            EXTRACTION_SYSTEM_PROMPT,
+            EXTRACTION_USER_PROMPT,
+        )
+
+        prompt = EXTRACTION_USER_PROMPT.format(
+            title=title,
+            company=company,
+            description=description,
+        )
+
+        try:
+            response = await self.groq.chat.completions.create(
+                model=GROQ_MODEL,
+                max_tokens=GROQ_MAX_TOKENS,
+                temperature=0.0,
+                # Zero temperature for consistent extraction
+                messages=[
+                    {
+                        "role": "system",
+                        "content": EXTRACTION_SYSTEM_PROMPT,
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt,
+                    },
+                ],
+            )
+
+            raw_content = (
+                response.choices[0].message.content or ""
+            ).strip()
+
+            # Strip markdown fences if present
+            # LLMs sometimes wrap JSON in ```json
+            raw_content = re.sub(
+                r'^```json\s*|\s*```$',
+                '',
+                raw_content,
+                flags=re.MULTILINE
+            ).strip()
+
+            # Parse JSON
+            try:
+                data = json.loads(raw_content)
+            except json.JSONDecodeError:
+                logger.warning(
+                    f"LLM returned invalid JSON: "
+                    f"{raw_content[:200]}"
+                )
+                return None
+
+            # Validate with Pydantic
+            try:
+                return JobIntelligence(**data)
+            except ValidationError as e:
+                logger.warning(
+                    f"LLM response failed validation: {e}"
+                )
+                # Still try to extract what we can
+                # by allowing partial validation
+                try:
+                    return JobIntelligence.parse_obj(
+                        {k: v for k, v in data.items()
+                         if k in JobIntelligence.__fields__}
+                    )
+                except:
+                    return None
+
+        except Exception as e:
+            logger.error(f"Groq API error: {e}")
+            return None
+4.5 Deterministic Fallback Extractor
+python# backend/app/extraction/deterministic.py
+
+import re
+from typing import Optional
+
+class DeterministicExtractor:
+    """
+    Extracts job intelligence without LLM.
+    Uses pattern matching and keyword lists.
+    Less accurate than LLM but never fails.
+    Used as fallback when LLM is unavailable.
+    """
+
+    # Comprehensive skill keyword lists
+    PROGRAMMING_LANGUAGES = {
+        "python", "javascript", "typescript", "java",
+        "go", "golang", "rust", "c++", "c#", "ruby",
+        "php", "swift", "kotlin", "scala", "r",
+        "matlab", "julia", "elixir", "haskell",
+        "lua", "perl", "dart", "groovy",
+    }
+
+    FRAMEWORKS = {
+        "react", "vue", "angular", "next.js", "nextjs",
+        "nuxt", "svelte", "fastapi", "django", "flask",
+        "spring", "express", "node.js", "nodejs",
+        "rails", "laravel", "asp.net", "gin",
+        "fiber", "actix", "axum", "nest.js", "nestjs",
+    }
+
+    ML_TOOLS = {
+        "pytorch", "tensorflow", "keras", "scikit-learn",
+        "sklearn", "xgboost", "lightgbm", "hugging face",
+        "huggingface", "transformers", "langchain",
+        "openai", "anthropic", "llm", "bert", "gpt",
+        "stable diffusion", "diffusers", "ray",
+        "mlflow", "wandb", "weights & biases",
+    }
+
+    CLOUD_DEVOPS = {
+        "aws", "gcp", "azure", "kubernetes", "k8s",
+        "docker", "terraform", "ansible", "jenkins",
+        "github actions", "gitlab ci", "circleci",
+        "datadog", "grafana", "prometheus", "elasticsearch",
+        "kafka", "rabbitmq", "redis", "celery",
+    }
+
+    DATA_TOOLS = {
+        "sql", "postgresql", "mysql", "mongodb",
+        "bigquery", "snowflake", "databricks", "spark",
+        "dbt", "airflow", "luigi", "pandas", "numpy",
+        "tableau", "powerbi", "looker", "metabase",
+    }
+
+    ALL_SKILLS = (
+        PROGRAMMING_LANGUAGES |
+        FRAMEWORKS |
+        ML_TOOLS |
+        CLOUD_DEVOPS |
+        DATA_TOOLS
+    )
+
+    SENIORITY_PATTERNS = {
+        "intern": [
+            r"\bintern\b", r"\binternship\b",
+            r"\bstudent\b", r"\bcoop\b",
+        ],
+        "entry": [
+            r"\bjunior\b", r"\bentry.level\b",
+            r"\b0.2 years\b", r"\bnew.grad\b",
+            r"\bgraduate\b", r"\bfresh\b",
+        ],
+        "mid": [
+            r"\bmid.level\b", r"\b2.5 years\b",
+            r"\b3.5 years\b",
+        ],
+        "senior": [
+            r"\bsenior\b", r"\bsr\.\b",
+            r"\b5\+.years\b", r"\b5-\d+ years\b",
+        ],
+        "staff": [r"\bstaff\b"],
+        "principal": [r"\bprincipal\b"],
+        "lead": [r"\blead\b", r"\btech lead\b"],
+        "manager": [
+            r"\bmanager\b", r"\bengineering manager\b"
+        ],
+    }
+
+    DOMAIN_SIGNALS = {
+        "backend": [
+            "api", "server", "backend", "microservices",
+            "database", "rest", "graphql",
+        ],
+        "frontend": [
+            "frontend", "ui", "ux", "react", "vue",
+            "angular", "css", "html", "browser",
+        ],
+        "ml_ai": [
+            "machine learning", "deep learning",
+            "neural network", "model", "training",
+            "inference", "llm", "nlp", "computer vision",
+        ],
+        "data": [
+            "data engineer", "data scientist",
+            "analytics", "pipeline", "etl",
+            "warehouse", "sql", "spark",
+        ],
+        "devops": [
+            "devops", "sre", "reliability",
+            "kubernetes", "deployment", "ci/cd",
+            "infrastructure",
+        ],
+        "security": [
+            "security", "cybersecurity", "penetration",
+            "vulnerability", "soc", "siem",
+        ],
+    }
+
+    def extract(
+        self,
+        title: str,
+        description: str,
+    ) -> "JobIntelligence":
+        """
+        Extracts intelligence using pattern matching.
+        Always returns a result — never raises.
+        """
+        from app.extraction.extractor import JobIntelligence
+
+        full_text = f"{title} {description}".lower()
+
+        # Extract skills
+        found_skills = []
+        for skill in self.ALL_SKILLS:
+            # Use word boundary matching
+            pattern = r'\b' + re.escape(skill) + r'\b'
+            if re.search(pattern, full_text, re.IGNORECASE):
+                found_skills.append(skill)
+
+        # Split into required vs preferred
+        # Simple heuristic: skills near "required",
+        # "must have", "essential" = required
+        # Skills near "preferred", "nice to have" = preferred
+        required_skills, preferred_skills = (
+            self._classify_skills(
+                found_skills, description
+            )
+        )
+
+        # Detect seniority from title first, then description
+        seniority = self._detect_seniority(
+            title, description
+        )
+
+        # Detect domain
+        domain = self._detect_domain(title, description)
+
+        # Detect experience years
+        exp_min, exp_max = self._extract_experience_years(
+            description
+        )
+
+        # Detect remote policy
+        remote = self._detect_remote_policy(description)
+
+        return JobIntelligence(
+            required_skills=required_skills[:30],
+            preferred_skills=preferred_skills[:20],
+            tech_stack=found_skills[:40],
+            seniority_level=seniority,
+            experience_years_min=exp_min,
+            experience_years_max=exp_max,
+            education_required=self._detect_education(
+                description
+            ),
+            domain=domain,
+            remote_policy=remote,
+            visa_sponsorship=self._detect_visa(description),
+            employment_type=self._detect_employment_type(
+                title, description
+            ),
+            salary_min=None,
+            # Deterministic salary extraction is unreliable
+            salary_max=None,
+            salary_currency=None,
+        )
+
+    def _classify_skills(
+        self,
+        skills: list[str],
+        description: str,
+    ) -> tuple[list[str], list[str]]:
+        """
+        Classifies skills as required vs preferred
+        based on context in description.
+        """
+        desc_lower = description.lower()
+
+        # Find "required" sections
+        required_section = re.search(
+            r'(required|must.have|essential|minimum).*?'
+            r'(?=preferred|nice.to.have|bonus|$)',
+            desc_lower,
+            re.DOTALL | re.IGNORECASE
+        )
+
+        required_text = (
+            required_section.group(0)
+            if required_section
+            else ""
+        )
+
+        required = []
+        preferred = []
+
+        for skill in skills:
+            pattern = r'\b' + re.escape(skill) + r'\b'
+            if required_text and re.search(
+                pattern, required_text, re.IGNORECASE
+            ):
+                required.append(skill)
+            else:
+                preferred.append(skill)
+
+        return required, preferred
+
+    def _detect_seniority(
+        self,
+        title: str,
+        description: str,
+    ) -> Optional[str]:
+        """Detects seniority level from title first"""
+        # Title is more reliable than description
+        title_lower = title.lower()
+        desc_lower = description.lower()
+
+        for level, patterns in self.SENIORITY_PATTERNS.items():
+            for pattern in patterns:
+                if re.search(
+                    pattern, title_lower, re.IGNORECASE
+                ):
+                    return level
+
+        # Fall back to description
+        for level, patterns in self.SENIORITY_PATTERNS.items():
+            for pattern in patterns:
+                if re.search(
+                    pattern, desc_lower[:500],
+                    re.IGNORECASE
+                ):
+                    return level
+
+        return None
+
+    def _detect_domain(
+        self,
+        title: str,
+        description: str,
+    ) -> Optional[str]:
+        """Detects primary technical domain"""
+        full_text = f"{title} {description[:1000]}".lower()
+
+        domain_scores = {}
+        for domain, signals in self.DOMAIN_SIGNALS.items():
+            score = sum(
+                1 for signal in signals
+                if signal in full_text
+            )
+            if score > 0:
+                domain_scores[domain] = score
+
+        if not domain_scores:
+            return None
+
+        return max(domain_scores, key=domain_scores.get)
+
+    def _extract_experience_years(
+        self,
+        description: str,
+    ) -> tuple[Optional[float], Optional[float]]:
+        """Extracts experience year requirements"""
+        patterns = [
+            r'(\d+)\+?\s*(?:to|-)\s*(\d+)\s*years?',
+            r'(\d+)\+\s*years?',
+            r'minimum\s+(\d+)\s*years?',
+            r'at\s+least\s+(\d+)\s*years?',
+        ]
+
+        for pattern in patterns:
+            match = re.search(
+                pattern, description, re.IGNORECASE
+            )
+            if match:
+                groups = match.groups()
+                if len(groups) >= 2 and groups[1]:
+                    return float(groups[0]), float(groups[1])
+                elif groups[0]:
+                    min_years = float(groups[0])
+                    return min_years, None
+
+        return None, None
+
+    def _detect_education(
+        self,
+        description: str,
+    ) -> Optional[str]:
+        desc_lower = description.lower()
+        if "phd" in desc_lower or "doctorate" in desc_lower:
+            return "phd"
+        if "master" in desc_lower or "m.s." in desc_lower:
+            return "masters"
+        if ("bachelor" in desc_lower or "b.s." in desc_lower
+                or "b.tech" in desc_lower
+                or "b.e." in desc_lower):
+            return "bachelors"
+        return None
+
+    def _detect_remote_policy(
+        self,
+        description: str,
+    ) -> Optional[str]:
+        desc_lower = description.lower()
+        if "fully remote" in desc_lower:
+            return "remote"
+        if "hybrid" in desc_lower:
+            return "hybrid"
+        if "remote" in desc_lower:
+            return "remote"
+        if "on-site" in desc_lower or "onsite" in desc_lower:
+            return "onsite"
+        return None
+
+    def _detect_visa(
+        self,
+        description: str,
+    ) -> Optional[bool]:
+        desc_lower = description.lower()
+        if ("will sponsor" in desc_lower or
+                "visa sponsorship" in desc_lower or
+                "h1b" in desc_lower or
+                "h-1b" in desc_lower):
+            return True
+        if ("no sponsorship" in desc_lower or
+                "must be authorized" in desc_lower or
+                "must be eligible to work" in desc_lower):
+            return False
+        return None
+
+    def _detect_employment_type(
+        self,
+        title: str,
+        description: str,
+    ) -> Optional[str]:
+        full = f"{title} {description}".lower()
+        if "intern" in full:
+            return "internship"
+        if "contract" in full:
+            return "contract"
+        if "part-time" in full or "part time" in full:
+            return "part_time"
+        return "full_time"
+4.6 Enrichment Backfill Job
+python# backend/app/scheduler/enrichment.py
+
+import asyncio
+import time
+
+from app.extraction.extractor import LLMExtractionService
+from app.embeddings.model import EmbeddingModel
+from app.convex_client.client import ConvexClient
+from app.scheduler.state import scheduler_state
+from app.config import settings
+
+convex = ConvexClient()
+extractor = LLMExtractionService(
+    groq_api_key=settings.GROQ_API_KEY
+)
+
+ENRICHMENT_BATCH_SIZE = 50
+GROQ_RATE_LIMIT_DELAY = 0.5
+
+
+async def run_enrichment_backfill():
+    """
+    Runs LLM extraction on unenriched jobs.
+    Processes ENRICHMENT_BATCH_SIZE jobs per run.
+    Called every 2 hours by scheduler.
+    """
+
+    if scheduler_state.is_paused:
+        return
+
+    logger.info("Starting enrichment backfill")
+    backfill_start = time.time()
+
+    # Get batch of unenriched jobs
+    unenriched_jobs = await convex.query(
+        "jobs:getUnenrichedJobs",
+        {
+            "limit": ENRICHMENT_BATCH_SIZE,
+            "minWordCount": 30,
+        }
+    )
+
+    if not unenriched_jobs:
+        logger.info("No unenriched jobs found")
+        return
+
+    logger.info(
+        f"Enriching {len(unenriched_jobs)} jobs"
+    )
+
+    enriched_count = 0
+    failed_count = 0
+    embedding_model = await EmbeddingModel.get_instance()
+
+    for job in unenriched_jobs:
+        if scheduler_state.is_paused:
+            break
+
+        try:
+            # Get company name for context
+            company = await convex.query(
+                "company_registry:getByCanonicalId",
+                {"canonicalId": job.get(
+                    "companyCanonicalId", ""
+                )}
+            )
+            company_name = (
+                company.get("displayName", "Unknown")
+                if company else "Unknown"
+            )
+
+            # Run LLM extraction
+            intelligence = await extractor.extract_job(
+                job_id=str(job["_id"]),
+                title=job["title"],
+                company=company_name,
+                description=job["descriptionRaw"],
+            )
+
+            if not intelligence:
+                # Both LLM and deterministic failed
+                await convex.mutation(
+                    "jobs:markEnrichmentFailed",
+                    {"jobId": job["_id"]}
+                )
+                failed_count += 1
+                continue
+
+            # Generate embedding
+            # Combine title + required skills + description
+            embedding_text = _build_embedding_text(
+                job["title"],
+                intelligence,
+                job["descriptionRaw"],
+            )
+
+            embedding = await embedding_model.encode(
+                embedding_text
+            )
+
+            # Write to database
+            await convex.mutation(
+                "jobs:updateAfterEnrichment",
+                {
+                    "jobId": job["_id"],
+                    "intelligence": intelligence.dict(),
+                    "embedding": embedding.tolist(),
+                    "enrichedAt": time.time(),
+                }
+            )
+
+            enriched_count += 1
+
+        except Exception as e:
+            logger.error(
+                f"Enrichment failed for {job['_id']}: {e}"
+            )
+            failed_count += 1
+
+        finally:
+            # Rate limit between Groq calls
+            await asyncio.sleep(GROQ_RATE_LIMIT_DELAY)
+
+    duration = time.time() - backfill_start
+    logger.info(
+        f"Enrichment backfill complete: "
+        f"{enriched_count} enriched, "
+        f"{failed_count} failed, "
+        f"{duration:.1f}s"
+    )
+
+
+def _build_embedding_text(
+    title: str,
+    intelligence: "JobIntelligence",
+    description: str,
+) -> str:
+    """
+    Builds text for embedding generation.
+    Combines most signal-rich content.
+    Title + required skills are weighted heavily
+    by appearing first.
+    """
+    parts = [
+        # Title repeated 3x for emphasis
+        f"{title}. {title}. {title}.",
+
+        # Required skills
+        "Required: " + ", ".join(
+            intelligence.required_skills[:20]
+        ) if intelligence.required_skills else "",
+
+        # Tech stack
+        "Technologies: " + ", ".join(
+            intelligence.tech_stack[:20]
+        ) if intelligence.tech_stack else "",
+
+        # Domain and seniority
+        " ".join(filter(None, [
+            intelligence.domain,
+            intelligence.seniority_level,
+        ])),
+
+        # First 500 words of description
+        " ".join(description.split()[:500]),
+    ]
+
+    return " ".join(filter(None, parts))
+4.7 Test Cases
+python# tests/extraction/test_extractor.py
+
+# Test 1: Valid JSON returned from LLM is parsed
+# Input: Mock Groq returns valid JSON with skills
+# Expected: JobIntelligence object returned,
+#   required_skills not empty
+
+# Test 2: Malformed JSON falls back to deterministic
+# Input: Mock Groq returns "I found these skills: Python"
+# Expected: Deterministic extractor called,
+#   returns JobIntelligence (not None)
+
+# Test 3: Pydantic strips invalid seniority
+# Input: LLM returns {"seniority_level": "ninja"}
+# Expected: seniority_level = None
+#   (validator returns None for unknown values)
+
+# Test 4: Skill deduplication
+# Input: LLM returns required_skills = ["Python",
+#   "python", "PYTHON"]
+# Expected: required_skills = ["Python"]
+
+# Test 5: Deterministic extracts Python from description
+# Input: description = "Must know Python and React"
+# Expected: tech_stack contains "python" and "react"
+
+# Test 6: Deterministic detects internship
+# Input: title = "Software Engineering Intern"
+# Expected: employment_type = "internship",
+#   seniority_level = "intern"
+
+# Test 7: Rate limit delay between calls
+# Input: Process 3 jobs
+# Expected: At least 1.5 seconds elapsed
+#   (3 × 0.5 second delay)
+
+# Test 8: Empty description uses fallback
+# Input: job with descriptionWordCount = 5
+# Expected: Job is skipped (getUnenrichedJobs
+#   filters by minWordCount=30)
+
+SECTION 5: EMBEDDING PIPELINE
+5.1 What This Is
+The embedding pipeline generates 384-dimensional vector embeddings for job descriptions using sentence-transformers running locally. The model is loaded once as a singleton when FastAPI starts and reused for every embedding request. Embeddings are stored in Convex and used by the matching engine for cosine similarity scoring.
+5.2 Acceptance Criteria
+
+Model loads exactly once during FastAPI startup — never per request
+Model is loaded in a background thread to not block FastAPI startup
+Embedding generation runs in a thread pool executor — not blocking event loop
+Input text is validated for minimum length before encoding
+Empty or whitespace-only input raises ValueError — never returns NaN array
+Model output is returned as Python list (not numpy array) for JSON serialization
+If model fails to load, system falls back to OpenAI text-embedding-3-small via LiteLLM
+Singleton pattern prevents loading model twice under concurrent requests
+Model warm-up: First encoding happens during startup with test input
+Memory usage of model must not exceed 256MB
+
+5.3 Implementation
+python# backend/app/embeddings/model.py
+
+import asyncio
+import time
+from typing import Optional
+import numpy as np
+
+class EmbeddingModel:
+    """
+    Singleton embedding model.
+    Initialized once, reused for all embedding calls.
+    """
+
+    _instance: Optional["EmbeddingModel"] = None
+    _lock = asyncio.Lock()
+    _initialized = False
+
+    def __init__(self):
+        self._model = None
+        self._model_name = "all-MiniLM-L6-v2"
+        self._embedding_dim = 384
+        self._is_fallback = False
+        # True if using OpenAI instead of local model
+
+    @classmethod
+    async def initialize(cls):
+        """
+        Initializes the singleton.
+        Called once during FastAPI startup.
+        Must complete before scheduler starts.
+        """
+        async with cls._lock:
+            if cls._initialized:
+                return
+
+            instance = cls()
+            success = await instance._load_local_model()
+
+            if not success:
+                logger.warning(
+                    "Local model failed to load. "
+                    "Falling back to LiteLLM."
+                )
+                success = await instance._initialize_fallback()
+
+            if not success:
+                raise RuntimeError(
+                    "Failed to initialize any embedding model"
+                )
+
+            # Warm up with test input
+            test_embedding = await instance.encode(
+                "software engineer python react"
+            )
+            assert len(test_embedding) == instance._embedding_dim, (
+                f"Model returned {len(test_embedding)}d "
+                f"embedding, expected {instance._embedding_dim}d"
+            )
+
+            cls._instance = instance
+            cls._initialized = True
+            logger.info(
+                f"Embedding model initialized: "
+                f"{instance._model_name} "
+                f"({'fallback' if instance._is_fallback else 'local'})"
+            )
+
+    @classmethod
+    async def get_instance(cls) -> "EmbeddingModel":
+        if not cls._initialized or cls._instance is None:
+            raise RuntimeError(
+                "EmbeddingModel not initialized. "
+                "Call EmbeddingModel.initialize() first."
+            )
+        return cls._instance
+
+    async def _load_local_model(self) -> bool:
+        """
+        Loads sentence-transformers model in thread pool.
+        Returns True on success, False on failure.
+        """
+        try:
+            loop = asyncio.get_event_loop()
+
+            def load_model():
+                from sentence_transformers import SentenceTransformer
+                model = SentenceTransformer(
+                    "all-MiniLM-L6-v2",
+                    device="cpu",
+                    # Force CPU — GPU not available on Render
+                )
+                return model
+
+            self._model = await loop.run_in_executor(
+                None, load_model
+            )
+            self._model_name = "all-MiniLM-L6-v2"
+            self._is_fallback = False
+            return True
+
+        except Exception as e:
+            logger.error(
+                f"Failed to load local model: {e}"
+            )
+            return False
+
+    async def _initialize_fallback(self) -> bool:
+        """
+        Initializes OpenAI fallback via LiteLLM.
+        Used when local model fails to load.
+        """
+        try:
+            import litellm
+            # Test API key is configured
+            test = await litellm.aembedding(
+                model="text-embedding-3-small",
+                input=["test"],
+            )
+            assert len(test.data) > 0
+            self._model_name = "text-embedding-3-small"
+            self._embedding_dim = 1536
+            # OpenAI uses 1536 dimensions
+            self._is_fallback = True
+            return True
+        except Exception as e:
+            logger.error(
+                f"Fallback model failed to initialize: {e}"
+            )
+            return False
+
+    async def encode(
+        self,
+        text: str,
+    ) -> list[float]:
+        """
+        Encodes text to embedding vector.
+        Returns list of floats.
+        Raises ValueError on empty input.
+        """
+        if not text or not text.strip():
+            raise ValueError(
+                "Cannot encode empty or whitespace text"
+            )
+
+        if self._is_fallback:
+            return await self._encode_with_fallback(text)
+        else:
+            return await self._encode_local(text)
+
+    async def _encode_local(
+        self,
+        text: str,
+    ) -> list[float]:
+        """
+        Encodes with local sentence-transformers model.
+        Runs in thread pool to avoid blocking event loop.
+        """
+        loop = asyncio.get_event_loop()
+
+        def encode_sync():
+            embedding = self._model.encode(
+                text,
+                normalize_embeddings=True,
+                # L2 normalization for cosine similarity
+                show_progress_bar=False,
+                convert_to_numpy=True,
+            )
+            return embedding.tolist()
+
+        return await loop.run_in_executor(
+            None, encode_sync
+        )
+
+    async def _encode_with_fallback(
+        self,
+        text: str,
+    ) -> list[float]:
+        """
+        Encodes with OpenAI via LiteLLM.
+        """
+        import litellm
+
+        # Truncate text to fit OpenAI token limits
+        words = text.split()
+        if len(words) > 3000:
+            text = " ".join(words[:3000])
+
+        response = await litellm.aembedding(
+            model=self._model_name,
+            input=[text],
+        )
+        return response.data[0].embedding
+
+    async def encode_batch(
+        self,
+        texts: list[str],
+    ) -> list[list[float]]:
+        """
+        Encodes multiple texts.
+        More efficient than calling encode() in a loop
+        for local model (batching is faster).
+        """
+        if not texts:
+            return []
+
+        # Filter empty texts
+        valid_texts = [
+            t for t in texts if t and t.strip()
+        ]
+        if not valid_texts:
+            return []
+
+        if self._is_fallback:
+            # Sequential for fallback to avoid rate limits
+            results = []
+            for text in valid_texts:
+                result = await self._encode_with_fallback(
+                    text
+                )
+                results.append(result)
+                await asyncio.sleep(0.1)
+            return results
+
+        # Local model: batch encoding is much faster
+        loop = asyncio.get_event_loop()
+
+        def encode_batch_sync():
+            embeddings = self._model.encode(
+                valid_texts,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+                batch_size=32,
+                convert_to_numpy=True,
+            )
+            return embeddings.tolist()
+
+        return await loop.run_in_executor(
+            None, encode_batch_sync
+        )
+
+    @property
+    def dimension(self) -> int:
+        return self._embedding_dim
+
+    @property
+    def is_fallback(self) -> bool:
+        return self._is_fallback
+5.4 Test Cases
+python# tests/embeddings/test_model.py
+
+# Test 1: Singleton — only one instance created
+# Input: Call get_instance() 10 times concurrently
+# Expected: All 10 return same object (id() is same)
+
+# Test 2: Empty input raises ValueError
+# Input: encode("")
+# Expected: ValueError raised
+
+# Test 3: Whitespace input raises ValueError
+# Input: encode("   \n\t  ")
+# Expected: ValueError raised
+
+# Test 4: Returns correct dimension
+# Input: encode("software engineer python")
+# Expected: len(result) == 384 (or 1536 for fallback)
+
+# Test 5: Returns list not numpy array
+# Input: encode("test")
+# Expected: isinstance(result, list) == True
+
+# Test 6: Batch encoding returns correct count
+# Input: encode_batch(["text1", "text2", "text3"])
+# Expected: len(result) == 3
+
+# Test 7: Warm-up happens during initialization
+# Input: Call initialize()
+# Expected: No cold-start latency on first encode()
+#   (encoding "test" takes < 500ms)
+
+# Test 8: Normalized embeddings (cosine ready)
+# Input: encode("software engineer")
+# Expected: np.linalg.norm(result) ≈ 1.0
+#   (within 0.001 tolerance)
+
+SECTION 6: DEAD JOB PRUNING
+6.1 What This Is
+Every 6 hours, the pruning job checks a batch of active jobs to see if their URLs are still valid. Jobs from URLs that return 404 or contain "position closed" text are archived. This ensures the ATLAS job database only contains genuinely open roles.
+6.2 Acceptance Criteria
+
+Pruning checks jobs older than 7 days — never prunes jobs posted in last 7 days
+Processes 500 jobs per pruning run — never all jobs at once
+URL validation runs with semaphore(20) — maximum 20 concurrent HTTP checks
+Job is archived only if URL returns 404 OR content contains closed indicators
+Temporary network errors do NOT archive a job
+Jobs with date_closes in the past are archived without HTTP check
+Archived job records have active=false but are never deleted
+Pruning logs count of archived jobs to analytics
+When a job is archived, all related job_matches are also deactivated
+Pruning never runs during peak user hours (6am-10pm IST) if it can be scheduled
+
+6.3 Implementation
+python# backend/app/scheduler/pruning.py
+
+import asyncio
+import time
+import httpx
+
+from app.convex_client.client import ConvexClient
+from app.scheduler.state import scheduler_state
+
+convex = ConvexClient()
+
+PRUNING_BATCH_SIZE = 500
+URL_CHECK_CONCURRENCY = asyncio.Semaphore(20)
+URL_CHECK_TIMEOUT = 8.0
+
+CLOSED_INDICATORS = [
+    "this job is no longer available",
+    "this position has been filled",
+    "job listing has expired",
+    "no longer accepting applications",
+    "this posting has closed",
+    "position is closed",
+    "job has been filled",
+    "this opening is no longer active",
+    "applications are closed",
+    "this role has been filled",
+]
+
+
+async def run_dead_job_pruning():
+    """
+    Validates active job URLs and archives dead listings.
+    Runs every 6 hours via scheduler.
+    """
+    if scheduler_state.is_paused:
+        return
+
+    now = time.time()
+    seven_days_ago = now - (7 * 24 * 60 * 60)
+
+    logger.info("Starting dead job pruning")
+    prune_start = time.time()
+
+    # Step 1: Archive jobs past their close date
+    expired_count = await _archive_expired_jobs()
+
+    # Step 2: Check URLs for older jobs
+    jobs_to_check = await convex.query(
+        "jobs:getOldActiveJobs",
+        {
+            "olderThanTimestamp": seven_days_ago,
+            "limit": PRUNING_BATCH_SIZE,
+        }
+    )
+
+    if not jobs_to_check:
+        logger.info(
+            f"Dead job pruning: "
+            f"{expired_count} expired jobs archived, "
+            f"no URL checks needed"
+        )
+        return
+
+    # Step 3: Check all URLs concurrently
+    check_tasks = [
+        _check_job_url(job)
+        for job in jobs_to_check
+    ]
+    results = await asyncio.gather(
+        *check_tasks,
+        return_exceptions=True
+    )
+
+    # Step 4: Collect dead job IDs
+    dead_job_ids = []
+    for result in results:
+        if isinstance(result, dict) and result.get("dead"):
+            dead_job_ids.append(result["jobId"])
+
+    # Step 5: Archive dead jobs in batch
+    url_archived_count = 0
+    if dead_job_ids:
+        archive_result = await convex.mutation(
+            "jobs:archiveBatch",
+            {
+                "jobIds": dead_job_ids,
+                "reason": "url_validation_failed",
+            }
+        )
+        url_archived_count = archive_result.get(
+            "archived", 0
+        )
+
+        # Also deactivate related matches
+        await convex.mutation(
+            "job_matches:deactivateForJobIds",
+            {"jobIds": dead_job_ids}
+        )
+
+    duration = time.time() - prune_start
+    total_archived = expired_count + url_archived_count
+
+    logger.info(
+        f"Dead job pruning complete: "
+        f"{total_archived} archived "
+        f"({expired_count} expired, "
+        f"{url_archived_count} dead URLs), "
+        f"{duration:.1f}s"
+    )
+
+
+async def _archive_expired_jobs() -> int:
+    """
+    Archives jobs where dateCloses is in the past.
+    No HTTP check needed — date is definitive.
+    """
+    now = time.time()
+
+    expired_jobs = await convex.query(
+        "jobs:getExpiredJobs",
+        {
+            "beforeTimestamp": now,
+            "limit": 200,
+        }
+    )
+
+    if not expired_jobs:
+        return 0
+
+    expired_ids = [j["_id"] for j in expired_jobs]
+
+    result = await convex.mutation(
+        "jobs:archiveBatch",
+        {
+            "jobIds": expired_ids,
+            "reason": "date_closed_passed",
+        }
+    )
+
+    return result.get("archived", 0)
+
+
+async def _check_job_url(job: dict) -> dict:
+    """
+    Checks if a job URL is still valid.
+    Returns {jobId, dead: bool}.
+    """
+    job_id = str(job["_id"])
+    url = job.get("url", "")
+
+    if not url or not url.startswith("http"):
+        return {"jobId": job_id, "dead": True}
+
+    async with URL_CHECK_CONCURRENCY:
+        try:
+            async with httpx.AsyncClient(
+                timeout=URL_CHECK_TIMEOUT,
+                follow_redirects=True,
+            ) as client:
+
+                # HEAD request first — cheaper
+                resp = await client.head(url)
+
+                if resp.status_code == 404:
+                    return {"jobId": job_id, "dead": True}
+
+                if resp.status_code == 410:
+                    # 410 Gone — definitely dead
+                    return {"jobId": job_id, "dead": True}
+
+                if resp.status_code >= 500:
+                    # Server error — temporary, don't archive
+                    return {"jobId": job_id, "dead": False}
+
+                if resp.status_code == 200:
+                    # Check content for "closed" indicators
+                    # Only GET for text/html responses
+                    content_type = resp.headers.get(
+                        "content-type", ""
+                    )
+                    if "text/html" in content_type:
+                        get_resp = await client.get(
+                            url,
+                            timeout=URL_CHECK_TIMEOUT,
+                        )
+                        content_lower = (
+                            get_resp.text[:5000].lower()
+                        )
+                        if any(
+                            indicator in content_lower
+                            for indicator in CLOSED_INDICATORS
+                        ):
+                            return {
+                                "jobId": job_id,
+                                "dead": True
+                            }
+
+                return {"jobId": job_id, "dead": False}
+
+        except httpx.TimeoutException:
+            # Timeout = possibly down, not dead
+            # Don't archive on timeout
+            return {"jobId": job_id, "dead": False}
+        except Exception as e:
+            logger.debug(
+                f"URL check error for {url}: {e}"
+            )
+            return {"jobId": job_id, "dead": False}
+
+SECTION 7: DISCOVERY QUEUE PROCESSING
+7.1 What This Is
+The discovery queue processor runs every 15 minutes. It picks up unvalidated entries from the discovery_queue, runs ATS detection, and either promotes valid companies to the registry or rejects invalid ones.
+7.2 Acceptance Criteria
+
+Processor handles 20 queue entries per run — never all at once
+Validation runs ATS detection for each candidate
+Companies with detected ATS are automatically promoted to registry
+Companies where detection confidence < 0.5 are marked pending_review
+Companies where website is inaccessible after 3 attempts are rejected
+Duplicate detection runs before promotion — checks both website and name
+After promotion, immediate crawl is triggered for new company
+Discovery queue entries retain full history — never deleted
+Processing never promotes non-tech companies (confidence filter from discovery source)
+
+7.3 Implementation
+python# backend/app/scheduler/discovery.py
+
+import asyncio
+import time
+
+from app.discovery.ats_detector import ATSDetector
+from app.convex_client.client import ConvexClient
+from app.scheduler.state import scheduler_state
+
+convex = ConvexClient()
+ats_detector = ATSDetector()
+
+DISCOVERY_BATCH_SIZE = 20
+MIN_CONFIDENCE_FOR_AUTO_PROMOTE = 0.5
+
+
+async def run_discovery_processing():
+    """
+    Processes discovery queue entries.
+    Validates candidates and promotes to registry.
+    Runs every 15 minutes via scheduler.
+    """
+
+    if scheduler_state.is_paused:
+        return
+
+    logger.info("Starting discovery queue processing")
+    process_start = time.time()
+
+    # Get pending entries
+    pending = await convex.query(
+        "discovery_queue:getPending",
+        {"limit": DISCOVERY_BATCH_SIZE}
+    )
+
+    if not pending:
+        return
+
+    logger.info(
+        f"Processing {len(pending)} discovery queue entries"
+    )
+
+    promoted = 0
+    rejected = 0
+    pending_review = 0
+
+    for entry in pending:
+        try:
+            result = await _process_entry(entry)
+            if result == "promoted":
+                promoted += 1
+            elif result == "rejected":
+                rejected += 1
+            elif result == "pending_review":
+                pending_review += 1
+        except Exception as e:
+            logger.error(
+                f"Discovery processing failed for "
+                f"{entry.get('candidateName')}: {e}"
+            )
+
+        # Brief delay between validations
+        await asyncio.sleep(0.5)
+
+    duration = time.time() - process_start
+    logger.info(
+        f"Discovery processing complete: "
+        f"{promoted} promoted, "
+        f"{rejected} rejected, "
+        f"{pending_review} pending review, "
+        f"{duration:.1f}s"
+    )
+
+
+async def _process_entry(entry: dict) -> str:
+    """
+    Processes one discovery queue entry.
+    Returns "promoted", "rejected", or "pending_review".
+    """
+    entry_id = entry["_id"]
+    website = entry.get("candidateWebsite", "")
+    name = entry.get("candidateName", "")
+    attempt_count = entry.get("attemptCount", 0)
+
+    # Check max attempts
+    if attempt_count >= 3:
+        await convex.mutation(
+            "discovery_queue:updateStatus",
+            {
+                "entryId": entry_id,
+                "status": "rejected",
+                "rejectionReason": "validation_failed_3x",
+                "processedAt": time.time(),
+            }
+        )
+        return "rejected"
+
+    # Mark as validating
+    await convex.mutation(
+        "discovery_queue:updateStatus",
+        {
+            "entryId": entry_id,
+            "status": "validating",
+            "attemptCount": attempt_count + 1,
+        }
+    )
+
+    # Run ATS detection
+    detection = await ats_detector.detect(website, name)
+
+    validation_result = {
+        "websiteAccessible": detection.confidence > 0,
+        "careersPageFound": detection.ats_url is not None,
+        "careersPageUrl": detection.ats_url,
+        "robotsTxtAllows": True,
+        # Detection already checks this
+        "detectedAts": detection.platform,
+        "atsSlug": detection.slug,
+        "atsConfidence": detection.confidence,
+        "jobCount": detection.job_count,
+        "validatedAt": time.time(),
+        "errorMessage": detection.error,
+    }
+
+    # Determine outcome
+    if detection.platform == "unknown":
+        if attempt_count < 2:
+            # Try again next cycle
+            await convex.mutation(
+                "discovery_queue:updateStatus",
+                {
+                    "entryId": entry_id,
+                    "status": "pending",
+                    # Reset to pending for retry
+                    "validationResult": validation_result,
+                }
+            )
+            return "pending_review"
+        else:
+            # Exhausted attempts
+            await convex.mutation(
+                "discovery_queue:updateStatus",
+                {
+                    "entryId": entry_id,
+                    "status": "rejected",
+                    "rejectionReason": "no_ats_detected",
+                    "validationResult": validation_result,
+                    "processedAt": time.time(),
+                }
+            )
+            return "rejected"
+
+    if detection.confidence < MIN_CONFIDENCE_FOR_AUTO_PROMOTE:
+        # Low confidence — needs human review
+        await convex.mutation(
+            "discovery_queue:updateStatus",
+            {
+                "entryId": entry_id,
+                "status": "pending_review",
+                "validationResult": validation_result,
+            }
+        )
+        return "pending_review"
+
+    # High confidence — auto-promote to registry
+    ats_connection = {
+        "platform": detection.platform,
+        "slug": detection.slug,
+        "baseUrl": detection.ats_url,
+        "region": entry.get("candidateCountry", "global"),
+        "isActive": True,
+        "confidence": detection.confidence,
+        "lastVerifiedAt": time.time(),
+        "lastJobFetchAt": None,
+        "lastJobCount": detection.job_count,
+        "consecutiveFailures": 0,
+        "addedAt": time.time(),
+        "addedBy": "discovery_engine",
+    }
+
+    await convex.mutation(
+        "company_registry:promoteFromDiscovery",
+        {
+            "discoveryId": entry_id,
+            "validatedData": {
+                "canonicalName": entry.get(
+                    "candidateName", ""
+                ),
+                "website": website,
+                "atsConnections": [ats_connection],
+                "industry": entry.get(
+                    "candidateIndustry", []
+                ),
+                "companySize": "unknown",
+                "headquartersCountry": entry.get(
+                    "candidateCountry", "unknown"
+                ),
+                "discoverySource": entry.get(
+                    "source", "unknown"
+                ),
+            }
+        }
+    )
+
+    logger.info(
+        f"Promoted {name} to registry "
+        f"({detection.platform}/{detection.slug}, "
+        f"confidence={detection.confidence:.2f})"
+    )
+
+    return "promoted"
+
+SECTION 8: CONVEX CLIENT
+8.1 What This Is
+The Convex client is the single interface all Python backend code uses to communicate with Convex. It handles connection pooling, authentication, retry logic, and provides typed methods for every mutation and query ATLAS uses. No Python code calls Convex HTTP directly — all calls go through this client.
+8.2 Acceptance Criteria
+
+Client uses connection pooling — never creates a new HTTP connection per request
+Client automatically retries on 5xx errors with exponential backoff
+Client authentication uses the Convex deployment URL and auth token from environment
+All methods are async — no synchronous Convex calls anywhere
+Client exposes typed methods not generic string-based query/mutation calls
+Client timeout is 30 seconds per request
+Client initializes once during FastAPI startup via initialize() class method
+Client handles Convex WebSocket disconnect gracefully
+
+8.3 Implementation
+python# backend/app/convex_client/client.py
+
+import asyncio
+import time
+from typing import Any, Optional
+import httpx
+from app.config import settings
+
+class ConvexClient:
+    """
+    HTTP client for Convex database operations.
+    All mutations and queries go through here.
+    """
+
+    _instance: Optional["ConvexClient"] = None
+    _http_client: Optional[httpx.AsyncClient] = None
+
+    @classmethod
+    async def initialize(cls):
+        """
+        Initializes the shared HTTP client pool.
+        Called once during FastAPI startup.
+        """
+        cls._http_client = httpx.AsyncClient(
+            base_url=settings.CONVEX_URL,
+            headers={
+                "Authorization": f"Convex {settings.CONVEX_AUTH_TOKEN}",
+                "Content-Type": "application/json",
+            },
+            timeout=30.0,
+            limits=httpx.Limits(
+                max_keepalive_connections=20,
+                max_connections=50,
+                keepalive_expiry=30,
+            ),
+        )
+        cls._instance = cls()
+        logger.info("Convex HTTP client pool initialized")
+
+    @classmethod
+    async def close(cls):
+        if cls._http_client:
+            await cls._http_client.aclose()
+
+    async def mutation(
+        self,
+        function_name: str,
+        args: dict,
+        max_retries: int = 3,
+    ) -> Any:
+        """
+        Calls a Convex mutation function.
+        Retries on 5xx with exponential backoff.
+        """
+        return await self._call(
+            "mutation", function_name, args, max_retries
+        )
+
+    async def query(
+        self,
+        function_name: str,
+        args: dict = None,
+        max_retries: int = 2,
+    ) -> Any:
+        """
+        Calls a Convex query function.
+        """
+        return await self._call(
+            "query", function_name, args or {}, max_retries
+        )
+
+    async def _call(
+        self,
+        call_type: str,
+        function_name: str,
+        args: dict,
+        max_retries: int,
+    ) -> Any:
+
+        endpoint = f"/api/{call_type}"
+        payload = {
+            "path": function_name,
+            "args": args,
+            "format": "json",
+        }
+
+        last_error = None
+        for attempt in range(max_retries):
+            try:
+                resp = await self._http_client.post(
+                    endpoint,
+                    json=payload,
+                )
+
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return data.get("value")
+
+                if resp.status_code >= 500:
+                    # Retry on server error
+                    wait = (2 ** attempt) * 0.5
+                    logger.warning(
+                        f"Convex {resp.status_code} on "
+                        f"{function_name}, "
+                        f"retrying in {wait}s"
+                    )
+                    await asyncio.sleep(wait)
+                    last_error = Exception(
+                        f"HTTP {resp.status_code}"
+                    )
+                    continue
+
+                if resp.status_code == 400:
+                    error_data = resp.json()
+                    raise ValueError(
+                        f"Convex validation error "
+                        f"on {function_name}: "
+                        f"{error_data}"
+                    )
+
+                raise Exception(
+                    f"Convex error {resp.status_code} "
+                    f"on {function_name}"
+                )
+
+            except (httpx.TimeoutException,
+                    httpx.NetworkError) as e:
+                wait = (2 ** attempt) * 0.5
+                logger.warning(
+                    f"Convex network error on "
+                    f"{function_name}: {e}, "
+                    f"retrying in {wait}s"
+                )
+                await asyncio.sleep(wait)
+                last_error = e
+                continue
+
+        raise Exception(
+            f"Convex {call_type} {function_name} failed "
+            f"after {max_retries} attempts: {last_error}"
+        )
+
+SECTION 9: INGESTION RUNS TABLE
+9.1 Schema And Mutations
+typescript// convex/schema.ts — ingestion_runs table
+
+ingestion_runs: defineTable({
+  cycleId: v.string(),
+  status: v.string(),
+  // "running" | "completed" | "failed" | "paused"
+
+  companiesProcessed: v.optional(v.float()),
+  jobsInserted: v.optional(v.float()),
+  jobsUpdated: v.optional(v.float()),
+  jobsSkipped: v.optional(v.float()),
+  errors: v.optional(v.float()),
+
+  sourceBreakdown: v.optional(v.array(v.object({
+    source: v.string(),
+    jobsInserted: v.float(),
+    companiesProcessed: v.float(),
+    errors: v.float(),
+  }))),
+
+  durationMs: v.optional(v.float()),
+  startedAt: v.float(),
+  completedAt: v.optional(v.float()),
+  notes: v.optional(v.string()),
+})
+.index("by_startedAt", ["startedAt"])
+.index("by_status", ["status"])
+typescript// convex/ingestion_runs.ts
+
+export const createRun = internalMutation({
+  args: {
+    cycleId: v.string(),
+    startedAt: v.float(),
+    status: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const id = await ctx.db.insert("ingestion_runs", {
+      cycleId: args.cycleId,
+      status: args.status,
+      startedAt: args.startedAt,
+    })
+    return id
+  }
+})
+
+export const completeRun = internalMutation({
+  args: {
+    runId: v.id("ingestion_runs"),
+    status: v.string(),
+    companiesProcessed: v.float(),
+    jobsInserted: v.float(),
+    errors: v.float(),
+    durationMs: v.float(),
+    completedAt: v.float(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.runId, {
+      status: args.status,
+      companiesProcessed: args.companiesProcessed,
+      jobsInserted: args.jobsInserted,
+      errors: args.errors,
+      durationMs: args.durationMs,
+      completedAt: args.completedAt,
+    })
+  }
+})
+
+export const getRecent = query({
+  args: { limit: v.number() },
+  handler: async (ctx, { limit }) => {
+    return await ctx.db
+      .query("ingestion_runs")
+      .withIndex("by_startedAt")
+      .order("desc")
+      .take(limit)
+  }
+})
+
+SECTION 10: SOURCE HEALTH MONITORING
+10.1 What This Is
+Every 30 minutes, the health check job pings all connectors and updates the source_health table. This powers the real-time health display on the /system dashboard.
+10.2 Implementation
+python# backend/app/scheduler/health.py
+
+import asyncio
+import time
+
+from app.connectors import CONNECTOR_REGISTRY
+from app.convex_client.client import ConvexClient
+from app.scheduler.state import scheduler_state
+
+convex = ConvexClient()
+
+HEALTH_CHECK_CONCURRENCY = asyncio.Semaphore(10)
+
+
+async def run_health_checks():
+    """
+    Checks health of all connectors.
+    Updates source_health table.
+    Runs every 30 minutes.
+    """
+
+    if scheduler_state.is_paused:
+        return
+
+    logger.info("Running source health checks")
+    check_start = time.time()
+
+    # Run all health checks concurrently
+    tasks = [
+        _check_connector_health(name, connector)
+        for name, connector in CONNECTOR_REGISTRY.items()
+    ]
+
+    results = await asyncio.gather(
+        *tasks, return_exceptions=True
+    )
+
+    # Update Convex with health results
+    health_updates = []
+    for result in results:
+        if isinstance(result, dict):
+            health_updates.append(result)
+
+    if health_updates:
+        await convex.mutation(
+            "source_health:batchUpdate",
+            {"updates": health_updates}
+        )
+
+    duration = time.time() - check_start
+    healthy = sum(
+        1 for r in health_updates
+        if isinstance(r, dict) and
+        r.get("status") == "healthy"
+    )
+
+    logger.info(
+        f"Health checks complete: "
+        f"{healthy}/{len(CONNECTOR_REGISTRY)} healthy, "
+        f"{duration:.1f}s"
+    )
+
+
+async def _check_connector_health(
+    name: str,
+    connector,
+) -> dict:
+    """
+    Checks one connector's health.
+    Returns health record for database update.
+    """
+    async with HEALTH_CHECK_CONCURRENCY:
+        try:
+            health = await connector.health_check()
+            return {
+                "sourceId": name,
+                "sourceType": "connector",
+                "sourceName": name,
+                "status": health.status,
+                "responseTimeMs": health.response_time_ms,
+                "lastCheckedAt": time.time(),
+                "lastSuccessAt": (
+                    health.last_successful_call
+                ),
+                "consecutiveFailures": (
+                    0 if health.status == "healthy"
+                    else 1
+                ),
+                "lastFailureMessage": (
+                    health.error_message
+                ),
+            }
+        except Exception as e:
+            return {
+                "sourceId": name,
+                "sourceType": "connector",
+                "sourceName": name,
+                "status": "down",
+                "responseTimeMs": None,
+                "lastCheckedAt": time.time(),
+                "lastSuccessAt": None,
+                "consecutiveFailures": 1,
+                "lastFailureMessage": str(e),
+            }
+typescript// convex/source_health.ts
+
+export const batchUpdate = internalMutation({
+  args: {
+    updates: v.array(v.object({
+      sourceId: v.string(),
+      sourceType: v.string(),
+      sourceName: v.string(),
+      status: v.string(),
+      responseTimeMs: v.optional(v.float()),
+      lastCheckedAt: v.float(),
+      lastSuccessAt: v.optional(v.float()),
+      consecutiveFailures: v.float(),
+      lastFailureMessage: v.optional(v.string()),
+    })),
+  },
+  handler: async (ctx, { updates }) => {
+    for (const update of updates) {
+      const existing = await ctx.db
+        .query("source_health")
+        .withIndex("by_sourceId",
+          q => q.eq("sourceId", update.sourceId)
+        )
+        .first()
+
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          ...update,
+          consecutiveFailures: (
+            update.status === "healthy"
+              ? 0
+              : (existing.consecutiveFailures || 0) + 1
+          ),
+          updatedAt: Date.now(),
+        })
+      } else {
+        await ctx.db.insert("source_health", {
+          ...update,
+          jobsDeliveredToday: 0,
+          jobsDeliveredLast7Days: 0,
+          jobsDeliveredLast30Days: 0,
+          updatedAt: Date.now(),
+        })
+      }
+    }
+  }
+})
+
+export const getSummary = query({
+  handler: async (ctx) => {
+    const allSources = await ctx.db
+      .query("source_health")
+      .collect()
+
+    const healthy = allSources.filter(
+      s => s.status === "healthy"
+    )
+    const degraded = allSources.filter(
+      s => s.status === "degraded"
+    )
+    const down = allSources.filter(
+      s => s.status === "down"
+    )
+
+    return {
+      total: allSources.length,
+      healthy: healthy.length,
+      degraded: degraded.length,
+      down: down.length,
+      sources: allSources.map(s => ({
+        sourceId: s.sourceId,
+        sourceName: s.sourceName,
+        status: s.status,
+        responseTimeMs: s.responseTimeMs,
+        consecutiveFailures: s.consecutiveFailures,
+        lastCheckedAt: s.lastCheckedAt,
+        jobsDeliveredToday: s.jobsDeliveredToday,
+      }))
+    }
+  }
+})
+
+SECTION 11: ANALYTICS LOGGER
+11.1 What This Is
+Every significant system event is logged to Convex for the analytics dashboard. This includes crawl events, enrichment events, pruning events, and discovery events. The analytics logger is a lightweight async wrapper that never blocks the main pipeline.
+11.2 Implementation
+python# backend/app/analytics/logger.py
+
+import asyncio
+import time
+from typing import Optional
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+
+
+class AnalyticsLogger:
+    """
+    Logs pipeline events to Convex analytics tables.
+    All methods are fire-and-forget —
+    never block the main pipeline.
+    """
+
+    def _fire_and_forget(self, coro):
+        """
+        Schedules a coroutine without awaiting it.
+        Errors are caught and logged but never propagated.
+        """
+        async def safe_run():
+            try:
+                await coro
+            except Exception as e:
+                logger.debug(
+                    f"Analytics log failed: {e}"
+                )
+
+        asyncio.create_task(safe_run())
+
+    def log_crawl_event(
+        self,
+        cycle_id: str,
+        canonical_id: str,
+        company_name: str,
+        jobs_inserted: int,
+        duration_ms: int,
+    ):
+        """Logs one company crawl result"""
+        self._fire_and_forget(
+            convex.mutation(
+                "analytics:logCrawlEvent",
+                {
+                    "cycleId": cycle_id,
+                    "canonicalId": canonical_id,
+                    "companyName": company_name,
+                    "jobsInserted": jobs_inserted,
+                    "durationMs": duration_ms,
+                    "occurredAt": time.time(),
+                }
+            )
+        )
+
+    def log_enrichment_event(
+        self,
+        job_id: str,
+        success: bool,
+        method: str,
+        duration_ms: int,
+    ):
+        """Logs one job enrichment result"""
+        self._fire_and_forget(
+            convex.mutation(
+                "analytics:logEnrichmentEvent",
+                {
+                    "jobId": job_id,
+                    "success": success,
+                    "method": method,
+                    # "llm" or "deterministic"
+                    "durationMs": duration_ms,
+                    "occurredAt": time.time(),
+                }
+            )
+        )
+
+    def log_discovery_event(
+        self,
+        company_name: str,
+        discovery_source: str,
+        outcome: str,
+        detected_ats: Optional[str] = None,
+    ):
+        """Logs one discovery queue outcome"""
+        self._fire_and_forget(
+            convex.mutation(
+                "analytics:logDiscoveryEvent",
+                {
+                    "companyName": company_name,
+                    "discoverySource": discovery_source,
+                    "outcome": outcome,
+                    # "promoted" | "rejected" | "pending_review"
+                    "detectedAts": detected_ats,
+                    "occurredAt": time.time(),
+                }
+            )
+        )
+
+    def log_pruning_event(
+        self,
+        jobs_archived: int,
+        reason: str,
+        duration_ms: int,
+    ):
+        """Logs one pruning run"""
+        self._fire_and_forget(
+            convex.mutation(
+                "analytics:logPruningEvent",
+                {
+                    "jobsArchived": jobs_archived,
+                    "reason": reason,
+                    "durationMs": duration_ms,
+                    "occurredAt": time.time(),
+                }
+            )
+        )
+
+SECTION 12: ENVIRONMENT CONFIGURATION
+12.1 All Required Environment Variables
+python# backend/app/config.py
+
+from pydantic_settings import BaseSettings
+from typing import Optional
+
+class Settings(BaseSettings):
+    """
+    All environment variables for ATLAS backend.
+    Validated at startup via Pydantic.
+    Application will not start if required vars are missing.
+    """
+
+    # ── Required ──────────────────────────────────────────
+    CONVEX_URL: str
+    # e.g. "https://your-deployment.convex.cloud"
+
+    CONVEX_AUTH_TOKEN: str
+    # Convex deployment auth token for HTTP API
+
+    GROQ_API_KEY: str
+    # For LLM extraction
+
+    CLERK_PUBLISHABLE_KEY: str
+    CLERK_SECRET_KEY: str
+    # For JWT verification
+
+    # ── Optional — defaults provided ──────────────────────
+    ADZUNA_APP_ID: Optional[str] = None
+    ADZUNA_APP_KEY: Optional[str] = None
+    # Required for Adzuna connector
+
+    REED_UK_API_KEY: Optional[str] = None
+    # Required for Reed UK connector
+
+    LITELLM_API_KEY: Optional[str] = None
+    # Required for embedding fallback
+
+    ADMIN_API_KEY: str = "change-me-in-production"
+    # For /api/pipeline/* admin endpoints
+
+    # ── Feature Flags ─────────────────────────────────────
+    ENABLE_LLM_EXTRACTION: bool = True
+    ENABLE_TRANSLATION: bool = True
+    ENABLE_DISCOVERY_ENGINE: bool = True
+    FAST_INGEST_MODE: bool = False
+    # When True: skips all LLM even in enrichment
+
+    # ── Performance ───────────────────────────────────────
+    CRAWL_BATCH_CONCURRENCY: int = 20
+    ENRICHMENT_BATCH_SIZE: int = 50
+    PRUNING_BATCH_SIZE: int = 500
+    TRANSLATION_CONCURRENCY: int = 5
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+
+
+settings = Settings()
+
+SECTION 13: COMPLETE INTEGRATION TEST
+python# tests/integration/test_full_pipeline.py
+
+"""
+End-to-end integration test.
+Tests the complete pipeline from connector output
+to Convex database record.
+Uses mock Convex client — does not require
+live Convex deployment.
+"""
+
+import asyncio
+import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from app.connectors.base import NormalizedJob
+from app.normalization.pipeline import NormalizationPipeline
+from app.extraction.extractor import (
+    LLMExtractionService, JobIntelligence
+)
+from app.embeddings.model import EmbeddingModel
+
+
+@pytest.fixture
+async def pipeline_with_mocks(mock_convex):
+    """
+    Sets up normalization pipeline with mocked Convex.
+    """
+    pipeline = NormalizationPipeline()
+    return pipeline
+
+
+@pytest.fixture
+def sample_english_job():
+    return NormalizedJob(
+        external_id="greenhouse_12345",
+        title="Senior Software Engineer",
+        company_canonical_id="comp_test_001",
+        url="https://boards.greenhouse.io/test/jobs/12345",
+        source="greenhouse",
+        location_raw="San Francisco, CA",
+        location_city="San Francisco",
+        location_country="US",
+        is_remote=False,
+        description_raw=(
+            "We are looking for a Senior Software Engineer "
+            "with strong Python and React experience. "
+            "Requirements: 5+ years of experience, "
+            "proficiency in Python, JavaScript, "
+            "experience with AWS, Docker, and Kubernetes. "
+            "Nice to have: Rust, Go. Full-time role. "
+            "Will sponsor H1B visas."
+        ),
+        description_language=None,
+        # Not yet detected
+        employment_type="full_time",
+        date_posted=1700000000.0,
+        date_closes=None,
+        salary_min=None,
+        salary_max=None,
+        salary_currency=None,
+        has_full_description=True,
+        description_word_count=60,
+        requires_translation=False,
+        requires_lm_extraction=True,
+        is_duplicate_candidate=False,
+    )
+
+
+@pytest.fixture
+def sample_german_job():
+    return NormalizedJob(
+        external_id="bundesagentur_abc123",
+        title="Softwareentwickler Backend",
+        company_canonical_id="comp_de_001",
+        url="https://www.arbeitsagentur.de/jobsuche/abc123",
+        source="bundesagentur",
+        location_raw="Berlin, Germany",
+        location_city="Berlin",
+        location_country="DE",
+        is_remote=False,
+        description_raw=(
+            "Wir suchen einen erfahrenen Softwareentwickler "
+            "mit Kenntnissen in Python und Java. "
+            "Mindestens 3 Jahre Berufserfahrung erforderlich."
+        ),
+        description_language="de",
+        employment_type="full_time",
+        date_posted=1700000000.0,
+        date_closes=None,
+        salary_min=None,
+        salary_max=None,
+        salary_currency=None,
+        has_full_description=True,
+        description_word_count=25,
+        requires_translation=True,
+        requires_lm_extraction=True,
+        is_duplicate_candidate=False,
+    )
+
+
+class TestFullPipeline:
+
+    async def test_english_job_flows_through_pipeline(
+        self,
+        pipeline_with_mocks,
+        sample_english_job,
+        mock_convex,
+    ):
+        """
+        English job should go through pipeline without
+        translation and be inserted to Convex.
+        """
+        mock_convex.query.return_value = {
+            "existingIds": []
+        }
+        # Job doesn't exist yet
+        mock_convex.mutation.return_value = {
+            "inserted": 1, "failed": 0
+        }
+
+        inserted = await pipeline_with_mocks.process_batch(
+            [sample_english_job],
+            source_company={"canonicalId": "comp_test_001"}
+        )
+
+        assert inserted == 1
+        # Language detection ran
+        assert sample_english_job.description_language == "en"
+        # Translation was NOT called for English
+        # Verify by checking requires_translation is False
+
+    async def test_german_job_gets_translated(
+        self,
+        pipeline_with_mocks,
+        sample_german_job,
+        mock_convex,
+    ):
+        """
+        German job should be translated before insert.
+        """
+        mock_convex.query.return_value = {
+            "existingIds": []
+        }
+        mock_convex.mutation.return_value = {
+            "inserted": 1, "failed": 0
+        }
+
+        with patch(
+            "app.normalization.language."
+            "LanguageProcessor.translate",
+            new_callable=AsyncMock,
+        ) as mock_translate:
+            mock_translate.return_value = (
+                "We are looking for an experienced "
+                "software developer with Python and Java.",
+                True
+            )
+
+            inserted = await pipeline_with_mocks.process_batch(
+                [sample_german_job],
+                source_company={"canonicalId": "comp_de_001"}
+            )
+
+        assert inserted == 1
+        mock_translate.assert_called_once()
+
+    async def test_duplicate_job_is_skipped(
+        self,
+        pipeline_with_mocks,
+        sample_english_job,
+        mock_convex,
+    ):
+        """
+        Job that already exists should be skipped.
+        """
+        mock_convex.query.return_value = {
+            "existingIds": ["greenhouse_12345"]
+            # Already exists
+        }
+
+        inserted = await pipeline_with_mocks.process_batch(
+            [sample_english_job],
+            source_company={"canonicalId": "comp_test_001"}
+        )
+
+        assert inserted == 0
+        # Insert mutation never called
+        for call in mock_convex.mutation.call_args_list:
+            assert "batchInsert" not in str(call)
+
+    async def test_llm_extraction_produces_valid_intelligence(
+        self,
+        sample_english_job,
+    ):
+        """
+        LLM extraction should return validated
+        JobIntelligence from the English job.
+        """
+        with patch.object(
+            LLMExtractionService,
+            '_try_llm_extraction',
+            new_callable=AsyncMock,
+        ) as mock_llm:
+            mock_llm.return_value = JobIntelligence(
+                required_skills=["Python", "React"],
+                preferred_skills=["Go", "Rust"],
+                tech_stack=[
+                    "Python", "React", "AWS",
+                    "Docker", "Kubernetes"
+                ],
+                seniority_level="senior",
+                experience_years_min=5.0,
+                visa_sponsorship=True,
+                domain="backend",
+                employment_type="full_time",
+            )
+
+            extractor = LLMExtractionService(
+                groq_api_key="test-key"
+            )
+            result = await extractor.extract_job(
+                job_id="test",
+                title=sample_english_job.title,
+                company="Test Corp",
+                description=sample_english_job.description_raw,
+            )
+
+        assert result is not None
+        assert "Python" in result.required_skills
+        assert result.seniority_level == "senior"
+        assert result.visa_sponsorship is True
+        assert result.experience_years_min == 5.0
+
+    async def test_embedding_correct_dimension(self):
+        """
+        Embedding output must be exactly 384 dimensions.
+        """
+        with patch(
+            "sentence_transformers.SentenceTransformer"
+        ) as mock_st:
+            mock_model = MagicMock()
+            mock_model.encode.return_value = (
+                [0.1] * 384
+            )
+            mock_st.return_value = mock_model
+
+            await EmbeddingModel.initialize()
+            model = await EmbeddingModel.get_instance()
+            embedding = await model.encode(
+                "software engineer python react"
+            )
+
+        assert len(embedding) == 384
+        assert isinstance(embedding, list)
+
+    async def test_malformed_job_doesnt_fail_batch(
+        self,
+        pipeline_with_mocks,
+        sample_english_job,
+        mock_convex,
+    ):
+        """
+        One malformed job should not fail other jobs in batch.
+        """
+        bad_job = NormalizedJob(
+            external_id="bad_job_001",
+            title="",
+            # Empty title — will fail normalization
+            company_canonical_id="comp_test",
+            url="https://example.com",
+            source="test",
+            location_raw="",
+            location_city=None,
+            location_country=None,
+            is_remote=False,
+            description_raw="",
+            description_language="en",
+            employment_type="full_time",
+            date_posted=None,
+            date_closes=None,
+            salary_min=None,
+            salary_max=None,
+            salary_currency=None,
+            has_full_description=False,
+            description_word_count=0,
+            requires_translation=False,
+            requires_lm_extraction=True,
+            is_duplicate_candidate=False,
+        )
+
+        mock_convex.query.return_value = {
+            "existingIds": []
+        }
+        mock_convex.mutation.return_value = {
+            "inserted": 1, "failed": 0
+        }
+
+        # Batch of 2: one bad, one good
+        inserted = await pipeline_with_mocks.process_batch(
+            [bad_job, sample_english_job],
+            source_company={
+                "canonicalId": "comp_test_001"
+            }
+        )
+
+        # Good job inserted, bad job silently skipped
+        assert inserted == 1
+
+SECTION 14: PRODUCTION REQUIREMENTS
+14.1 Performance Targets For Part 3 Systems
+Scheduler startup:           < 10 seconds
+Crawl cycle (1000 companies): < 20 minutes
+Single company crawl:        < 30 seconds average
+Normalization pipeline (100 jobs): < 5 seconds
+Language detection (batch 100): < 2 seconds
+Translation (single job):    < 3 seconds
+LLM extraction (single job): < 2 seconds (Groq llama3-8b)
+Deterministic extraction:    < 50ms
+Embedding generation (single): < 200ms (local model)
+Embedding generation (batch 50): < 3 seconds
+Convex batch insert (100 jobs): < 1 second
+Dead job pruning (500 jobs): < 10 minutes
+Discovery processing (20 entries): < 3 minutes
+Health checks (all connectors): < 60 seconds
+14.2 Memory Requirements
+sentence-transformers all-MiniLM-L6-v2: ~90MB
+FastAPI process baseline: ~80MB
+Connector pool (20 HTTP connections): ~20MB
+Normalization pipeline peak: ~50MB
+Maximum single crawl cycle: ~200MB
+─────────────────────────────────────────
+Total peak memory:          < 440MB
+
+Render free tier: 512MB RAM
+Render Starter ($7/mo): 512MB RAM
+Render Standard ($25/mo): 2GB RAM
+
+Recommendation: Use Render Starter minimum.
+Free tier has 512MB but goes to sleep —
+unacceptable for scheduler.
+14.3 What This Must NOT Do — Summary
+Scheduler:
+  ✗ Never load entire company_registry into memory
+  ✗ Never run two crawl cycles simultaneously
+  ✗ Never hardcode crawl intervals in scheduler
+  ✗ Never let one connector failure stop a cycle
+
+Normalization:
+  ✗ Never call Convex once per job (always batch)
+  ✗ Never translate English content
+  ✗ Never insert jobs without deduplication check
+  ✗ Never block on translation (use asyncio.gather)
+
+LLM Extraction:
+  ✗ Never call Groq during FAST_INGEST
+  ✗ Never write to database if Pydantic validation fails
+  ✗ Never use gpt-4 or claude for extraction (latency)
+  ✗ Never expose raw LLM output to matching engine
+
+Embeddings:
+  ✗ Never load model per request
+  ✗ Never encode empty strings
+  ✗ Never block event loop with model.encode()
+  ✗ Never store numpy arrays in Convex (list only)
+
+Convex Client:
+  ✗ Never create HTTP connection per mutation
+  ✗ Never expose Convex auth token to frontend
+  ✗ Never call Convex from browser extension directly
+  ✗ Never use synchronous httpx calls in async context
+
+WHAT PART 4 COVERS
+Part 4 will specify:
+Testing Strategy — Complete pytest suite structure, fixture library, mock patterns for Convex and Groq, performance benchmarks with exact measurement methodology, and the CI/CD test pipeline.
+Migration Plan — How to migrate from the current state (Supabase mock, sequential ingestion, hardcoded slugs) to the full Part 3 architecture without downtime, including the data migration scripts for existing job records.
+Rollout Sequence — Exact order to deploy components, feature flags for each major component, canary rollout for the enrichment pipeline, and the go/no-go criteria for each stage.
+Production Monitoring — Alert thresholds for every metric in Section 14.1, the Datadog/Sentry integration contracts, on-call runbook for each failure mode, and the database backup strategy.
+Documentation Requirements — API reference auto-generation from FastAPI OpenAPI spec, connector documentation template, company registry operation guide, and the engineering onboarding guide.
+Completion Checklist — 47-point production readiness checklist covering every system in Parts 1-4 that must pass before first real user traffic.

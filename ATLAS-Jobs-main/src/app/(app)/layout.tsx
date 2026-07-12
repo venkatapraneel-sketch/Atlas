@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
+import { BottomTabBar } from '@/components/nav/BottomTabBar'
 import { UserButton, useUser } from '@clerk/nextjs'
 import { useMutation } from '@/lib/convex-supabase-mock'
 import { api } from '../../../convex/_generated/api'
@@ -161,12 +162,12 @@ export default function DashboardLayout({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 relative">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-6 pt-10 pb-[calc(80px+env(safe-area-inset-bottom))] md:pb-10 relative">
         {children}
       </main>
 
       {/* Footer */}
-      <footer className="w-full border-t border-white/[0.04] bg-[#0c0c0c]/30 py-6 mt-auto">
+      <footer className="w-full border-t border-white/[0.04] bg-[#0c0c0c]/30 py-6 mt-auto pb-[calc(24px+env(safe-area-inset-bottom))] md:pb-6">
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-[10px] text-white/20 font-mono">
           <p>© {new Date().getFullYear()} ATLAS. All rights reserved.</p>
           <div className="flex items-center gap-4">
@@ -176,6 +177,10 @@ export default function DashboardLayout({
           </div>
         </div>
       </footer>
+
+      {/* Mobile Tab Bar */}
+      <BottomTabBar />
     </div>
+
   )
 }

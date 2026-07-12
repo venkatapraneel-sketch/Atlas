@@ -164,6 +164,23 @@ function ResultsPageContent() {
   const activeProfile = profile || draftProfile
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search)
+      if (urlParams.get('skipOnboarding') === 'true' || urlParams.get('skip') === 'true') {
+        localStorage.setItem('skipOnboarding', 'true')
+        sessionStorage.setItem('skipOnboarding', 'true')
+      }
+    }
+
+    const isBypassed =
+      (typeof window !== 'undefined') &&
+      (localStorage.getItem('skipOnboarding') === 'true' ||
+       sessionStorage.getItem('skipOnboarding') === 'true')
+
+    if (isBypassed) {
+      return
+    }
+
     if (profile === null && draftProfile === null && userId) {
       router.push('/onboarding')
     }
@@ -240,7 +257,7 @@ function ResultsPageContent() {
     if (activeTab === 'saved') {
       if (debouncedSearch) {
         const s = debouncedSearch.toLowerCase()
-        return savedJobsList.filter(j => 
+        return savedJobsList.filter((j: any) => 
           j.title.toLowerCase().includes(s) || 
           j.company.toLowerCase().includes(s)
         ).length

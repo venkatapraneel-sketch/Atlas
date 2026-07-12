@@ -144,6 +144,31 @@ export default defineSchema({
     experienceYearsRequired: v.optional(v.number()),
     educationRequired: v.optional(v.string()),
     sponsorsVisa: v.optional(v.boolean()),    // true=sponsors, false=no sponsor, null=unknown
+
+    // NEW fields
+    enriched: v.optional(v.boolean()),
+    intelligence: v.optional(v.object({
+      requiredSkills: v.array(v.string()),
+      preferredSkills: v.array(v.string()),
+      techStack: v.array(v.string()),
+      seniorityLevel: v.optional(v.string()),
+      experienceYearsMin: v.optional(v.number()),
+      experienceYearsMax: v.optional(v.number()),
+      educationRequired: v.optional(v.string()),
+      domain: v.optional(v.string()),
+      remotePolicy: v.optional(v.string()),
+      visaSponsorship: v.optional(v.boolean()),
+      employmentType: v.optional(v.string()),
+      salaryMin: v.optional(v.number()),
+      salaryMax: v.optional(v.number()),
+      salaryCurrency: v.optional(v.string()),
+    })),
+    enrichedAt: v.optional(v.number()),
+    enrichmentFailed: v.optional(v.boolean()),
+    archivedAt: v.optional(v.number()),
+    archiveReason: v.optional(v.string()),
+    companyCanonicalId: v.optional(v.string()),
+    dateCloses: v.optional(v.number()),
   })
   .index("by_externalId", ["externalId"])
   .index("by_active", ["active"])
@@ -151,7 +176,10 @@ export default defineSchema({
   .index("by_atsPlatform", ["atsPlatform"])
   .index("by_datePosted", ["datePosted"])
   .index("by_sponsorsVisa", ["sponsorsVisa"])
-  .index("by_canonicalGroupId", ["canonicalGroupId"]),
+  .index("by_canonicalGroupId", ["canonicalGroupId"])
+  .index("by_enriched", ["enriched"])
+  .index("by_active_enriched", ["active", "enriched"]),
+
 
   job_matches: defineTable({
     userId: v.id("users"),
@@ -230,11 +258,17 @@ export default defineSchema({
     jobVersion: v.optional(v.string()),
     processingTimeMs: v.optional(v.number()),
     cacheStatus: v.optional(v.string()),
+
+    // NEW fields
+    active: v.optional(v.boolean()),
+    deactivatedAt: v.optional(v.number()),
+    deactivationReason: v.optional(v.string()),
   })
   .index("by_userId", ["userId"])
   .index("by_jobId", ["jobId"])
   .index("by_userId_score", ["userId", "matchScore"])
   .index("by_userId_cache", ["userId", "profileVersion", "jobVersion", "algorithmVersion", "weightsVersion"]),
+
 
   saved_jobs: defineTable({
     userId: v.id("users"),
@@ -814,4 +848,198 @@ surroundingTextSpan: v.string(),
   .index("by_groupId", ["groupId"])
   .index("by_representativeJobId", ["representativeJobId"])
   .index("by_active", ["active"]),
+
+  ingestion_runs: defineTable({
+    cycleId: v.string(),
+    status: v.string(),
+    companiesProcessed: v.optional(v.number()),
+    jobsInserted: v.optional(v.number()),
+    jobsUpdated: v.optional(v.number()),
+    jobsSkipped: v.optional(v.number()),
+    errors: v.optional(v.number()),
+    sourceBreakdown: v.optional(v.array(v.object({
+      source: v.string(),
+      jobsInserted: v.number(),
+      companiesProcessed: v.number(),
+      errors: v.number(),
+    }))),
+    durationMs: v.optional(v.number()),
+    startedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    notes: v.optional(v.string()),
+  })
+  .index("by_startedAt", ["startedAt"])
+  .index("by_status", ["status"]),
+
+  source_health: defineTable({
+    sourceId: v.string(),
+    sourceType: v.string(),
+    sourceName: v.string(),
+    status: v.string(),
+    uptimePercent: v.optional(v.number()),
+    successRateLast100Calls: v.optional(v.number()),
+    averageLatencyMs: v.optional(v.number()),
+    lastCheckedAt: v.number(),
+    lastSuccessAt: v.optional(v.number()),
+    lastFailureAt: v.optional(v.number()),
+    lastFailureMessage: v.optional(v.string()),
+    consecutiveFailures: v.number(),
+    jobsDeliveredToday: v.number(),
+    jobsDeliveredLast7Days: v.number(),
+    jobsDeliveredLast30Days: v.number(),
+    dailyQuotaUsed: v.optional(v.number()),
+    dailyQuotaLimit: v.optional(v.number()),
+    quotaResetAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+  .index("by_sourceType", ["sourceType"])
+  .index("by_status", ["status"])
+  .index("by_sourceId", ["sourceId"]),
+
+  discovery_queue: defineTable({
+    source: v.string(),
+    sourceMetadata: v.optional(v.object({
+      batchName: v.optional(v.string()),
+      fundingRound: v.optional(v.string()),
+      fundingAmount: v.optional(v.number()),
+      fundingDate: v.optional(v.number()),
+      vcFirm: v.optional(v.string()),
+      notes: v.optional(v.string()), // Added mapping fallback
+    })),
+    candidateWebsite: v.string(),
+    candidateName: v.string(),
+    candidateCountry: v.optional(v.string()),
+    candidateIndustry: v.optional(v.array(v.string())),
+    status: v.string(),
+    validationResult: v.optional(v.object({
+      websiteAccessible: v.boolean(),
+      careersPageFound: v.boolean(),
+      careersPageUrl: v.optional(v.string()),
+      robotsTxtAllows: v.boolean(),
+      detectedAts: v.optional(v.string()),
+      atsSlug: v.optional(v.string()),
+      atsConfidence: v.optional(v.number()),
+      jobCount: v.optional(v.number()),
+      validatedAt: v.number(),
+      errorMessage: v.optional(v.string()),
+    })),
+    attemptCount: v.number(),
+    maxAttempts: v.number(),
+    queuedAt: v.number(),
+    processedAt: v.optional(v.number()),
+    promotedAt: v.optional(v.number()),
+    rejectionReason: v.optional(v.string()),
+    canonicalIdAfterPromotion: v.optional(v.string()),
+  })
+  .index("by_status", ["status"])
+  .index("by_queuedAt", ["queuedAt"])
+  .index("by_candidateWebsite", ["candidateWebsite"])
+  .index("by_source", ["source"]),
+
+  company_registry: defineTable({
+    canonicalId: v.string(),
+    canonicalName: v.string(),
+    displayName: v.string(),
+    legalName: v.optional(v.string()),
+    website: v.string(),
+    industry: v.array(v.string()),
+    companySize: v.string(),
+    fundingStage: v.optional(v.string()),
+    fundingTotal: v.optional(v.number()),
+    founded: v.optional(v.number()),
+    headquartersCountry: v.string(),
+    headquartersCity: v.optional(v.string()),
+    activeRegions: v.array(v.string()),
+    atsConnections: v.array(v.object({
+      platform: v.string(),
+      slug: v.optional(v.string()),
+      baseUrl: v.optional(v.string()),
+      region: v.string(),
+      isActive: v.boolean(),
+      confidence: v.number(),
+      lastVerifiedAt: v.optional(v.number()),
+      lastJobFetchAt: v.optional(v.number()),
+      lastJobCount: v.optional(v.number()),
+      consecutiveFailures: v.number(),
+      addedAt: v.number(),
+      addedBy: v.string(),
+    })),
+    crawlPriority: v.string(),
+    crawlPriorityReason: v.optional(v.string()),
+    nextCrawlAt: v.number(),
+    lastCrawlAt: v.optional(v.number()),
+    lastSuccessfulCrawlAt: v.optional(v.number()),
+    lastCrawlDurationMs: v.optional(v.number()),
+    averageCrawlDurationMs: v.optional(v.number()),
+    totalJobsEverFound: v.number(),
+    currentActiveJobs: v.number(),
+    jobsFoundLastCrawl: v.number(),
+    averageJobsPerCrawl: v.optional(v.number()),
+    hiringFrequency: v.optional(v.string()),
+    peakHiringMonths: v.optional(v.array(v.number())),
+    healthStatus: v.string(),
+    successRateLast30Days: v.optional(v.number()),
+    uptimeLast30Days: v.optional(v.number()),
+    lastHealthCheckAt: v.optional(v.number()),
+    qualityScore: v.optional(v.number()),
+    qualityScoreBreakdown: v.optional(v.object({
+      descriptionCompleteness: v.number(),
+      freshnessScore: v.number(),
+      brokenLinkRate: v.number(),
+      duplicateRate: v.number(),
+      salaryAvailability: v.number(),
+      locationCompleteness: v.number(),
+      computedAt: v.number(),
+    })),
+    compliance: v.object({
+      robotsTxtAllows: v.boolean(),
+      robotsTxtCheckedAt: v.optional(v.number()),
+      tosClassification: v.string(),
+      requiresAuth: v.boolean(),
+      apiKeyRequired: v.boolean(),
+      respectRateLimit: v.optional(v.number()),
+      dataLicense: v.optional(v.string()),
+      notes: v.optional(v.string()),
+    }),
+    discoverySource: v.string(),
+    discoveredAt: v.number(),
+    vcBackers: v.optional(v.array(v.string())),
+    acceleratorBatch: v.optional(v.string()),
+    atsMigrationHistory: v.optional(v.array(v.object({
+      fromPlatform: v.string(),
+      fromSlug: v.optional(v.string()),
+      toPlatform: v.string(),
+      toSlug: v.optional(v.string()),
+      detectedAt: v.number(),
+      confirmedAt: v.optional(v.number()),
+      jobsMigrated: v.optional(v.number()),
+    }))),
+    isActive: v.boolean(),
+    inactiveReason: v.optional(v.string()),
+    inactiveSince: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+  .index("by_canonicalId", ["canonicalId"])
+  .index("by_website", ["website"])
+  .index("by_nextCrawlAt", ["nextCrawlAt"])
+  .index("by_healthStatus", ["healthStatus"])
+  .index("by_crawlPriority", ["crawlPriority"])
+  .index("by_isActive", ["isActive"])
+  .index("by_headquartersCountry", ["headquartersCountry"]),
+
+  extension_contributions: defineTable({
+    contributionId: v.string(),
+    userId: v.id("users"),
+    sourcePlatform: v.string(),
+    jobExternalId: v.optional(v.string()),
+    creditsAwarded: v.number(),
+    isDuplicate: v.boolean(),
+    processedAt: v.optional(v.number()),
+    queuedAt: v.number(),
+  })
+  .index("by_userId", ["userId"])
+  .index("by_contributionId", ["contributionId"]),
 });
+
+

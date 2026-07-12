@@ -384,3 +384,26 @@ def test_generate_follow_up_endpoint():
             assert response.status_code == 200
             assert "subject" in response.json()
 
+def test_validate_tailored_bullet():
+    from app.career.resume_opt import validate_tailored_bullet
+    
+    # Baseline original bullet
+    original = "I interned at Stripe building React dashboards, reduced load times by 40%."
+    
+    # 1. Valid rephrase
+    valid_rephrase = "At Stripe, engineered React dashboards and optimized performance, cutting loading latency by 40%."
+    assert validate_tailored_bullet(original, valid_rephrase, ["React", "Python"]) is True
+    
+    # 2. Invalid rephrase due to fabricated numeric metric (40% -> 50%)
+    invalid_metric = "At Stripe, engineered React dashboards, reducing load times by 50%."
+    assert validate_tailored_bullet(original, invalid_metric, ["React", "Python"]) is False
+    
+    # 3. Invalid rephrase due to fabricated technology (Next.js is a known tech, not in original/skills)
+    invalid_tech = "At Stripe, designed React and Next.js dashboards, reducing load times by 40%."
+    assert validate_tailored_bullet(original, invalid_tech, ["React", "Python"]) is False
+    
+    # 4. Valid rephrase using a technology from candidate skills list (Docker is in candidate skills)
+    valid_tech_from_skills = "Deployed React dashboards at Stripe with 40% load time gains utilizing Docker."
+    assert validate_tailored_bullet(original, valid_tech_from_skills, ["React", "Docker"]) is True
+
+

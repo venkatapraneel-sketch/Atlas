@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Security
 from pydantic import BaseModel
 from typing import Optional, Any
 from app.utils.security import verify_token
+from app.utils.rate_limiter import RateLimiter
 from app.config import settings
 from app.resume.parser import parse_document
 from app.resume.extractor import extract_candidate_profile
@@ -12,6 +13,8 @@ from app.resume.extractor import extract_candidate_profile
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/resume", tags=["resume"])
+
+resume_rate_limiter = RateLimiter(limit=5, window=60, endpoint_name="resume_processing")
 
 class ProcessRequest(BaseModel):
     resumeId: str
@@ -113,7 +116,7 @@ def _build_profile_payload(profile_data: dict) -> dict:
 
     return payload
 
-@router.post("/process")
+@router.post("/process", dependencies=[Depends(resume_rate_limiter)])
 async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_token)):
     clerk_id = payload.get("sub")
     if not clerk_id:

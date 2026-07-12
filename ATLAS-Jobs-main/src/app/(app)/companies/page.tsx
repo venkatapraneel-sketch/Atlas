@@ -1,13 +1,52 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import Link from 'next/link'
 import { useQuery } from '@/lib/convex-supabase-mock'
+import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../../convex/_generated/api'
 import { 
   Search, SlidersHorizontal, Briefcase, Globe, Users, 
-  MapPin, Check, X, Building, Loader2, Sparkles, Award, Clock
+  MapPin, Check, X, Building, Loader2, Sparkles, Award, Clock,
+  ArrowLeft, ArrowRight
 } from 'lucide-react'
+
+function calculateMatchScore(profile: any, intel: any): number | null {
+  if (!profile || !intel) return null;
+  const skills = profile.skills;
+  const candidateSkills = new Set<string>();
+  if (Array.isArray(skills)) {
+    skills.forEach((cat: any) => {
+      if (Array.isArray(cat.skills)) {
+        cat.skills.forEach((s: any) => candidateSkills.add(String(s).toLowerCase().trim()));
+      }
+    });
+  }
+
+  const techStack = intel.technologyStack || intel.technology_stack;
+  if (!techStack) return null;
+
+  const companySkills = new Set<string>([
+    ...(techStack.languages || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.frameworks || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.cloudPlatforms || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.databases || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.developerTools || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.aiTechnologies || []).map((s: string) => s.toLowerCase().trim()),
+    ...(techStack.infrastructureTools || []).map((s: string) => s.toLowerCase().trim()),
+  ]);
+
+  if (companySkills.size === 0) return null;
+
+  let matchedCount = 0;
+  companySkills.forEach((skill) => {
+    if (candidateSkills.has(skill)) {
+      matchedCount++;
+    }
+  });
+
+  return Math.round((matchedCount / companySkills.size) * 100);
+}
 
 export default function CompaniesPage() {
   const [queryText, setQueryText] = useState('')
@@ -22,6 +61,19 @@ export default function CompaniesPage() {
   const [engineeringHiring, setEngineeringHiring] = useState<boolean | undefined>(undefined)
 
   const [showFilters, setShowFilters] = useState(true)
+
+  // Pagination states
+  const [currentPage, setCurrentPage] = useState(1)
+  const ITEMS_PER_PAGE = 10
+
+  // Reset page when filter criteria change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [
+    queryText, industry, technology, location, companySize,
+    publicPrivateStatus, remoteHiring, internshipHiring,
+    newGradHiring, engineeringHiring
+  ])
 
   // Retrieve searched companies from Convex
   const searchResults = useQuery(api.company_intelligence.search, {
@@ -40,10 +92,171 @@ export default function CompaniesPage() {
   // List unique industries and tech stack options from list of all companies
   const allCompanies = useQuery(api.company_intelligence.listAll)
 
+  const { userId } = useAuth()
+  const profile = useQuery(api.profiles.getDraft, { clerkId: userId || undefined })
+  const [sortBy, setSortBy] = useState<'match-desc' | 'match-asc' | 'openings-desc' | 'openings-asc'>('match-desc')
+
+  // Process search results with match scores and sorting
+  const processedResults = useMemo(() => {
+    if (!searchResults) return []
+    
+    const mapped = searchResults.map((item: any) => {
+      const score = calculateMatchScore(profile, item.intelligence)
+      return {
+        ...item,
+        matchScore: score
+      }
+    })
+
+    return [...mapped].sort((a: any, b: any) => {
+      if (sortBy === 'match-desc') {
+        const scoreA = a.matchScore ?? -1
+        const scoreB = b.matchScore ?? -1
+        if (scoreB !== scoreA) return scoreB - scoreA
+        return (b.intelligence?.activeOpenings ?? 0) - (a.intelligence?.activeOpenings ?? 0)
+      }
+      if (sortBy === 'match-asc') {
+        const scoreA = a.matchScore ?? 999
+        const scoreB = b.matchScore ?? 999
+        if (scoreB !== scoreA) return scoreA - scoreB
+        return (b.intelligence?.activeOpenings ?? 0) - (a.intelligence?.activeOpenings ?? 0)
+      }
+      if (sortBy === 'openings-desc') {
+        const openingsA = a.intelligence?.activeOpenings ?? 0
+        const openingsB = b.intelligence?.activeOpenings ?? 0
+        if (openingsB !== openingsA) return openingsB - openingsA
+        return (b.matchScore ?? -1) - (a.matchScore ?? -1)
+      }
+      if (sortBy === 'openings-asc') {
+        const openingsA = a.intelligence?.activeOpenings ?? 0
+        const openingsB = b.intelligence?.activeOpenings ?? 0
+        if (openingsB !== openingsA) return openingsA - openingsB
+        return (b.matchScore ?? -1) - (a.matchScore ?? -1)
+      }
+      return 0
+    })
+  }, [searchResults, profile, sortBy])
+
+  // Slice current companies page
+  const totalPages = useMemo(() => {
+    return Math.ceil(processedResults.length / ITEMS_PER_PAGE)
+  }, [processedResults])
+
+  const currentCompanies = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE
+    return processedResults.slice(start, start + ITEMS_PER_PAGE)
+  }, [processedResults, currentPage])
+
+  const renderPagination = () => {
+    if (processedResults.length === 0) return null
+
+    const maxVisiblePages = 5
+    let startPage = Math.max(1, currentPage - 2)
+    let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1)
+
+    if (endPage - startPage < maxVisiblePages - 1) {
+      startPage = Math.max(1, endPage - maxVisiblePages + 1)
+    }
+
+    return (
+      <div className="flex flex-col md:flex-row items-center justify-between gap-4 py-4 px-6 border border-white/[0.04] bg-white/[0.01] rounded-2xl backdrop-blur-md mt-6 w-full col-span-full">
+        <span className="text-xs text-white/35 font-mono">
+          Showing <span className="text-white/70 font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> to{" "}
+          <span className="text-white/70 font-semibold">{Math.min(currentPage * ITEMS_PER_PAGE, processedResults.length)}</span> of{" "}
+          <span className="text-white/70 font-semibold">{processedResults.length}</span> results
+        </span>
+
+        {/* Sort Selector Dropdown */}
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-white/30 font-mono uppercase whitespace-nowrap">Sort:</span>
+          <select
+            value={sortBy}
+            onChange={(e: any) => setSortBy(e.target.value)}
+            className="bg-[#0f0f0f] border border-white/[0.08] focus:border-[#5b73ff]/50 rounded-xl py-1.5 px-2.5 text-xs text-white/75 outline-none transition-all cursor-pointer"
+          >
+            <option value="match-desc" className="bg-[#0f0f0f]">Highest Match</option>
+            <option value="match-asc" className="bg-[#0f0f0f]">Lowest Match</option>
+            <option value="openings-desc" className="bg-[#0f0f0f]">Highest Openings</option>
+            <option value="openings-asc" className="bg-[#0f0f0f]">Lowest Openings</option>
+          </select>
+        </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            {startPage > 1 && (
+              <>
+                <button
+                  onClick={() => setCurrentPage(1)}
+                  className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                    currentPage === 1
+                      ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                      : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                  }`}
+                >
+                  1
+                </button>
+                {startPage > 2 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+              </>
+            )}
+
+            {Array.from({ length: endPage - startPage + 1 }).map((_, i) => {
+              const pageNum = startPage + i
+              return (
+                <button
+                  key={pageNum}
+                  onClick={() => setCurrentPage(pageNum)}
+                  className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                    currentPage === pageNum
+                      ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                      : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                  }`}
+                >
+                  {pageNum}
+                </button>
+              )
+            })}
+
+            {endPage < totalPages && (
+              <>
+                {endPage < totalPages - 1 && <span className="text-white/30 text-xs px-1 font-mono">...</span>}
+                <button
+                  onClick={() => setCurrentPage(totalPages)}
+                  className={`w-8 h-8 rounded-xl text-xs font-semibold font-mono transition-all cursor-pointer ${
+                    currentPage === totalPages
+                      ? "bg-[#5b73ff]/20 border border-[#5b73ff]/30 text-white font-bold"
+                      : "text-white/45 hover:text-white/80 border border-transparent hover:bg-white/[0.02]"
+                  }`}
+                >
+                  {totalPages}
+                </button>
+              </>
+            )}
+
+            <button
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="flex items-center justify-center w-8 h-8 rounded-xl border border-white/[0.05] text-white/50 hover:text-white/90 hover:bg-white/[0.03] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            >
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const uniqueIndustries = useMemo(() => {
     if (!allCompanies) return []
     const inds = new Set<string>()
-    allCompanies.forEach(item => {
+    allCompanies.forEach((item: any) => {
       const ind = item.intelligence?.industry || item.company.industry
       if (ind) inds.add(ind)
     })
@@ -53,12 +266,12 @@ export default function CompaniesPage() {
   const uniqueTechnologies = useMemo(() => {
     if (!allCompanies) return []
     const techs = new Set<string>()
-    allCompanies.forEach(item => {
+    allCompanies.forEach((item: any) => {
       const stack = item.intelligence?.technologyStack
       if (stack) {
-        stack.languages.forEach(t => techs.add(t))
-        stack.frameworks.forEach(t => techs.add(t))
-        stack.cloudPlatforms.forEach(t => techs.add(t))
+        stack.languages.forEach((t: string) => techs.add(t))
+        stack.frameworks.forEach((t: string) => techs.add(t))
+        stack.cloudPlatforms.forEach((t: string) => techs.add(t))
       }
     })
     return Array.from(techs).sort()
@@ -309,142 +522,161 @@ export default function CompaniesPage() {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {searchResults.map((item) => {
-                const comp = item.company
-                const intel = item.intelligence
-                const companyName = intel?.canonicalName || comp.name
-                
-                // Tech list combination
-                const techs = intel ? (
-                  intel.technologyStack.languages.concat(intel.technologyStack.frameworks)
-                ) : []
+            <div className="space-y-6">
+              {renderPagination()}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {currentCompanies.map((item: any) => {
+                  const comp = item.company
+                  const intel = item.intelligence
+                  const companyName = intel?.canonicalName || comp.name
+                  
+                  // Tech list combination
+                  const techs = intel ? (
+                    intel.technologyStack.languages.concat(intel.technologyStack.frameworks)
+                  ) : []
 
-                return (
-                  <div 
-                    key={comp._id}
-                    className="relative bg-gradient-to-br from-[#0f0f0f] to-[#0a0a0a] border border-white/[0.06] hover:border-[#5b73ff]/30 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 overflow-hidden group"
-                  >
-                    {/* Ambient light glow on card hover */}
-                    <div className="absolute inset-0 bg-gradient-to-br from-[#5b73ff]/[0.01] to-transparent pointer-events-none" />
+                  return (
+                    <div 
+                      key={comp._id}
+                      className="relative bg-gradient-to-br from-[#0f0f0f] to-[#0a0a0a] border border-white/[0.06] hover:border-[#5b73ff]/30 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 overflow-hidden group"
+                    >
+                      {/* Ambient light glow on card hover */}
+                      <div className="absolute inset-0 bg-gradient-to-br from-[#5b73ff]/[0.01] to-transparent pointer-events-none" />
 
-                    <div className="space-y-4">
-                      {/* Logo and title */}
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-xl bg-white/[0.02] border border-white/[0.08] flex items-center justify-center font-display font-black text-lg text-white/70 group-hover:text-white transition-all overflow-hidden relative">
-                          {comp.logoUrl || intel?.logo ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img 
-                              src={comp.logoUrl || intel?.logo || ''} 
-                              alt={`${companyName} Logo`}
-                              className="w-full h-full object-contain p-1"
-                            />
-                          ) : (
-                            companyName.substring(0, 2).toUpperCase()
-                          )}
-                        </div>
-                        <div>
-                          <h3 className="font-semibold text-white text-base leading-tight group-hover:text-[#5b73ff] transition-all">
-                            {companyName}
-                          </h3>
-                          <p className="text-xs text-white/40 font-mono mt-0.5">
-                            {intel?.industry || comp.industry || 'Technology'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Bio */}
-                      <p className="text-xs text-white/60 leading-relaxed font-light line-clamp-2 h-8">
-                        {intel?.description || comp.description || `${companyName} corporate profile details currently loading. Review listings for stack metrics.`}
-                      </p>
-
-                      {/* Locations and Size */}
-                      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[10px] font-mono text-white/35">
-                        <span className="flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-white/20" />
-                          {intel?.headquarters || 'United States'}
-                        </span>
-                        {intel?.companySize && (
-                          <span className="flex items-center gap-1">
-                            <Users className="w-3.5 h-3.5 text-white/20" />
-                            {intel.companySize}
-                          </span>
-                        )}
-                        {intel?.foundedYear && (
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-white/20" />
-                            Est. {intel.foundedYear}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Targets */}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {intel?.remoteHiring && (
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/25">
-                            Remote Openings
-                          </span>
-                        )}
-                        {intel?.internshipHiring && (
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-[#5b73ff] bg-[#5b73ff]/10 border border-[#5b73ff]/25">
-                            Internships
-                          </span>
-                        )}
-                        {intel?.newGradHiring && (
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-amber-500 bg-amber-500/10 border border-amber-500/25">
-                            New Grad
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Tech stack */}
-                      {techs.length > 0 && (
-                        <div className="space-y-1.5 pt-1">
-                          <p className="text-[9px] font-mono text-white/20 uppercase tracking-wider">Verified Tech Stack</p>
-                          <div className="flex flex-wrap gap-1">
-                            {techs.slice(0, 5).map((tech, idx) => (
-                              <span 
-                                key={idx}
-                                className="px-2 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-[9px] font-mono text-white/60"
-                              >
-                                {tech}
-                              </span>
-                            ))}
-                            {techs.length > 5 && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#5b73ff]/5 text-[9px] font-mono text-[#5b73ff] font-semibold">
-                                +{techs.length - 5} More
-                              </span>
+                      <div className="space-y-4">
+                        {/* Logo and title */}
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-xl bg-white/[0.02] border border-white/[0.08] flex items-center justify-center font-display font-black text-lg text-white/70 group-hover:text-white transition-all overflow-hidden relative">
+                            {comp.logoUrl || intel?.logo ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img 
+                                src={comp.logoUrl || intel?.logo || ''} 
+                                alt={`${companyName} Logo`}
+                                className="w-full h-full object-contain p-1"
+                                onError={(e) => {
+                                  // On load failure, hide img and show initials behind it
+                                  const target = e.currentTarget as HTMLImageElement;
+                                  target.style.display = 'none';
+                                  const parent = target.parentElement;
+                                  if (parent && !parent.querySelector('.logo-fallback')) {
+                                    const span = document.createElement('span');
+                                    span.className = 'logo-fallback font-display font-black text-lg text-white/70';
+                                    span.textContent = companyName.substring(0, 2).toUpperCase();
+                                    parent.appendChild(span);
+                                  }
+                                }}
+                              />
+                            ) : (
+                              companyName.substring(0, 2).toUpperCase()
                             )}
                           </div>
-                        </div>
-                      )}
-                    </div>
 
-                    {/* Footer scores and link */}
-                    <div className="mt-5 pt-4 border-t border-white/[0.05] flex items-center justify-between gap-4">
-                      {/* Active openings & score */}
-                      <div className="flex items-center gap-4 text-xs font-mono">
-                        <span className="text-white/35">
-                          Openings: <strong className="text-white">{intel?.activeOpenings ?? 0}</strong>
-                        </span>
-                        {intel?.analytics?.hiringScore && (
-                          <span className="flex items-center gap-1 text-[#00c781] font-semibold">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            Score: {intel.analytics.hiringScore.score.toFixed(0)}%
+                          <div>
+                            <h3 className="font-semibold text-white text-base leading-tight group-hover:text-[#5b73ff] transition-all">
+                              {companyName}
+                            </h3>
+                            <p className="text-xs text-white/40 font-mono mt-0.5">
+                              {intel?.industry || comp.industry || 'Technology'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Bio */}
+                        <p className="text-xs text-white/60 leading-relaxed font-light line-clamp-2 h-8">
+                          {intel?.description || comp.description || `${companyName} corporate profile details currently loading. Review listings for stack metrics.`}
+                        </p>
+
+                        {/* Locations and Size */}
+                        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[10px] font-mono text-white/35">
+                          <span className="flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-white/20" />
+                            {intel?.headquarters || 'United States'}
                           </span>
+                          {intel?.companySize && (
+                            <span className="flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5 text-white/20" />
+                              {intel.companySize}
+                            </span>
+                          )}
+                          {intel?.foundedYear && (
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-white/20" />
+                              Est. {intel.foundedYear}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Targets */}
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {intel?.remoteHiring && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-[#00c781] bg-[#00c781]/10 border border-[#00c781]/25">
+                              Remote Openings
+                            </span>
+                          )}
+                          {intel?.internshipHiring && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-[#5b73ff] bg-[#5b73ff]/10 border border-[#5b73ff]/25">
+                              Internships
+                            </span>
+                          )}
+                          {intel?.newGradHiring && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold text-amber-500 bg-amber-500/10 border border-amber-500/25">
+                              New Grad
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Tech stack */}
+                        {techs.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            <p className="text-[9px] font-mono text-white/20 uppercase tracking-wider">Verified Tech Stack</p>
+                            <div className="flex flex-wrap gap-1">
+                              {techs.slice(0, 5).map((tech: string, idx: number) => (
+                                <span 
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-[9px] font-mono text-white/60"
+                                >
+                                  {tech}
+                                </span>
+                              ))}
+                              {techs.length > 5 && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#5b73ff]/5 text-[9px] font-mono text-[#5b73ff] font-semibold">
+                                  +{techs.length - 5} More
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
 
-                      <Link
-                        href={`/company/${comp._id}`}
-                        className="flex items-center gap-1.5 text-xs font-semibold text-white bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:border-white/20 rounded-xl px-3.5 py-2 transition-all font-sans"
-                      >
-                        Workspace
-                      </Link>
+                      {/* Footer scores and link */}
+                      <div className="mt-5 pt-4 border-t border-white/[0.05] flex items-center justify-between gap-4">
+                        {/* Active openings & score */}
+                        <div className="flex items-center gap-4 text-xs font-mono">
+                          <span className="text-white/35">
+                            Openings: <strong className="text-white">{intel?.activeOpenings ?? 0}</strong>
+                          </span>
+                          {item.matchScore !== null ? (
+                            <span className="flex items-center gap-1 text-[#00c781] font-semibold">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              Score: {item.matchScore}%
+                            </span>
+                          ) : (
+                            <span className="text-white/30 italic">No Match Data</span>
+                          )}
+                        </div>
+
+                        <Link
+                          href={`/company/${comp._id}`}
+                          className="flex items-center gap-1.5 text-xs font-semibold text-white bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:border-white/20 rounded-xl px-3.5 py-2 transition-all font-sans"
+                        >
+                          Workspace
+                        </Link>
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
+              {renderPagination()}
             </div>
           )}
         </div>

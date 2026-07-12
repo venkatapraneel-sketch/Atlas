@@ -119,3 +119,54 @@ class ATSConnector(ABC):
         Returns True if this connector supports fetching only new/changed jobs.
         """
         pass
+
+
+@dataclass
+class NormalizedJob:
+    external_id: str
+    title: str
+    company_canonical_id: str
+    url: str
+    source: str
+    location_raw: str
+    location_city: Optional[str] = None
+    location_country: Optional[str] = None
+    is_remote: bool = False
+    description_raw: str = ""
+    description_language: Optional[str] = None
+    employment_type: Optional[str] = "full_time"
+    date_posted: Optional[float] = None
+    date_closes: Optional[float] = None
+    salary_min: Optional[float] = None
+    salary_max: Optional[float] = None
+    salary_currency: Optional[str] = None
+    has_full_description: bool = False
+    description_word_count: int = 0
+    requires_translation: bool = False
+    requires_lm_extraction: bool = True
+    is_duplicate_candidate: bool = False
+    url_status: Optional[str] = "active"
+
+    @classmethod
+    def from_dict(cls, data: dict, company_canonical_id: str = "") -> "NormalizedJob":
+        """Factory to build from connector normalize dict output."""
+        return cls(
+            external_id=data.get("externalId", ""),
+            title=data.get("title", ""),
+            company_canonical_id=company_canonical_id or data.get("company", ""),
+            url=data.get("url", ""),
+            source=data.get("source", ""),
+            location_raw=data.get("location", ""),
+            location_city=data.get("locationCity"),
+            location_country=data.get("country"),
+            is_remote=data.get("remoteStatus") == "remote",
+            description_raw=data.get("description", ""),
+            description_language=data.get("descriptionLanguage"),
+            employment_type=data.get("employmentType"),
+            date_posted=data.get("datePosted"),
+            salary_min=data.get("salary_min"),
+            salary_max=data.get("salary_max"),
+            salary_currency=data.get("salary_currency"),
+            requires_translation=data.get("requires_translation", False),
+        )
+

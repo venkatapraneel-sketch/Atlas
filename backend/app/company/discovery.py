@@ -261,141 +261,21 @@ async def discover_all_sources() -> List[Dict[str, Any]]:
 async def detect_ats_platform(website: str, company_name: str) -> tuple[Optional[str], Optional[str], float, Optional[str]]:
     """
     Probes the company website, searches for careers page, and extracts ATS details.
+    Uses the advanced ATSDetector for high-fidelity detection.
     Returns: (ats_platform, ats_slug, confidence, careers_url)
     """
+    from app.discovery.ats_detector import ATSDetector
     if not website:
         return None, None, 0.0, None
 
-    url = website
-    if not url.startswith("http"):
-        url = "https://" + url
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    }
-
     try:
-        async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=10.0) as client:
-            r = await client.get(url)
-            if r.status_code != 200:
-                if url.startswith("https://"):
-                    url = url.replace("https://", "http://")
-                    r = await client.get(url)
-
-            if r.status_code != 200:
-                return None, None, 0.0, None
-
-            html = r.text
-            careers_url = None
-            paths = ["/careers", "/jobs", "/work-with-us", "/join", "/about", "/join-us"]
-            
-            hrefs = re.findall(r'href=["\']([^"\']+)["\']', html)
-            
-            # Check for direct ATS links in home page
-            for href in hrefs:
-                gh_match = re.search(r'boards\.greenhouse\.io/([^/?\'" >]+)', href)
-                if gh_match:
-                    return "greenhouse", gh_match.group(1), 1.0, href
-                
-                lever_match = re.search(r'jobs\.lever\.co/([^/?\'" >]+)', href)
-                if lever_match:
-                    return "lever", lever_match.group(1), 1.0, href
-                
-                ashby_match = re.search(r'jobs\.ashbyhq\.com/([^/?\'" >]+)|ashbyhq\.com/([^/?\'" >]+)', href)
-                if ashby_match:
-                    slug = ashby_match.group(1) or ashby_match.group(2)
-                    return "ashby", slug, 1.0, href
-
-                db_match = re.search(r'([^/?\'" >]+)\.darwinbox\.in', href)
-                if db_match:
-                    return "darwinbox", db_match.group(1), 1.0, href
-                
-                sr_match = re.search(r'smartrecruiters\.com/([^/?\'" >]+)', href)
-                if sr_match:
-                    return "smartrecruiters", sr_match.group(1), 1.0, href
-
-            # Look for career page links
-            for href in hrefs:
-                if any(p in href.lower() for p in paths) or "career" in href.lower() or "job" in href.lower():
-                    if href.startswith("/"):
-                        from urllib.parse import urljoin
-                        careers_url = urljoin(url, href)
-                    elif href.startswith("http"):
-                        careers_url = href
-                    else:
-                        from urllib.parse import urljoin
-                        careers_url = urljoin(url, "/" + href)
-                    break
-
-            if not careers_url:
-                for p in paths:
-                    from urllib.parse import urljoin
-                    test_url = urljoin(url, p)
-                    try:
-                        tr = await client.get(test_url, timeout=5.0)
-                        if tr.status_code == 200:
-                            careers_url = test_url
-                            html = tr.text
-                            break
-                    except Exception:
-                        pass
-
-            if careers_url and not html:
-                try:
-                    tr = await client.get(careers_url, timeout=10.0)
-                    if tr.status_code == 200:
-                        html = tr.text
-                except Exception:
-                    pass
-
-            if html:
-                gh_match = re.search(r'boards\.greenhouse\.io/([^/?\'" >]+)', html)
-                if gh_match:
-                    return "greenhouse", gh_match.group(1), 0.9, careers_url
-                
-                lever_match = re.search(r'jobs\.lever\.co/([^/?\'" >]+)', html)
-                if lever_match:
-                    return "lever", lever_match.group(1), 0.9, careers_url
-                
-                ashby_match = re.search(r'jobs\.ashbyhq\.com/([^/?\'" >]+)|ashbyhq\.com/([^/?\'" >]+)', html)
-                if ashby_match:
-                    slug = ashby_match.group(1) or ashby_match.group(2)
-                    return "ashby", slug, 0.9, careers_url
-
-                db_match = re.search(r'([^/?\'" >]+)\.darwinbox\.in', html)
-                if db_match:
-                    return "darwinbox", db_match.group(1), 0.9, careers_url
-
-                sr_match = re.search(r'smartrecruiters\.com/([^/?\'" >]+)', html)
-                if sr_match:
-                    return "smartrecruiters", sr_match.group(1), 0.9, careers_url
-
-            # Try optimistic fallback with company name slug
-            clean_name = company_name.lower().replace(" ", "").replace("-", "")
-            try:
-                gh_url = f"https://boards-api.greenhouse.io/v1/boards/{clean_name}/jobs"
-                gh_r = await client.get(gh_url, timeout=5.0)
-                if gh_r.status_code == 200:
-                    return "greenhouse", clean_name, 0.8, careers_url or url
-            except Exception:
-                pass
-
-            try:
-                lever_url = f"https://api.lever.co/v0/postings/{clean_name}?limit=1"
-                lever_r = await client.get(lever_url, timeout=5.0)
-                if lever_r.status_code == 200:
-                    return "lever", clean_name, 0.8, careers_url or url
-            except Exception:
-                pass
-
-            return "custom_api", clean_name, 0.3, careers_url or url
-
+        detector = ATSDetector()
+        res = await detector.detect(website, company_name)
+        return res.platform, res.slug, res.confidence, res.ats_url
     except Exception as e:
-        logger.debug(f"ATS detection failed for {website}: {e}")
+        logger.error(f"Error using advanced ATSDetector for {website}: {e}")
         clean_name = company_name.lower().replace(" ", "").replace("-", "")
-        return "custom_api", clean_name, 0.2, url
-
-    return "custom_api", company_name.lower().replace(" ", "").replace("-", ""), 0.2, url
+        return "custom_api", clean_name, 0.2, website
 
 async def validate_and_promote_queue() -> Dict[str, Any]:
     """

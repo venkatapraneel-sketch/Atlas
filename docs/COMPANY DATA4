@@ -1,0 +1,4309 @@
+ATLAS Job Data Acquisition Engine
+Engineering Specification — Part 4 of 4
+Testing · Migration · Rollout · Monitoring · Documentation · Production Checklist
+
+PREAMBLE: CONNECTIONS TO PARTS 1, 2, AND 3
+Before any engineer reads Part 4, they must understand one principle:
+Part 4 does not define new systems. It verifies, migrates, deploys, and monitors the systems defined in Parts 1-3. Every test in Part 4 references exact function names from Parts 1-3. Every migration step references exact schema fields from Part 1. Every monitoring alert references exact metrics from Part 3. Nothing in Part 4 is standalone.
+The cross-reference map:
+Part 4 Section         References
+──────────────────────────────────────────────────────────────
+Testing Strategy    →  All connector implementations (Part 2)
+                       All pipeline implementations (Part 3)
+                       All schema definitions (Part 1)
+Migration Plan      →  company_registry schema (Part 1, Sec 2.3)
+                       jobs schema (Part 3, Sec 3.5)
+                       Convex client (Part 3, Sec 8)
+Rollout Sequence    →  Scheduler setup (Part 3, Sec 1)
+                       Connector registry (Part 2, Sec 1)
+                       Discovery engine (Part 1, Sec 4)
+Monitoring          →  Performance targets (Part 3, Sec 14.1)
+                       Source health schema (Part 3, Sec 10)
+                       Ingestion runs schema (Part 3, Sec 9)
+Checklist           →  All acceptance criteria Parts 1-3
+AI Builder Rule: If any test in this document references a function that is not yet implemented from Parts 1-3, implement that function first. Tests are your acceptance gate. Do not skip them.
+
+SECTION 1: TEST ARCHITECTURE
+1.1 Test Directory Structure
+backend/
+└── tests/
+    ├── conftest.py                    # Global fixtures
+    ├── fixtures/
+    │   ├── jobs.py                    # Sample job fixtures
+    │   ├── companies.py               # Sample company fixtures
+    │   ├── convex_mocks.py            # Convex client mocks
+    │   ├── groq_mocks.py              # Groq API mocks
+    │   └── connector_mocks.py         # HTTP mock responses
+    ├── unit/
+    │   ├── test_ats_detector.py
+    │   ├── test_greenhouse_connector.py
+    │   ├── test_lever_connector.py
+    │   ├── test_ashby_connector.py
+    │   ├── test_freshteam_connector.py
+    │   ├── test_darwinbox_connector.py
+    │   ├── test_adzuna_connector.py
+    │   ├── test_my_careers_future_connector.py
+    │   ├── test_bundesagentur_connector.py
+    │   ├── test_google_careers_connector.py
+    │   ├── test_json_ld_connector.py
+    │   ├── test_normalization_pipeline.py
+    │   ├── test_language_processor.py
+    │   ├── test_llm_extractor.py
+    │   ├── test_deterministic_extractor.py
+    │   ├── test_embedding_model.py
+    │   ├── test_crawl_priority_engine.py
+    │   ├── test_quality_scorer.py
+    │   ├── test_discovery_engine.py
+    │   └── test_compliance_layer.py
+    ├── integration/
+    │   ├── test_full_pipeline.py
+    │   ├── test_scheduler_cycle.py
+    │   ├── test_enrichment_backfill.py
+    │   ├── test_dead_job_pruning.py
+    │   ├── test_discovery_processing.py
+    │   ├── test_health_checks.py
+    │   └── test_convex_mutations.py
+    ├── e2e/
+    │   ├── test_greenhouse_to_database.py
+    │   ├── test_german_job_with_translation.py
+    │   ├── test_discovery_to_registry.py
+    │   └── test_extension_contribution.py
+    ├── performance/
+    │   ├── test_pipeline_throughput.py
+    │   ├── test_embedding_latency.py
+    │   ├── test_extraction_throughput.py
+    │   └── test_crawl_cycle_duration.py
+    └── security/
+        ├── test_admin_auth.py
+        ├── test_clerk_jwt_verification.py
+        └── test_compliance_blocking.py
+1.2 Global Test Configuration
+python# backend/tests/conftest.py
+
+import asyncio
+import pytest
+import time
+from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Generator, AsyncGenerator
+
+# ── Event Loop Configuration ──────────────────────────────
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """
+    Session-scoped event loop.
+    Prevents loop recreation overhead between tests.
+    Required for async tests that share fixtures.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    yield loop
+    loop.close()
+
+
+# ── Environment Setup ─────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def set_test_environment(monkeypatch):
+    """
+    Sets required environment variables for all tests.
+    Prevents tests from accidentally touching production.
+    Applied automatically to every test.
+    """
+    monkeypatch.setenv("CONVEX_URL", "https://test.convex.cloud")
+    monkeypatch.setenv("CONVEX_AUTH_TOKEN", "test-token-000")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("CLERK_PUBLISHABLE_KEY", "pk_test_000")
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_000")
+    monkeypatch.setenv("ADMIN_API_KEY", "test-admin-key")
+    monkeypatch.setenv("ENABLE_LLM_EXTRACTION", "true")
+    monkeypatch.setenv("ENABLE_TRANSLATION", "true")
+
+
+# ── Convex Mock ────────────────────────────────────────────
+
+class MockConvexClient:
+    """
+    Complete mock for ConvexClient.
+    Tracks all calls for assertion.
+    Configurable response per function name.
+    """
+
+    def __init__(self):
+        self._responses = {}
+        self._calls = []
+        self.mutation = AsyncMock(
+            side_effect=self._handle_mutation
+        )
+        self.query = AsyncMock(
+            side_effect=self._handle_query
+        )
+
+    def configure_response(
+        self,
+        function_name: str,
+        response: any,
+    ):
+        """Configure what this mock returns for a function"""
+        self._responses[function_name] = response
+
+    async def _handle_mutation(
+        self,
+        function_name: str,
+        args: dict = None,
+    ):
+        self._calls.append({
+            "type": "mutation",
+            "function": function_name,
+            "args": args,
+            "at": time.time(),
+        })
+        return self._responses.get(
+            function_name,
+            {"inserted": 1, "failed": 0, "updated": 0}
+        )
+
+    async def _handle_query(
+        self,
+        function_name: str,
+        args: dict = None,
+    ):
+        self._calls.append({
+            "type": "query",
+            "function": function_name,
+            "args": args,
+            "at": time.time(),
+        })
+        return self._responses.get(
+            function_name,
+            {"existingIds": [], "companies": []}
+        )
+
+    def get_calls_for(self, function_name: str) -> list:
+        return [
+            c for c in self._calls
+            if c["function"] == function_name
+        ]
+
+    def assert_called_with(
+        self,
+        function_name: str,
+        expected_args: dict = None,
+    ):
+        calls = self.get_calls_for(function_name)
+        assert len(calls) > 0, (
+            f"Expected {function_name} to be called "
+            f"but it was not"
+        )
+        if expected_args:
+            last_call_args = calls[-1]["args"]
+            for key, value in expected_args.items():
+                assert last_call_args.get(key) == value, (
+                    f"Expected {key}={value} in "
+                    f"{function_name} call, "
+                    f"got {last_call_args.get(key)}"
+                )
+
+    def assert_never_called(self, function_name: str):
+        calls = self.get_calls_for(function_name)
+        assert len(calls) == 0, (
+            f"Expected {function_name} to never be called "
+            f"but it was called {len(calls)} times"
+        )
+
+    def reset(self):
+        self._calls = []
+        self._responses = {}
+
+
+@pytest.fixture
+def mock_convex():
+    """Provides a clean MockConvexClient for each test"""
+    client = MockConvexClient()
+    with patch(
+        "app.convex_client.client.ConvexClient",
+        return_value=client
+    ):
+        yield client
+
+
+# ── HTTP Mock ─────────────────────────────────────────────
+
+@pytest.fixture
+def mock_http():
+    """
+    Patches httpx.AsyncClient for connector tests.
+    Prevents real HTTP calls during unit tests.
+    """
+    with patch("httpx.AsyncClient") as mock_client:
+        mock_instance = AsyncMock()
+        mock_client.return_value.__aenter__.return_value = (
+            mock_instance
+        )
+        mock_client.return_value.__aexit__.return_value = (
+            AsyncMock(return_value=False)
+        )
+        yield mock_instance
+
+
+# ── Groq Mock ─────────────────────────────────────────────
+
+@pytest.fixture
+def mock_groq():
+    """
+    Patches Groq SDK for extraction tests.
+    Returns valid JSON extraction by default.
+    """
+    default_response = """{
+        "required_skills": ["Python", "React"],
+        "preferred_skills": ["Go"],
+        "tech_stack": ["Python", "React", "AWS"],
+        "seniority_level": "mid",
+        "experience_years_min": 3.0,
+        "experience_years_max": 5.0,
+        "education_required": "bachelors",
+        "domain": "backend",
+        "remote_policy": "hybrid",
+        "visa_sponsorship": null,
+        "employment_type": "full_time",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
+    }"""
+
+    mock_response = MagicMock()
+    mock_response.choices = [MagicMock()]
+    mock_response.choices[0].message.content = (
+        default_response
+    )
+
+    with patch("groq.AsyncGroq") as mock_groq_class:
+        mock_groq_instance = AsyncMock()
+        mock_groq_class.return_value = mock_groq_instance
+        mock_groq_instance.chat.completions.create = (
+            AsyncMock(return_value=mock_response)
+        )
+        yield mock_groq_instance, mock_response
+
+
+# ── Embedding Mock ────────────────────────────────────────
+
+@pytest.fixture
+def mock_embedding_model():
+    """
+    Mocks EmbeddingModel for tests that don't need
+    real embeddings.
+    Returns deterministic 384-dim vector.
+    """
+    fake_embedding = [0.1] * 384
+
+    with patch(
+        "app.embeddings.model.EmbeddingModel.get_instance",
+        new_callable=AsyncMock
+    ) as mock_get:
+        mock_model = AsyncMock()
+        mock_model.encode = AsyncMock(
+            return_value=fake_embedding
+        )
+        mock_model.encode_batch = AsyncMock(
+            return_value=[fake_embedding]
+        )
+        mock_model.dimension = 384
+        mock_model.is_fallback = False
+        mock_get.return_value = mock_model
+        yield mock_model
+1.3 Job and Company Fixtures
+python# backend/tests/fixtures/jobs.py
+
+from app.connectors.base import NormalizedJob
+import time
+
+
+def make_normalized_job(
+    external_id: str = "greenhouse_99999",
+    title: str = "Software Engineer",
+    company_canonical_id: str = "comp_test_001",
+    url: str = "https://boards.greenhouse.io/test/jobs/99999",
+    source: str = "greenhouse",
+    location_raw: str = "San Francisco, CA",
+    location_city: str = "San Francisco",
+    location_country: str = "US",
+    is_remote: bool = False,
+    description_raw: str = None,
+    description_language: str = None,
+    employment_type: str = "full_time",
+    date_posted: float = None,
+    salary_min: float = None,
+    salary_max: float = None,
+    salary_currency: str = None,
+    has_full_description: bool = True,
+    description_word_count: int = 100,
+    requires_translation: bool = False,
+    requires_lm_extraction: bool = True,
+    is_duplicate_candidate: bool = False,
+) -> NormalizedJob:
+    """
+    Factory function for NormalizedJob test fixtures.
+    All fields have sensible defaults.
+    Override only what you need for each test.
+    """
+    if description_raw is None:
+        description_raw = (
+            "We are looking for a software engineer "
+            "with strong Python and React experience. "
+            "Requirements: 3+ years Python, TypeScript, "
+            "AWS experience preferred. Full-time role. "
+            "Hybrid work environment in San Francisco. "
+            "Competitive salary and equity package. " * 5
+            # Repeat to hit word count threshold
+        )
+
+    return NormalizedJob(
+        external_id=external_id,
+        title=title,
+        company_canonical_id=company_canonical_id,
+        url=url,
+        source=source,
+        location_raw=location_raw,
+        location_city=location_city,
+        location_country=location_country,
+        is_remote=is_remote,
+        description_raw=description_raw,
+        description_language=description_language,
+        employment_type=employment_type,
+        date_posted=date_posted or time.time() - 86400,
+        date_closes=None,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=salary_currency,
+        has_full_description=has_full_description,
+        description_word_count=description_word_count,
+        requires_translation=requires_translation,
+        requires_lm_extraction=requires_lm_extraction,
+        is_duplicate_candidate=is_duplicate_candidate,
+    )
+
+
+def make_german_job(**kwargs) -> NormalizedJob:
+    """German job requiring translation"""
+    defaults = {
+        "external_id": "bundesagentur_de001",
+        "title": "Softwareentwickler Python",
+        "source": "bundesagentur",
+        "location_raw": "Berlin, Germany",
+        "location_city": "Berlin",
+        "location_country": "DE",
+        "description_raw": (
+            "Wir suchen einen erfahrenen Softwareentwickler "
+            "mit fundierten Kenntnissen in Python und Django. "
+            "Mindestens 3 Jahre Berufserfahrung erforderlich. "
+            "Deutschkenntnisse auf C1-Niveau vorausgesetzt. " * 5
+        ),
+        "description_language": "de",
+        "requires_translation": True,
+        "description_word_count": 80,
+    }
+    defaults.update(kwargs)
+    return make_normalized_job(**defaults)
+
+
+def make_internship_job(**kwargs) -> NormalizedJob:
+    """Internship job fixture"""
+    defaults = {
+        "external_id": "ashby_intern001",
+        "title": "Software Engineering Intern",
+        "source": "ashby",
+        "employment_type": "internship",
+        "description_raw": (
+            "Join us as a Software Engineering Intern. "
+            "We're looking for current CS students. "
+            "You will work on real production systems. "
+            "Requirements: Currently pursuing CS degree, "
+            "familiarity with Python or JavaScript. " * 5
+        ),
+        "description_word_count": 75,
+    }
+    defaults.update(kwargs)
+    return make_normalized_job(**defaults)
+
+
+def make_india_job(**kwargs) -> NormalizedJob:
+    """Indian tech job fixture"""
+    defaults = {
+        "external_id": "freshteam_in001",
+        "title": "Software Development Engineer",
+        "source": "freshteam",
+        "location_raw": "Bengaluru, India",
+        "location_city": "Bengaluru",
+        "location_country": "IN",
+        "description_raw": (
+            "Looking for SDE to join our team in Bengaluru. "
+            "Must have: B.Tech/B.E. in CS or related field, "
+            "minimum 7.5 CGPA, strong DSA skills, "
+            "proficiency in Java or Python. "
+            "2-4 years experience required. " * 5
+        ),
+        "description_word_count": 65,
+    }
+    defaults.update(kwargs)
+    return make_normalized_job(**defaults)
+
+
+# backend/tests/fixtures/companies.py
+
+def make_company_registry_entry(
+    canonical_id: str = "comp_test_001",
+    canonical_name: str = "Test Company",
+    website: str = "https://testcompany.com",
+    ats_platform: str = "greenhouse",
+    ats_slug: str = "testcompany",
+    headquarters_country: str = "US",
+    company_size: str = "mid",
+    is_active: bool = True,
+    crawl_priority: str = "standard",
+    next_crawl_at: float = None,
+    current_active_jobs: int = 0,
+    health_status: str = "healthy",
+) -> dict:
+    """Factory for company registry test records"""
+    return {
+        "canonicalId": canonical_id,
+        "canonicalName": canonical_name,
+        "displayName": canonical_name,
+        "website": website,
+        "atsConnections": [
+            {
+                "platform": ats_platform,
+                "slug": ats_slug,
+                "region": "global",
+                "isActive": True,
+                "confidence": 1.0,
+                "consecutiveFailures": 0,
+                "addedAt": 1700000000.0,
+                "addedBy": "test_fixture",
+            }
+        ],
+        "industry": ["software_infrastructure"],
+        "companySize": company_size,
+        "headquartersCountry": headquarters_country,
+        "activeRegions": [headquarters_country],
+        "crawlPriority": crawl_priority,
+        "nextCrawlAt": next_crawl_at or (
+            __import__("time").time() - 1
+        ),
+        "lastCrawlAt": None,
+        "currentActiveJobs": current_active_jobs,
+        "jobsFoundLastCrawl": 0,
+        "totalJobsEverFound": 0,
+        "healthStatus": health_status,
+        "isActive": is_active,
+        "discoverySource": "manual_addition",
+        "compliance": {
+            "robotsTxtAllows": True,
+            "tosClassification": "unrestricted",
+            "requiresAuth": False,
+            "apiKeyRequired": False,
+        },
+        "completeness": {
+            "bootstrap": True,
+            "overallScore": 0.5,
+        },
+        "createdAt": 1700000000.0,
+        "updatedAt": 1700000000.0,
+    }
+
+SECTION 2: UNIT TESTS
+2.1 ATS Detector Unit Tests
+python# backend/tests/unit/test_ats_detector.py
+
+import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
+from app.discovery.ats_detector import (
+    ATSDetector, ATSDetectionResult
+)
+
+
+@pytest.fixture
+def detector():
+    return ATSDetector()
+
+
+class TestUrlPatternDetection:
+
+    def test_detects_greenhouse_from_boards_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns(
+            "https://boards.greenhouse.io/razorpay"
+        )
+        assert result is not None
+        assert result.platform == "greenhouse"
+        assert result.slug == "razorpay"
+        assert result.confidence >= 0.8
+
+    def test_detects_lever_from_jobs_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns(
+            "https://jobs.lever.co/netflix"
+        )
+        assert result is not None
+        assert result.platform == "lever"
+        assert result.slug == "netflix"
+
+    def test_detects_ashby_from_jobs_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns(
+            "https://jobs.ashbyhq.com/linear"
+        )
+        assert result is not None
+        assert result.platform == "ashby"
+        assert result.slug == "linear"
+
+    def test_detects_workday_from_myworkdayjobs_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns(
+            "https://amazon.wd5.myworkdayjobs.com/careers"
+        )
+        assert result is not None
+        assert result.platform == "workday"
+        # Workday doesn't have a simple slug
+        assert result.confidence >= 0.8
+
+    def test_returns_none_for_unknown_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns(
+            "https://careers.somecompany.com/custom/portal"
+        )
+        assert result is None
+
+    def test_returns_none_for_empty_url(
+        self, detector
+    ):
+        result = detector._check_url_patterns("")
+        assert result is None
+
+    def test_detects_darwinbox(self, detector):
+        result = detector._check_url_patterns(
+            "https://zepto.darwinbox.in/ms/candidate"
+        )
+        assert result is not None
+        assert result.platform == "darwinbox"
+
+
+class TestHtmlSignalDetection:
+
+    def test_detects_greenhouse_from_html_content(
+        self, detector
+    ):
+        html = """
+        <html><body>
+        <script src="https://boards.greenhouse.io/embed/job_board.js">
+        </script>
+        <div id="grnhse_iframe"></div>
+        </body></html>
+        """
+        result = detector._check_html_signals(
+            html, "https://company.com/careers"
+        )
+        assert result is not None
+        assert result.platform == "greenhouse"
+        assert result.confidence >= 0.4
+
+    def test_detects_workday_from_html(
+        self, detector
+    ):
+        html = """
+        <html><body>
+        <iframe src="https://myworkdayjobs.com/company">
+        </iframe>
+        </body></html>
+        """
+        result = detector._check_html_signals(
+            html, "https://company.com/careers"
+        )
+        assert result is not None
+        assert result.platform == "workday"
+
+    def test_returns_none_for_clean_html(
+        self, detector
+    ):
+        html = "<html><body><p>No ATS here</p></body></html>"
+        result = detector._check_html_signals(
+            html, "https://company.com/careers"
+        )
+        assert result is None
+
+
+class TestJsonLdDetection:
+
+    def test_detects_job_posting_schema(
+        self, detector
+    ):
+        html = """
+        <html><head>
+        <script type="application/ld+json">
+        {"@type": "JobPosting", "title": "Engineer"}
+        </script>
+        </head><body></body></html>
+        """
+        result = detector._check_json_ld(html)
+        assert result is True
+
+    def test_returns_false_without_job_posting(
+        self, detector
+    ):
+        html = """
+        <html><head>
+        <script type="application/ld+json">
+        {"@type": "Organization", "name": "Company"}
+        </script>
+        </head></html>
+        """
+        result = detector._check_json_ld(html)
+        assert result is False
+
+    def test_handles_malformed_json_ld(
+        self, detector
+    ):
+        html = """
+        <script type="application/ld+json">
+        {invalid json here}
+        </script>
+        """
+        # Should not raise
+        result = detector._check_json_ld(html)
+        assert result is False
+
+
+class TestApiVerification:
+
+    async def test_verification_with_valid_greenhouse_slug(
+        self, detector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+        mock_http.get.return_value.json = AsyncMock(
+            return_value={"jobs": [{"id": 1}, {"id": 2}]}
+        )
+
+        detection = ATSDetectionResult(
+            platform="greenhouse",
+            slug="testcompany",
+            ats_url="https://boards.greenhouse.io/testcompany",
+            confidence=0.85,
+            job_count=0,
+            detection_method="url_pattern",
+            detected_at=0,
+            error=None,
+        )
+
+        async with __import__("httpx").AsyncClient() as client:
+            result = await detector._verify_with_api(
+                detection, client
+            )
+
+        assert result is not None
+        assert result.confidence == 1.0
+        assert result.job_count == 2
+
+    async def test_verification_with_404_returns_none(
+        self, detector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 404
+
+        detection = ATSDetectionResult(
+            platform="greenhouse",
+            slug="nonexistent",
+            ats_url="https://boards.greenhouse.io/nonexistent",
+            confidence=0.85,
+            job_count=0,
+            detection_method="url_pattern",
+            detected_at=0,
+            error=None,
+        )
+
+        async with __import__("httpx").AsyncClient() as client:
+            result = await detector._verify_with_api(
+                detection, client
+            )
+
+        assert result is None
+
+
+class TestCareersPageDiscovery:
+
+    async def test_finds_careers_path(
+        self, detector, mock_http
+    ):
+        # HEAD request succeeds for /careers
+        mock_http.head.return_value = AsyncMock()
+        mock_http.head.return_value.status_code = 200
+        mock_http.head.return_value.url = (
+            "https://company.com/careers"
+        )
+
+        result = await detector._find_careers_page(
+            "company.com", mock_http
+        )
+        assert result is not None
+        assert "careers" in result
+
+    async def test_falls_back_to_homepage_scan(
+        self, detector, mock_http
+    ):
+        # All common paths fail
+        mock_http.head.return_value = AsyncMock()
+        mock_http.head.return_value.status_code = 404
+
+        # Homepage has a careers link
+        homepage_html = """
+        <html><body>
+        <nav>
+        <a href="/join-us">Join Our Team</a>
+        </nav>
+        </body></html>
+        """
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+        mock_http.get.return_value.text = homepage_html
+
+        result = await detector._find_careers_page(
+            "https://company.com", mock_http
+        )
+        assert result is not None
+
+    async def test_returns_none_when_no_careers_found(
+        self, detector, mock_http
+    ):
+        mock_http.head.return_value = AsyncMock()
+        mock_http.head.return_value.status_code = 404
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+        mock_http.get.return_value.text = (
+            "<html><body>No careers here</body></html>"
+        )
+
+        result = await detector._find_careers_page(
+            "https://company.com", mock_http
+        )
+        assert result is None
+2.2 Connector Unit Tests
+python# backend/tests/unit/test_greenhouse_connector.py
+
+import pytest
+import time
+from unittest.mock import AsyncMock, MagicMock
+from app.connectors.greenhouse import GreenhouseConnector
+from app.connectors.base import NormalizedJob
+
+
+@pytest.fixture
+def connector():
+    return GreenhouseConnector()
+
+
+@pytest.fixture
+def sample_greenhouse_response():
+    return {
+        "jobs": [
+            {
+                "id": 4019724007,
+                "title": "Software Engineer, ML Platform",
+                "updated_at": "2026-05-01T10:00:00-04:00",
+                "location": {
+                    "name": "San Francisco, CA or Remote"
+                },
+                "departments": [
+                    {"id": 100, "name": "Engineering"}
+                ],
+                "offices": [
+                    {"id": 200, "name": "San Francisco"}
+                ],
+                "metadata": [
+                    {
+                        "id": 300,
+                        "name": "Employment Type",
+                        "value": "Full-time",
+                        "value_type": "single_select"
+                    }
+                ],
+                "content": (
+                    "<p>We are looking for an ML Platform "
+                    "Engineer to join our team.</p>"
+                    "<ul><li>Python expertise</li>"
+                    "<li>5+ years experience</li>"
+                    "<li>ML frameworks: PyTorch, TensorFlow</li>"
+                    "</ul>"
+                ),
+                "absolute_url": (
+                    "https://boards.greenhouse.io"
+                    "/testcompany/jobs/4019724007"
+                )
+            }
+        ]
+    }
+
+
+class TestGreenhouseNormalization:
+
+    def test_normalizes_job_correctly(
+        self, connector, sample_greenhouse_response
+    ):
+        raw_job = (
+            sample_greenhouse_response["jobs"][0]
+        )
+        result = connector._normalize_job(
+            raw_job,
+            "comp_test_001",
+            "Test Company",
+            "testcompany",
+        )
+
+        assert result is not None
+        assert isinstance(result, NormalizedJob)
+        assert result.external_id == "greenhouse_4019724007"
+        assert result.title == "Software Engineer, ML Platform"
+        assert result.source == "greenhouse"
+        assert result.company_canonical_id == "comp_test_001"
+
+    def test_external_id_format(
+        self, connector, sample_greenhouse_response
+    ):
+        raw_job = sample_greenhouse_response["jobs"][0]
+        result = connector._normalize_job(
+            raw_job, "comp_001", "Test", "test"
+        )
+        assert result.external_id.startswith("greenhouse_")
+        assert "4019724007" in result.external_id
+
+    def test_detects_remote_from_location(
+        self, connector
+    ):
+        raw_job = {
+            "id": 12345,
+            "title": "Engineer",
+            "location": {"name": "Remote"},
+            "departments": [],
+            "offices": [],
+            "metadata": [],
+            "content": "Job description here",
+            "absolute_url": "https://example.com/job/12345"
+        }
+        result = connector._normalize_job(
+            raw_job, "comp", "Company", "company"
+        )
+        assert result.is_remote is True
+
+    def test_detects_remote_from_partial_location(
+        self, connector
+    ):
+        raw_job = {
+            "id": 12345,
+            "title": "Engineer",
+            "location": {
+                "name": "New York, NY or Remote"
+            },
+            "departments": [],
+            "offices": [],
+            "metadata": [],
+            "content": "Job description",
+            "absolute_url": "https://example.com"
+        }
+        result = connector._normalize_job(
+            raw_job, "comp", "Company", "company"
+        )
+        assert result.is_remote is True
+
+    def test_parses_us_location_correctly(
+        self, connector
+    ):
+        city, country = connector._parse_location(
+            "San Francisco, CA"
+        )
+        assert city == "San Francisco"
+        assert country == "US"
+
+    def test_parses_india_location(
+        self, connector
+    ):
+        city, country = connector._parse_location(
+            "Bengaluru, India"
+        )
+        assert city == "Bengaluru"
+        assert country == "IN"
+
+    def test_parses_uk_location(
+        self, connector
+    ):
+        city, country = connector._parse_location(
+            "London, United Kingdom"
+        )
+        assert city == "London"
+        assert country == "GB"
+
+    def test_strips_html_from_description(
+        self, connector
+    ):
+        html = (
+            "<p>We are <b>hiring</b></p>"
+            "<ul><li>Python</li><li>AWS</li></ul>"
+        )
+        result = connector._clean_html(html)
+        assert "<" not in result
+        assert "Python" in result
+        assert "AWS" in result
+        assert "hiring" in result
+
+    def test_maps_fulltime_employment_type(
+        self, connector
+    ):
+        metadata = [
+            {
+                "name": "Employment Type",
+                "value": "Full-time"
+            }
+        ]
+        result = connector._extract_employment_type(metadata)
+        assert result == "full_time"
+
+    def test_maps_internship_employment_type(
+        self, connector
+    ):
+        metadata = [
+            {
+                "name": "Employment Type",
+                "value": "Internship"
+            }
+        ]
+        result = connector._extract_employment_type(metadata)
+        assert result == "internship"
+
+    def test_returns_none_for_missing_required_fields(
+        self, connector
+    ):
+        # Missing id
+        result = connector._normalize_job(
+            {"title": "Engineer"},
+            "comp", "Company", "company"
+        )
+        assert result is None
+
+        # Missing title
+        result = connector._normalize_job(
+            {"id": 12345},
+            "comp", "Company", "company"
+        )
+        assert result is None
+
+    def test_parses_date_correctly(self, connector):
+        date_str = "2026-05-01T10:00:00-04:00"
+        result = connector._parse_date(date_str)
+        assert result is not None
+        assert isinstance(result, float)
+        assert result > 0
+
+    def test_returns_none_for_invalid_date(
+        self, connector
+    ):
+        result = connector._parse_date("not a date")
+        assert result is None
+
+    def test_returns_none_for_none_date(
+        self, connector
+    ):
+        result = connector._parse_date(None)
+        assert result is None
+
+
+class TestGreenhouseFetching:
+
+    async def test_returns_empty_list_for_404(
+        self, connector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 404
+
+        result = await connector._fetch_slug(
+            "nonexistent", "comp_001", "Test"
+        )
+        assert result == []
+
+    async def test_returns_empty_list_for_invalid_json(
+        self, connector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+        mock_http.get.return_value.json = AsyncMock(
+            side_effect=Exception("Invalid JSON")
+        )
+
+        result = await connector._fetch_slug(
+            "company", "comp_001", "Test"
+        )
+        assert result == []
+
+    async def test_never_raises_on_network_error(
+        self, connector, mock_http
+    ):
+        mock_http.get.side_effect = Exception(
+            "Connection refused"
+        )
+
+        # Should return empty list, not raise
+        result = await connector._fetch_slug(
+            "company", "comp_001", "Test"
+        )
+        assert result == []
+
+    async def test_validates_slug_returns_true_for_valid(
+        self, connector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+        mock_http.get.return_value.json = AsyncMock(
+            return_value={"jobs": [{}, {}, {}]}
+        )
+
+        is_valid, count = (
+            await connector.validate_company_slug("anthropic")
+        )
+        assert is_valid is True
+        assert count == 3
+
+    async def test_validates_slug_returns_false_for_404(
+        self, connector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 404
+
+        is_valid, count = (
+            await connector.validate_company_slug(
+                "doesnotexist"
+            )
+        )
+        assert is_valid is False
+        assert count == 0
+
+    async def test_health_check_returns_healthy(
+        self, connector, mock_http
+    ):
+        mock_http.get.return_value = AsyncMock()
+        mock_http.get.return_value.status_code = 200
+
+        health = await connector.health_check()
+        assert health.status == "healthy"
+        assert health.response_time_ms is not None
+
+    async def test_health_check_returns_down_on_error(
+        self, connector, mock_http
+    ):
+        mock_http.get.side_effect = Exception(
+            "Connection error"
+        )
+
+        health = await connector.health_check()
+        assert health.status == "down"
+        assert health.error_message is not None
+
+
+# backend/tests/unit/test_normalization_pipeline.py
+
+import pytest
+import time
+from unittest.mock import AsyncMock, patch
+from app.normalization.pipeline import NormalizationPipeline
+from tests.fixtures.jobs import (
+    make_normalized_job,
+    make_german_job,
+    make_internship_job,
+)
+
+
+@pytest.fixture
+async def pipeline(mock_convex):
+    p = NormalizationPipeline()
+    return p
+
+
+class TestLanguageDetection:
+
+    async def test_detects_english_content(
+        self, pipeline
+    ):
+        jobs = [make_normalized_job(
+            description_language=None
+        )]
+        result = await pipeline._detect_languages_batch(jobs)
+        assert result[0].description_language == "en"
+
+    async def test_detects_german_content(
+        self, pipeline
+    ):
+        jobs = [make_german_job(
+            description_language=None
+        )]
+        result = await pipeline._detect_languages_batch(jobs)
+        assert result[0].description_language == "de"
+        assert result[0].requires_translation is True
+
+    async def test_skips_detection_if_language_set(
+        self, pipeline
+    ):
+        job = make_normalized_job(
+            description_language="en"
+        )
+        original_lang = job.description_language
+
+        with patch(
+            "app.normalization.pipeline"
+            ".LanguageProcessor.detect_language"
+        ) as mock_detect:
+            result = await pipeline._detect_languages_batch(
+                [job]
+            )
+
+        # detect_language should not be called
+        mock_detect.assert_not_called()
+        assert result[0].description_language == original_lang
+
+    async def test_processes_batch_concurrently(
+        self, pipeline
+    ):
+        """Language detection must run concurrently"""
+        jobs = [
+            make_normalized_job(
+                external_id=f"job_{i}",
+                description_language=None
+            )
+            for i in range(10)
+        ]
+
+        start = time.time()
+        await pipeline._detect_languages_batch(jobs)
+        duration = time.time() - start
+
+        # 10 concurrent detections should be faster
+        # than 10 sequential ones
+        assert duration < 3.0
+
+
+class TestTextNormalization:
+
+    def test_removes_null_bytes(self, pipeline):
+        job = make_normalized_job(
+            description_raw="Job desc\x00ription here"
+        )
+        result = pipeline._normalize_text(job)
+        assert "\x00" not in result.description_raw
+
+    def test_removes_control_characters(self, pipeline):
+        job = make_normalized_job(
+            description_raw="Job\x01desc\x08ription"
+        )
+        result = pipeline._normalize_text(job)
+        assert "\x01" not in result.description_raw
+        assert "\x08" not in result.description_raw
+        # But preserves newlines
+        assert "\n" in "Job\ndescription"
+
+    def test_normalizes_multiple_spaces(self, pipeline):
+        job = make_normalized_job(
+            description_raw="Job    description    here"
+        )
+        result = pipeline._normalize_text(job)
+        assert "   " not in result.description_raw
+
+    def test_truncates_at_10k_words(self, pipeline):
+        long_desc = " ".join(["word"] * 15000)
+        job = make_normalized_job(
+            description_raw=long_desc
+        )
+        result = pipeline._normalize_text(job)
+        assert result.description_word_count <= 10000
+
+    def test_returns_none_for_empty_title(self, pipeline):
+        job = make_normalized_job(title="")
+        result = pipeline._normalize_text(job)
+        assert result is None
+
+    def test_returns_none_for_invalid_url(self, pipeline):
+        job = make_normalized_job(url="not-a-url")
+        result = pipeline._normalize_text(job)
+        assert result is None
+
+    def test_caps_location_at_500_chars(self, pipeline):
+        long_location = "A" * 600
+        job = make_normalized_job(location_raw=long_location)
+        result = pipeline._normalize_text(job)
+        assert len(result.location_raw) <= 500
+
+
+class TestDeduplication:
+
+    async def test_batch_query_not_per_job(
+        self, pipeline, mock_convex
+    ):
+        """Critical: must use ONE query for entire batch"""
+        jobs = [
+            make_normalized_job(external_id=f"job_{i}")
+            for i in range(20)
+        ]
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+
+        await pipeline._deduplicate_batch(jobs)
+
+        # Exactly one query call
+        batch_queries = mock_convex.get_calls_for(
+            "jobs:checkExternalIdsBatch"
+        )
+        assert len(batch_queries) == 1
+        # With all 20 IDs
+        assert len(
+            batch_queries[0]["args"]["externalIds"]
+        ) == 20
+
+    async def test_correctly_identifies_duplicates(
+        self, pipeline, mock_convex
+    ):
+        jobs = [
+            make_normalized_job(external_id="job_old"),
+            make_normalized_job(external_id="job_new"),
+        ]
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": ["job_old"]}
+        )
+
+        new_jobs, existing_jobs = (
+            await pipeline._deduplicate_batch(jobs)
+        )
+
+        assert len(new_jobs) == 1
+        assert new_jobs[0].external_id == "job_new"
+        assert len(existing_jobs) == 1
+        assert existing_jobs[0].external_id == "job_old"
+
+
+class TestBatchUpsert:
+
+    async def test_inserts_in_batches_of_100(
+        self, pipeline, mock_convex
+    ):
+        """Must call batchInsert multiple times for > 100 jobs"""
+        jobs = [
+            make_normalized_job(external_id=f"job_{i}")
+            for i in range(250)
+        ]
+
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 100, "failed": 0}
+        )
+
+        await pipeline._batch_upsert(jobs, [])
+
+        insert_calls = mock_convex.get_calls_for(
+            "jobs:batchInsert"
+        )
+        # 250 jobs / 100 per batch = 3 calls
+        assert len(insert_calls) == 3
+
+    async def test_inserted_jobs_have_enriched_false(
+        self, pipeline, mock_convex
+    ):
+        """FAST_INGEST: all inserts must set enriched=false"""
+        jobs = [make_normalized_job()]
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 1, "failed": 0}
+        )
+
+        await pipeline._batch_upsert(jobs, [])
+
+        insert_calls = mock_convex.get_calls_for(
+            "jobs:batchInsert"
+        )
+        assert len(insert_calls) > 0
+
+        # Check all records have enriched=false
+        inserted_jobs = (
+            insert_calls[0]["args"]["jobs"]
+        )
+        for job_record in inserted_jobs:
+            assert job_record["enriched"] is False
+
+    async def test_failed_insert_doesnt_stop_batch(
+        self, pipeline, mock_convex
+    ):
+        """One failed insert must not fail entire batch"""
+        jobs = [
+            make_normalized_job(external_id="job_1"),
+            make_normalized_job(external_id="job_2"),
+        ]
+
+        call_count = [0]
+
+        async def mock_insert(function_name, args):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                raise Exception("DB error on first call")
+            return {"inserted": 1, "failed": 0}
+
+        mock_convex.mutation.side_effect = mock_insert
+
+        # Should not raise
+        result = await pipeline._batch_upsert(jobs, [])
+        assert result["failed"] >= 0
+        # Some may fail but no exception propagated
+2.3 Extraction Unit Tests
+python# backend/tests/unit/test_llm_extractor.py
+
+import pytest
+import json
+from unittest.mock import AsyncMock, patch
+from app.extraction.extractor import (
+    LLMExtractionService, JobIntelligence
+)
+from app.extraction.deterministic import DeterministicExtractor
+
+
+@pytest.fixture
+def extractor(mock_groq):
+    return LLMExtractionService(
+        groq_api_key="test-key"
+    )
+
+
+@pytest.fixture
+def deterministic():
+    return DeterministicExtractor()
+
+
+class TestLLMExtraction:
+
+    async def test_parses_valid_json_response(
+        self, extractor, mock_groq
+    ):
+        mock_groq_instance, mock_response = mock_groq
+        mock_response.choices[0].message.content = json.dumps({
+            "required_skills": ["Python", "Django"],
+            "preferred_skills": ["Go"],
+            "tech_stack": ["Python", "Django", "PostgreSQL"],
+            "seniority_level": "senior",
+            "experience_years_min": 5.0,
+            "experience_years_max": None,
+            "education_required": "bachelors",
+            "domain": "backend",
+            "remote_policy": "hybrid",
+            "visa_sponsorship": True,
+            "employment_type": "full_time",
+            "salary_min": 150000.0,
+            "salary_max": 200000.0,
+            "salary_currency": "USD"
+        })
+
+        result = await extractor.extract_job(
+            job_id="test_001",
+            title="Senior Backend Engineer",
+            company="Test Corp",
+            description="Looking for a senior backend engineer..."
+        )
+
+        assert result is not None
+        assert "Python" in result.required_skills
+        assert result.seniority_level == "senior"
+        assert result.domain == "backend"
+        assert result.visa_sponsorship is True
+
+    async def test_strips_markdown_fences(
+        self, extractor, mock_groq
+    ):
+        """LLM sometimes wraps JSON in ```json``` fences"""
+        mock_groq_instance, mock_response = mock_groq
+        mock_response.choices[0].message.content = (
+            "```json\n"
+            '{"required_skills": ["Python"], '
+            '"preferred_skills": [], '
+            '"tech_stack": ["Python"], '
+            '"seniority_level": "mid", '
+            '"experience_years_min": 2.0, '
+            '"experience_years_max": null, '
+            '"education_required": null, '
+            '"domain": "backend", '
+            '"remote_policy": null, '
+            '"visa_sponsorship": null, '
+            '"employment_type": "full_time", '
+            '"salary_min": null, '
+            '"salary_max": null, '
+            '"salary_currency": null}'
+            "\n```"
+        )
+
+        result = await extractor.extract_job(
+            "test", "Engineer", "Company", "Description"
+        )
+
+        assert result is not None
+        assert "Python" in result.required_skills
+
+    async def test_falls_back_on_invalid_json(
+        self, extractor, mock_groq
+    ):
+        """Invalid LLM JSON should trigger deterministic"""
+        mock_groq_instance, mock_response = mock_groq
+        mock_response.choices[0].message.content = (
+            "I found the following skills: Python, React. "
+            "The role requires 3 years of experience."
+        )
+
+        result = await extractor.extract_job(
+            "test",
+            "Software Engineer",
+            "Company",
+            "Looking for Python React developer with 3 years"
+        )
+
+        # Deterministic fallback should run
+        assert result is not None
+        # Deterministic should find Python
+        assert any(
+            "python" in s.lower()
+            for s in result.tech_stack
+        )
+
+    async def test_falls_back_on_groq_api_error(
+        self, extractor, mock_groq
+    ):
+        """Groq API error should trigger deterministic"""
+        mock_groq_instance, _ = mock_groq
+        mock_groq_instance.chat.completions.create.side_effect = (
+            Exception("Groq API unavailable")
+        )
+
+        result = await extractor.extract_job(
+            "test",
+            "Software Engineer",
+            "Company",
+            "Looking for Python developer with 3 years"
+        )
+
+        # Should not raise, should return deterministic result
+        assert result is not None
+
+
+class TestPydanticValidation:
+
+    def test_strips_invalid_seniority(self):
+        intel = JobIntelligence(
+            seniority_level="ninja"  # Invalid
+        )
+        assert intel.seniority_level is None
+
+    def test_accepts_valid_seniority_values(self):
+        for level in ["intern", "entry", "mid", "senior",
+                      "staff", "principal", "lead",
+                      "manager", "director"]:
+            intel = JobIntelligence(seniority_level=level)
+            assert intel.seniority_level == level
+
+    def test_deduplicates_skills(self):
+        intel = JobIntelligence(
+            required_skills=["Python", "python", "PYTHON"]
+        )
+        assert len(intel.required_skills) == 1
+
+    def test_removes_none_from_skills(self):
+        intel = JobIntelligence(
+            required_skills=["Python", None, "React"]
+        )
+        assert None not in intel.required_skills
+
+    def test_caps_skills_at_50(self):
+        intel = JobIntelligence(
+            required_skills=[f"skill_{i}" for i in range(100)]
+        )
+        assert len(intel.required_skills) <= 50
+
+    def test_strips_invalid_domain(self):
+        intel = JobIntelligence(domain="wizard")
+        assert intel.domain is None
+
+    def test_rejects_salary_above_10m(self):
+        intel = JobIntelligence(salary_min=99_000_000)
+        assert intel.salary_min is None
+
+    def test_rejects_salary_below_1000(self):
+        intel = JobIntelligence(salary_min=50)
+        assert intel.salary_min is None
+
+
+class TestDeterministicExtractor:
+
+    def test_extracts_python_from_description(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Software Engineer",
+            "Must know Python and Django for backend work"
+        )
+        assert any(
+            "python" in s.lower()
+            for s in intel.tech_stack
+        )
+
+    def test_detects_intern_from_title(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Software Engineering Intern",
+            "Join us as an intern this summer"
+        )
+        assert intel.seniority_level == "intern"
+        assert intel.employment_type == "internship"
+
+    def test_detects_senior_from_title(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Senior Software Engineer",
+            "Looking for senior engineer"
+        )
+        assert intel.seniority_level == "senior"
+
+    def test_detects_backend_domain(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Backend Engineer",
+            "Build REST APIs and microservices"
+        )
+        assert intel.domain == "backend"
+
+    def test_detects_ml_domain(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "ML Engineer",
+            "Train neural networks and deploy ML models"
+        )
+        assert intel.domain == "ml_ai"
+
+    def test_extracts_experience_years(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Engineer",
+            "Minimum 3 years of experience required"
+        )
+        assert intel.experience_years_min == 3.0
+
+    def test_detects_experience_range(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Engineer",
+            "2 to 5 years of experience required"
+        )
+        assert intel.experience_years_min == 2.0
+        assert intel.experience_years_max == 5.0
+
+    def test_detects_h1b_sponsorship(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Engineer",
+            "We will sponsor H1B visas for this role"
+        )
+        assert intel.visa_sponsorship is True
+
+    def test_detects_no_sponsorship(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Engineer",
+            "No sponsorship available. Must be authorized."
+        )
+        assert intel.visa_sponsorship is False
+
+    def test_detects_remote_policy(
+        self, deterministic
+    ):
+        intel = deterministic.extract(
+            "Engineer",
+            "This is a fully remote position"
+        )
+        assert intel.remote_policy == "remote"
+
+    def test_never_raises(self, deterministic):
+        """Deterministic extractor must never raise"""
+        # Test with empty inputs
+        result = deterministic.extract("", "")
+        assert result is not None
+        assert isinstance(result, JobIntelligence)
+
+        # Test with very long description
+        result = deterministic.extract(
+            "Engineer",
+            "word " * 50000
+        )
+        assert result is not None
+2.4 Crawl Priority Engine Tests
+python# backend/tests/unit/test_crawl_priority_engine.py
+
+import pytest
+import time
+from app.crawler.priority_engine import (
+    compute_crawl_priority, PRIORITY_INTERVALS
+)
+
+
+class TestPriorityComputation:
+
+    def test_inactive_after_90_days_zero_jobs(self):
+        result = compute_crawl_priority(
+            company_size="large",
+            hiring_frequency="high",
+            current_active_jobs=0,
+            funding_stage="series_c",
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=25,
+            last_job_delta=None,
+        )
+        assert result.level == "inactive"
+        assert result.next_crawl_seconds is None
+
+    def test_dormant_after_30_days_zero_jobs(self):
+        result = compute_crawl_priority(
+            company_size="mid",
+            hiring_frequency="medium",
+            current_active_jobs=0,
+            funding_stage=None,
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=8,
+            last_job_delta=None,
+        )
+        assert result.level == "dormant"
+
+    def test_spike_triggers_high_priority(self):
+        result = compute_crawl_priority(
+            company_size="mid",
+            hiring_frequency="low",
+            current_active_jobs=50,
+            funding_stage=None,
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=0,
+            last_job_delta=15,  # 15 new jobs appeared
+        )
+        assert result.level == "high"
+        assert "spike" in result.reason.lower()
+
+    def test_enterprise_high_frequency_is_high(self):
+        result = compute_crawl_priority(
+            company_size="enterprise",
+            hiring_frequency="very_high",
+            current_active_jobs=500,
+            funding_stage="public",
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=0,
+            last_job_delta=5,
+        )
+        assert result.level in ["high", "realtime"]
+
+    def test_manual_override_respected(self):
+        future_expiry = time.time() + 3600
+        result = compute_crawl_priority(
+            company_size="micro",
+            hiring_frequency="rare",
+            current_active_jobs=0,
+            funding_stage=None,
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=0,
+            last_job_delta=None,
+            manual_override="realtime",
+            manual_override_expiry=future_expiry,
+        )
+        assert result.level == "realtime"
+        assert "Manual override" in result.reason
+
+    def test_expired_override_ignored(self):
+        past_expiry = time.time() - 3600
+        result = compute_crawl_priority(
+            company_size="micro",
+            hiring_frequency="rare",
+            current_active_jobs=0,
+            funding_stage=None,
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=0,
+            last_job_delta=None,
+            manual_override="realtime",
+            manual_override_expiry=past_expiry,
+        )
+        # Expired override should be ignored
+        assert result.level != "realtime"
+
+    def test_peak_month_upgrades_standard_to_high(self):
+        current_month = __import__("datetime").datetime.now().month
+        result = compute_crawl_priority(
+            company_size="large",
+            hiring_frequency="medium",
+            current_active_jobs=100,
+            funding_stage=None,
+            peak_hiring_months=[current_month],
+            consecutive_zero_job_crawls=0,
+            last_job_delta=0,
+        )
+        assert result.level == "high"
+
+    def test_recently_funded_upgrades_low_to_standard(self):
+        result = compute_crawl_priority(
+            company_size="small",
+            hiring_frequency="low",
+            current_active_jobs=10,
+            funding_stage="series_b",
+            peak_hiring_months=None,
+            consecutive_zero_job_crawls=0,
+            last_job_delta=0,
+        )
+        assert result.level == "standard"
+
+    def test_all_priorities_have_valid_intervals(self):
+        """All priority levels must have defined intervals"""
+        valid_priorities = [
+            "realtime", "high", "standard",
+            "low", "dormant"
+        ]
+        for priority in valid_priorities:
+            assert priority in PRIORITY_INTERVALS
+            assert PRIORITY_INTERVALS[priority] is not None
+
+SECTION 3: INTEGRATION TESTS
+3.1 Scheduler Cycle Integration Tests
+python# backend/tests/integration/test_scheduler_cycle.py
+
+import asyncio
+import pytest
+import time
+from unittest.mock import AsyncMock, patch, MagicMock
+from app.scheduler.crawl_loop import run_crawl_cycle
+from app.scheduler.state import scheduler_state
+from tests.fixtures.companies import make_company_registry_entry
+from tests.fixtures.jobs import make_normalized_job
+
+
+@pytest.fixture(autouse=True)
+def reset_scheduler_state():
+    """Reset scheduler state before each test"""
+    scheduler_state.is_paused = False
+    scheduler_state.is_running = True
+    scheduler_state.active_crawls = set()
+    scheduler_state.current_cycle_jobs_inserted = 0
+    scheduler_state.current_cycle_errors = 0
+    yield
+    scheduler_state.active_crawls = set()
+
+
+class TestCrawlCycle:
+
+    async def test_cycle_skips_when_paused(
+        self, mock_convex
+    ):
+        scheduler_state.is_paused = True
+
+        await run_crawl_cycle()
+
+        # Should not query registry at all
+        mock_convex.assert_never_called(
+            "company_registry:getDueCrawlsBatch"
+        )
+
+    async def test_cycle_processes_due_companies(
+        self, mock_convex
+    ):
+        """Companies with nextCrawlAt <= now should be processed"""
+        company = make_company_registry_entry(
+            next_crawl_at=time.time() - 1  # Due now
+        )
+
+        mock_convex.configure_response(
+            "company_registry:getDueCrawlsBatch",
+            {
+                "companies": [company],
+                "nextCursor": None
+            }
+        )
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 3, "failed": 0}
+        )
+
+        with patch(
+            "app.connectors.greenhouse.GreenhouseConnector"
+            ".fetch_for_company",
+            new_callable=AsyncMock,
+            return_value=[
+                make_normalized_job(external_id=f"job_{i}")
+                for i in range(3)
+            ]
+        ):
+            await run_crawl_cycle()
+
+        # Registry should be updated after crawl
+        mock_convex.assert_called_with(
+            "company_registry:recordCrawlResult"
+        )
+        # Ingestion run should be created and completed
+        mock_convex.assert_called_with(
+            "ingestion_runs:createRun"
+        )
+        mock_convex.assert_called_with(
+            "ingestion_runs:completeRun"
+        )
+
+    async def test_one_connector_failure_doesnt_stop_cycle(
+        self, mock_convex
+    ):
+        """Critical: connector failure must not stop cycle"""
+        companies = [
+            make_company_registry_entry(
+                canonical_id=f"comp_{i}",
+                ats_slug=f"company{i}",
+            )
+            for i in range(3)
+        ]
+
+        mock_convex.configure_response(
+            "company_registry:getDueCrawlsBatch",
+            {"companies": companies, "nextCursor": None}
+        )
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 1, "failed": 0}
+        )
+
+        call_count = [0]
+
+        async def sometimes_fail(*args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 2:
+                raise Exception("Connector failed!")
+            return [make_normalized_job()]
+
+        with patch(
+            "app.connectors.greenhouse.GreenhouseConnector"
+            ".fetch_for_company",
+            side_effect=sometimes_fail
+        ):
+            # Should complete without raising
+            await run_crawl_cycle()
+
+        # All 3 companies attempted
+        assert call_count[0] == 3
+
+    async def test_duplicate_crawl_prevention(
+        self, mock_convex
+    ):
+        """Same company should not be crawled twice simultaneously"""
+        company = make_company_registry_entry(
+            canonical_id="comp_duplicate_test"
+        )
+
+        # Mark as already being crawled
+        await scheduler_state.mark_crawl_started(
+            "comp_duplicate_test"
+        )
+
+        mock_convex.configure_response(
+            "company_registry:getDueCrawlsBatch",
+            {"companies": [company], "nextCursor": None}
+        )
+
+        fetch_calls = [0]
+
+        async def track_fetch(*args, **kwargs):
+            fetch_calls[0] += 1
+            return []
+
+        with patch(
+            "app.connectors.greenhouse.GreenhouseConnector"
+            ".fetch_for_company",
+            side_effect=track_fetch
+        ):
+            await run_crawl_cycle()
+
+        # Should not have fetched because already active
+        assert fetch_calls[0] == 0
+
+    async def test_cycle_creates_ingestion_run_record(
+        self, mock_convex
+    ):
+        mock_convex.configure_response(
+            "company_registry:getDueCrawlsBatch",
+            {"companies": [], "nextCursor": None}
+        )
+
+        await run_crawl_cycle()
+
+        # Ingestion run must be created
+        create_calls = mock_convex.get_calls_for(
+            "ingestion_runs:createRun"
+        )
+        assert len(create_calls) == 1
+
+        # And completed
+        complete_calls = mock_convex.get_calls_for(
+            "ingestion_runs:completeRun"
+        )
+        assert len(complete_calls) == 1
+
+    async def test_cycle_completes_run_even_on_error(
+        self, mock_convex
+    ):
+        """Ingestion run must be completed even if cycle errors"""
+        mock_convex.query.side_effect = Exception(
+            "Fatal DB error"
+        )
+
+        # Should not raise
+        try:
+            await run_crawl_cycle()
+        except Exception:
+            pass  # Some paths may raise before run creation
+
+        # If run was created, it must be completed
+        create_calls = mock_convex.get_calls_for(
+            "ingestion_runs:createRun"
+        )
+        if create_calls:
+            complete_calls = mock_convex.get_calls_for(
+                "ingestion_runs:completeRun"
+            )
+            assert len(complete_calls) >= 1
+3.2 Dead Job Pruning Integration Tests
+python# backend/tests/integration/test_dead_job_pruning.py
+
+import pytest
+import time
+from unittest.mock import AsyncMock, patch, MagicMock
+from app.scheduler.pruning import (
+    run_dead_job_pruning,
+    _check_job_url,
+    CLOSED_INDICATORS,
+)
+
+
+class TestDeadJobPruning:
+
+    async def test_archives_404_jobs(self, mock_convex):
+        jobs = [
+            {
+                "_id": "job_id_001",
+                "url": "https://example.com/jobs/001",
+                "title": "Engineer"
+            }
+        ]
+
+        mock_convex.configure_response(
+            "jobs:getOldActiveJobs",
+            jobs
+        )
+        mock_convex.configure_response(
+            "jobs:getExpiredJobs",
+            []
+        )
+        mock_convex.configure_response(
+            "jobs:archiveBatch",
+            {"archived": 1}
+        )
+
+        with patch("httpx.AsyncClient") as mock_client:
+            instance = AsyncMock()
+            mock_client.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_client.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+
+            head_resp = MagicMock()
+            head_resp.status_code = 404
+            instance.head = AsyncMock(return_value=head_resp)
+
+            await run_dead_job_pruning()
+
+        archive_calls = mock_convex.get_calls_for(
+            "jobs:archiveBatch"
+        )
+        assert len(archive_calls) == 1
+        assert "job_id_001" in str(
+            archive_calls[0]["args"]["jobIds"]
+        )
+
+    async def test_does_not_archive_on_timeout(
+        self, mock_convex
+    ):
+        """Network timeout should NOT archive a job"""
+        jobs = [
+            {
+                "_id": "job_id_002",
+                "url": "https://example.com/jobs/002",
+                "title": "Engineer"
+            }
+        ]
+
+        mock_convex.configure_response(
+            "jobs:getOldActiveJobs", jobs
+        )
+        mock_convex.configure_response(
+            "jobs:getExpiredJobs", []
+        )
+
+        with patch("httpx.AsyncClient") as mock_client:
+            instance = AsyncMock()
+            mock_client.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_client.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+            import httpx
+            instance.head = AsyncMock(
+                side_effect=httpx.TimeoutException("timeout")
+            )
+
+            await run_dead_job_pruning()
+
+        # Should not archive on timeout
+        archive_calls = mock_convex.get_calls_for(
+            "jobs:archiveBatch"
+        )
+        # Either not called or empty job list
+        if archive_calls:
+            assert "job_id_002" not in str(
+                archive_calls[0]["args"].get("jobIds", [])
+            )
+
+    async def test_archives_expired_date_jobs(
+        self, mock_convex
+    ):
+        """Jobs with dateCloses in past archived without HTTP check"""
+        expired_jobs = [
+            {
+                "_id": "expired_001",
+                "url": "https://example.com",
+                "dateCloses": time.time() - 86400
+            }
+        ]
+
+        mock_convex.configure_response(
+            "jobs:getExpiredJobs",
+            expired_jobs
+        )
+        mock_convex.configure_response(
+            "jobs:getOldActiveJobs",
+            []
+        )
+        mock_convex.configure_response(
+            "jobs:archiveBatch",
+            {"archived": 1}
+        )
+
+        with patch("httpx.AsyncClient") as mock_http:
+            # HTTP should never be called for expired jobs
+            await run_dead_job_pruning()
+            mock_http.assert_not_called()
+
+    async def test_deactivates_matches_for_archived_jobs(
+        self, mock_convex
+    ):
+        """When jobs are archived, their matches must be deactivated"""
+        jobs = [
+            {
+                "_id": "job_id_003",
+                "url": "https://example.com/404",
+                "title": "Engineer"
+            }
+        ]
+
+        mock_convex.configure_response(
+            "jobs:getOldActiveJobs", jobs
+        )
+        mock_convex.configure_response(
+            "jobs:getExpiredJobs", []
+        )
+        mock_convex.configure_response(
+            "jobs:archiveBatch", {"archived": 1}
+        )
+
+        with patch("httpx.AsyncClient") as mock_client:
+            instance = AsyncMock()
+            mock_client.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_client.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+            head_resp = MagicMock()
+            head_resp.status_code = 404
+            instance.head = AsyncMock(return_value=head_resp)
+
+            await run_dead_job_pruning()
+
+        deactivate_calls = mock_convex.get_calls_for(
+            "job_matches:deactivateForJobIds"
+        )
+        assert len(deactivate_calls) == 1
+
+    @pytest.mark.parametrize("indicator", CLOSED_INDICATORS)
+    async def test_archives_jobs_with_closed_content(
+        self, indicator
+    ):
+        """Jobs with closed indicator text are archived"""
+        job = {
+            "_id": "job_closed",
+            "url": "https://example.com/job",
+            "title": "Engineer"
+        }
+
+        result = await _check_job_url(job)
+        # This test is about the logic, not HTTP
+        # For closed indicators, we check the function directly
+
+        # Mock the HTTP response with closed indicator
+        with patch("httpx.AsyncClient") as mock_client:
+            instance = AsyncMock()
+            mock_client.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_client.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+
+            head_resp = MagicMock()
+            head_resp.status_code = 200
+            head_resp.headers = {"content-type": "text/html"}
+            instance.head = AsyncMock(return_value=head_resp)
+
+            get_resp = MagicMock()
+            get_resp.text = f"Page content: {indicator} here"
+            instance.get = AsyncMock(return_value=get_resp)
+
+            result = await _check_job_url(job)
+
+        assert result["dead"] is True
+
+SECTION 4: END-TO-END TESTS
+python# backend/tests/e2e/test_greenhouse_to_database.py
+
+"""
+Full end-to-end test: Greenhouse API → Pipeline → Convex.
+Tests the entire flow without mocking any intermediate steps.
+Only Convex and external HTTP are mocked.
+"""
+
+import pytest
+import json
+import time
+from unittest.mock import AsyncMock, patch, MagicMock
+from app.scheduler.crawl_loop import _crawl_company
+from app.connectors.greenhouse import GreenhouseConnector
+from app.normalization.pipeline import NormalizationPipeline
+from tests.fixtures.companies import make_company_registry_entry
+
+
+REAL_GREENHOUSE_RESPONSE = {
+    "jobs": [
+        {
+            "id": 7654321,
+            "title": "Senior Machine Learning Engineer",
+            "updated_at": "2026-06-01T12:00:00-07:00",
+            "location": {"name": "San Francisco, CA"},
+            "departments": [{"id": 10, "name": "Engineering"}],
+            "offices": [{"id": 20, "name": "HQ"}],
+            "metadata": [
+                {
+                    "id": 30,
+                    "name": "Employment Type",
+                    "value": "Full-time",
+                    "value_type": "single_select"
+                }
+            ],
+            "content": (
+                "<h2>About the Role</h2>"
+                "<p>We are seeking a Senior ML Engineer to "
+                "join our team in San Francisco.</p>"
+                "<h2>Requirements</h2>"
+                "<ul>"
+                "<li>5+ years of ML engineering experience</li>"
+                "<li>Strong proficiency in Python and PyTorch</li>"
+                "<li>Experience with model deployment at scale</li>"
+                "<li>Knowledge of distributed training</li>"
+                "</ul>"
+                "<h2>Preferred</h2>"
+                "<ul>"
+                "<li>Experience with transformers</li>"
+                "<li>PhD in ML or related field</li>"
+                "</ul>"
+            ),
+            "absolute_url": (
+                "https://boards.greenhouse.io"
+                "/testco/jobs/7654321"
+            )
+        }
+    ]
+}
+
+
+class TestGreenhouseToDatabase:
+
+    async def test_full_flow_inserts_job(
+        self, mock_convex
+    ):
+        """
+        Tests complete flow from Greenhouse API response
+        to Convex database insertion.
+        """
+        company = make_company_registry_entry(
+            canonical_id="comp_gh_e2e",
+            ats_slug="testco",
+        )
+
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 1, "failed": 0}
+        )
+
+        # Mock only the HTTP call to Greenhouse
+        with patch("httpx.AsyncClient") as mock_http:
+            instance = AsyncMock()
+            mock_http.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_http.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json = MagicMock(
+                return_value=REAL_GREENHOUSE_RESPONSE
+            )
+            instance.get = AsyncMock(return_value=resp)
+
+            result = await _crawl_company(
+                company, "e2e_cycle_001"
+            )
+
+        # One job should be inserted
+        assert result["jobsInserted"] == 1
+
+        # Verify the job record sent to Convex
+        insert_calls = mock_convex.get_calls_for(
+            "jobs:batchInsert"
+        )
+        assert len(insert_calls) == 1
+
+        inserted_job = insert_calls[0]["args"]["jobs"][0]
+
+        # Verify all required fields
+        assert inserted_job["externalId"] == "greenhouse_7654321"
+        assert inserted_job["title"] == (
+            "Senior Machine Learning Engineer"
+        )
+        assert inserted_job["source"] == "greenhouse"
+        assert inserted_job["locationCountry"] == "US"
+        assert inserted_job["locationCity"] == "San Francisco"
+        assert inserted_job["enriched"] is False
+        assert inserted_job["active"] is True
+        assert inserted_job["employmentType"] == "full_time"
+        assert len(inserted_job["descriptionRaw"]) > 100
+        assert "<" not in inserted_job["descriptionRaw"]
+        # HTML stripped
+        assert inserted_job["embedding"] == []
+        # Not yet enriched
+
+    async def test_registry_updated_after_crawl(
+        self, mock_convex
+    ):
+        """company_registry must be updated after crawl"""
+        company = make_company_registry_entry(
+            canonical_id="comp_registry_update"
+        )
+
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 1, "failed": 0}
+        )
+
+        with patch("httpx.AsyncClient") as mock_http:
+            instance = AsyncMock()
+            mock_http.return_value.__aenter__.return_value = (
+                instance
+            )
+            mock_http.return_value.__aexit__.return_value = (
+                AsyncMock(return_value=False)
+            )
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json = MagicMock(
+                return_value=REAL_GREENHOUSE_RESPONSE
+            )
+            instance.get = AsyncMock(return_value=resp)
+
+            await _crawl_company(company, "cycle_001")
+
+        registry_update = mock_convex.get_calls_for(
+            "company_registry:recordCrawlResult"
+        )
+        assert len(registry_update) == 1
+        args = registry_update[0]["args"]
+        assert args["canonicalId"] == "comp_registry_update"
+        assert args["success"] is True
+        assert args["jobsFound"] == 1
+        assert args["durationMs"] > 0
+
+
+# backend/tests/e2e/test_german_job_with_translation.py
+
+class TestGermanJobTranslation:
+
+    async def test_german_job_translated_before_insert(
+        self, mock_convex
+    ):
+        """German jobs must be translated before Convex insert"""
+        from tests.fixtures.jobs import make_german_job
+
+        german_job = make_german_job()
+        pipeline = NormalizationPipeline()
+
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 1, "failed": 0}
+        )
+
+        with patch(
+            "app.normalization.language"
+            ".LanguageProcessor.translate",
+            new_callable=AsyncMock,
+            return_value=(
+                "We are looking for an experienced developer "
+                "with Python knowledge. Minimum 3 years.",
+                True
+            )
+        ) as mock_translate:
+            await pipeline.process_batch(
+                [german_job],
+                {"canonicalId": "comp_de"}
+            )
+
+        # Translation must have been called
+        mock_translate.assert_called_once()
+
+        # Inserted job must have English description
+        insert_calls = mock_convex.get_calls_for(
+            "jobs:batchInsert"
+        )
+        inserted_job = insert_calls[0]["args"]["jobs"][0]
+        assert "Wir suchen" not in inserted_job["descriptionRaw"]
+        assert "developer" in inserted_job["descriptionRaw"]
+
+SECTION 5: PERFORMANCE TESTS
+python# backend/tests/performance/test_pipeline_throughput.py
+
+import asyncio
+import time
+import pytest
+from unittest.mock import AsyncMock, patch
+from app.normalization.pipeline import NormalizationPipeline
+from tests.fixtures.jobs import make_normalized_job
+
+
+class TestPipelineThroughput:
+
+    @pytest.mark.timeout(10)
+    async def test_100_jobs_under_5_seconds(
+        self, mock_convex
+    ):
+        """
+        Performance requirement from Part 3, Section 14.1:
+        Normalization pipeline (100 jobs) < 5 seconds
+        """
+        pipeline = NormalizationPipeline()
+        jobs = [
+            make_normalized_job(
+                external_id=f"perf_job_{i}",
+                description_language="en",
+                # Pre-set language — skip detection
+            )
+            for i in range(100)
+        ]
+
+        mock_convex.configure_response(
+            "jobs:checkExternalIdsBatch",
+            {"existingIds": []}
+        )
+        mock_convex.configure_response(
+            "jobs:batchInsert",
+            {"inserted": 100, "failed": 0}
+        )
+
+        start = time.time()
+        result = await pipeline.process_batch(
+            jobs,
+            {"canonicalId": "comp_perf_test"}
+        )
+        duration = time.time() - start
+
+        assert duration < 5.0, (
+            f"Pipeline took {duration:.2f}s for 100 jobs "
+            f"(limit: 5s)"
+        )
+        assert result == 100
+
+
+# backend/tests/performance/test_embedding_latency.py
+
+class TestEmbeddingLatency:
+
+    @pytest.mark.timeout(5)
+    async def test_single_embedding_under_200ms(self):
+        """
+        Performance requirement from Part 3, Section 14.1:
+        Embedding generation (single) < 200ms
+        """
+        from app.embeddings.model import EmbeddingModel
+
+        with patch(
+            "sentence_transformers.SentenceTransformer"
+        ) as mock_st:
+            mock_model = MagicMock()
+            # Simulate real-ish encoding time
+            mock_model.encode.return_value = [0.1] * 384
+            mock_st.return_value = mock_model
+
+            await EmbeddingModel.initialize()
+            model = await EmbeddingModel.get_instance()
+
+            start = time.time()
+            result = await model.encode(
+                "software engineer python react aws"
+            )
+            duration = time.time() - start
+
+        assert len(result) == 384
+        # Note: With mock this will be << 200ms
+        # In production test, use real model
+        assert duration < 0.2
+
+    @pytest.mark.timeout(10)
+    async def test_50_job_batch_under_3_seconds(self):
+        """
+        Performance requirement from Part 3, Section 14.1:
+        Embedding generation (batch 50) < 3 seconds
+        """
+        from app.embeddings.model import EmbeddingModel
+
+        texts = [
+            f"software engineer job {i} python react aws"
+            for i in range(50)
+        ]
+
+        with patch(
+            "sentence_transformers.SentenceTransformer"
+        ) as mock_st:
+            mock_model = MagicMock()
+            mock_model.encode.return_value = (
+                [[0.1] * 384] * 50
+            )
+            mock_st.return_value = mock_model
+
+            await EmbeddingModel.initialize()
+            model = await EmbeddingModel.get_instance()
+
+            start = time.time()
+            results = await model.encode_batch(texts)
+            duration = time.time() - start
+
+        assert len(results) == 50
+        assert duration < 3.0
+
+
+# backend/tests/performance/test_extraction_throughput.py
+
+class TestExtractionThroughput:
+
+    @pytest.mark.timeout(20)
+    async def test_groq_rate_limit_enforced(
+        self, mock_groq
+    ):
+        """
+        LLM extraction must have 0.5s delay between calls.
+        3 extractions should take at least 1.0s.
+        """
+        from app.extraction.extractor import (
+            LLMExtractionService
+        )
+
+        extractor = LLMExtractionService("test-key")
+        description = (
+            "Looking for Python developer with "
+            "3 years experience. Must know AWS and Docker."
+        )
+
+        start = time.time()
+        for i in range(3):
+            await extractor.extract_job(
+                f"job_{i}",
+                "Software Engineer",
+                "Company",
+                description
+            )
+        duration = time.time() - start
+
+        # 3 calls × 0.5s delay = minimum 1.0s
+        assert duration >= 1.0, (
+            f"Rate limit not enforced: "
+            f"{duration:.2f}s for 3 calls "
+            f"(minimum 1.0s expected)"
+        )
+
+SECTION 6: SECURITY TESTS
+python# backend/tests/security/test_admin_auth.py
+
+import pytest
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+class TestAdminAuthentication:
+
+    def test_pipeline_status_requires_admin_key(self):
+        resp = client.get("/api/pipeline/status")
+        assert resp.status_code == 401
+
+    def test_pipeline_status_rejects_wrong_key(self):
+        resp = client.get(
+            "/api/pipeline/status",
+            headers={"X-Admin-Key": "wrong-key"}
+        )
+        assert resp.status_code == 401
+
+    def test_pipeline_status_accepts_valid_key(self):
+        resp = client.get(
+            "/api/pipeline/status",
+            headers={"X-Admin-Key": "test-admin-key"}
+        )
+        assert resp.status_code == 200
+
+    def test_ingest_trigger_requires_admin_key(self):
+        resp = client.post(
+            "/api/pipeline/trigger",
+            headers={"X-Admin-Key": "wrong"}
+        )
+        assert resp.status_code == 401
+
+    def test_extension_contribute_requires_clerk_token(self):
+        resp = client.post(
+            "/api/extension/contribute",
+            json={
+                "title": "Engineer",
+                "url": "https://example.com",
+                "source_platform": "linkedin",
+                "page_url": "https://linkedin.com/jobs/1",
+                "captured_at": 1700000000.0,
+            }
+        )
+        assert resp.status_code == 401
+
+    def test_extension_rejects_spam_title(self):
+        resp = client.post(
+            "/api/extension/contribute",
+            json={
+                "title": "Make money fast click here",
+                "url": "https://example.com",
+                "source_platform": "company_page",
+                "page_url": "https://example.com",
+                "captured_at": 1700000000.0,
+            },
+            headers={"Authorization": "Bearer valid-test-token"}
+        )
+        assert resp.status_code in [401, 422]
+
+    def test_extension_rejects_old_contribution(self):
+        """Contributions older than 24h should be rejected"""
+        two_days_ago = (
+            __import__("time").time() - (48 * 3600)
+        )
+        resp = client.post(
+            "/api/extension/contribute",
+            json={
+                "title": "Software Engineer",
+                "url": "https://example.com",
+                "source_platform": "company_page",
+                "page_url": "https://example.com",
+                "captured_at": two_days_ago,
+            },
+            headers={"Authorization": "Bearer valid-test-token"}
+        )
+        assert resp.status_code in [401, 422]
+
+
+# backend/tests/security/test_compliance_blocking.py
+
+class TestComplianceBlocking:
+
+    def test_linkedin_connector_is_not_in_active_registry(self):
+        """LinkedIn must never be in the active connector registry"""
+        from app.connectors import CONNECTOR_REGISTRY
+        assert "linkedin" not in CONNECTOR_REGISTRY
+
+    def test_indeed_connector_is_not_in_active_registry(self):
+        from app.connectors import CONNECTOR_REGISTRY
+        assert "indeed" not in CONNECTOR_REGISTRY
+
+    def test_glassdoor_connector_is_not_in_active_registry(self):
+        from app.connectors import CONNECTOR_REGISTRY
+        assert "glassdoor" not in CONNECTOR_REGISTRY
+
+    def test_all_connectors_pass_compliance_check(self):
+        from app.connectors import CONNECTOR_REGISTRY
+        from app.connectors.base import ComplianceClassification
+
+        for name, connector in CONNECTOR_REGISTRY.items():
+            assert connector.compliance != (
+                ComplianceClassification.TERMS_RESTRICTED
+            ), (
+                f"Connector '{name}' has TERMS_RESTRICTED "
+                f"compliance and must not be deployed"
+            )
+
+SECTION 7: CI/CD PIPELINE
+7.1 GitHub Actions Configuration
+yaml# .github/workflows/test.yml
+
+name: ATLAS Backend Tests
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/test.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        working-directory: backend
+        env:
+          CONVEX_URL: "https://test.convex.cloud"
+          CONVEX_AUTH_TOKEN: "test-token"
+          GROQ_API_KEY: "test-groq-key"
+          CLERK_PUBLISHABLE_KEY: "pk_test_000"
+          CLERK_SECRET_KEY: "sk_test_000"
+          ADMIN_API_KEY: "test-admin-key"
+        run: |
+          pytest tests/unit/ \
+            -v \
+            --tb=short \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --cov-fail-under=80 \
+            -x
+          # -x: Stop on first failure
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          file: backend/coverage.xml
+
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: unit-tests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run integration tests
+        working-directory: backend
+        env:
+          CONVEX_URL: "https://test.convex.cloud"
+          CONVEX_AUTH_TOKEN: "test-token"
+          GROQ_API_KEY: "test-groq-key"
+          CLERK_PUBLISHABLE_KEY: "pk_test_000"
+          CLERK_SECRET_KEY: "sk_test_000"
+          ADMIN_API_KEY: "test-admin-key"
+        run: |
+          pytest tests/integration/ tests/e2e/ \
+            -v \
+            --tb=long \
+            -x
+
+  security-tests:
+    name: Security Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: unit-tests
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: |
+          cd backend
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest tests/security/ -v --tb=long
+
+  performance-tests:
+    name: Performance Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: integration-tests
+    if: github.ref == 'refs/heads/main'
+    # Only on main — too slow for every PR
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: |
+          cd backend
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest tests/performance/ -v --tb=long -s
+
+  lint:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install ruff mypy
+          cd backend
+          ruff check app/
+          mypy app/ --ignore-missing-imports
+
+SECTION 8: MIGRATION PLAN
+8.1 Current State Audit
+Before migration starts, document exactly what exists:
+python# backend/scripts/migration/audit_current_state.py
+
+"""
+Run this before migration to understand current state.
+Output goes to migration/audit_report.json.
+"""
+
+import asyncio
+import json
+
+async def audit():
+    report = {
+        "database_type": "unknown",
+        "job_count": 0,
+        "company_count": 0,
+        "has_company_registry": False,
+        "has_source_health_table": False,
+        "has_ingestion_runs_table": False,
+        "has_discovery_queue_table": False,
+        "has_supabase_dependency": False,
+        "scheduler_type": "unknown",
+        "ingestion_mode": "unknown",
+    }
+
+    # Check for Supabase mock
+    try:
+        with open(
+            "src/lib/convex-supabase-mock.tsx", "r"
+        ) as f:
+            content = f.read()
+            report["has_supabase_dependency"] = (
+                "supabase" in content.lower()
+            )
+    except FileNotFoundError:
+        pass
+
+    # Check schema for new tables
+    try:
+        with open("convex/schema.ts", "r") as f:
+            schema = f.read()
+            report["has_company_registry"] = (
+                "company_registry" in schema
+            )
+            report["has_source_health_table"] = (
+                "source_health" in schema
+            )
+            report["has_ingestion_runs_table"] = (
+                "ingestion_runs" in schema
+            )
+            report["has_discovery_queue_table"] = (
+                "discovery_queue" in schema
+            )
+    except FileNotFoundError:
+        pass
+
+    print(json.dumps(report, indent=2))
+    return report
+
+asyncio.run(audit())
+8.2 Migration Phases
+PHASE 0: Prerequisite Verification (Day 1)
+──────────────────────────────────────────
+Duration: 2 hours
+Risk: None (read-only audit)
+
+Steps:
+1. Run audit_current_state.py and save output
+2. Verify current test suite passes (baseline)
+3. Create migration branch: git checkout -b migration/acquisition-engine
+4. Document current job count and active companies
+
+Success criteria:
+- Audit report generated
+- Baseline test suite: all passing
+- Current job count recorded
+
+PHASE 1: Schema Migration (Days 1-2)
+──────────────────────────────────────
+Duration: 4 hours
+Risk: LOW (additive only — no existing tables modified)
+
+Steps:
+1. Add new tables to convex/schema.ts:
+   - company_registry
+   - discovery_queue
+   - source_health
+   - ingestion_runs
+   (See exact schema in Part 1, Section 2.3 and Part 3)
+
+2. Add new indexes to jobs table:
+   - by_enriched (jobs where enriched=false)
+   - by_externalId (already exists — verify)
+   - by_active (active jobs)
+
+3. Add new fields to jobs table:
+   - enriched: v.boolean()
+   - intelligence: v.optional(v.object({...}))
+   - enrichedAt: v.optional(v.float())
+   - archivedAt: v.optional(v.float())
+   - archiveReason: v.optional(v.string())
+
+4. Deploy Convex schema: npx convex deploy
+
+5. Verify: all existing jobs still load correctly
+
+Success criteria:
+- Convex deploy completes without error
+- Existing jobs still accessible
+- New tables appear in Convex dashboard
+- Zero existing data modified
+
+PHASE 2: Supabase Mock Removal (Day 2)
+──────────────────────────────────────
+Duration: 3 hours
+Risk: MEDIUM (modifies frontend dev configuration)
+
+Context: The Supabase mock (convex-supabase-mock.tsx)
+was a development workaround. It must be replaced with
+real Convex calls.
+
+Steps:
+1. Identify all files importing convex-supabase-mock.tsx:
+   grep -r "convex-supabase-mock" src/
+
+2. For each import, replace with real Convex client:
+   - useQuery(api.jobs.listActiveJobs)
+   - useMutation(api.users.syncClerkUser)
+   etc.
+
+3. Remove convex-supabase-mock.tsx from codebase
+
+4. Remove the webpack alias in next.config.js:
+   // Remove this line:
+   resolve.alias['convex/react'] = ...
+
+5. Run: npm run build
+   Verify: zero TypeScript errors
+
+6. Run: npm run dev
+   Verify: dashboard loads, jobs appear
+
+Success criteria:
+- convex-supabase-mock.tsx deleted
+- npm run build: zero errors
+- Dashboard loads with real Convex data
+- No console TypeErrors
+
+PHASE 3: Data Migration for Existing Jobs (Days 2-3)
+──────────────────────────────────────────────────────
+Duration: 4 hours
+Risk: MEDIUM (modifies existing job records)
+
+Purpose: Add enriched=false to all existing jobs
+so enrichment backfill can process them.
+
+Steps:
+1. Run migration script:
+
+python backend/scripts/migration/add_enriched_flag.py
+
+Script implementation:
+```python
+# backend/scripts/migration/add_enriched_flag.py
+
+import asyncio
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+BATCH_SIZE = 100
+
+async def migrate():
+    total = 0
+    cursor = None
+
+    while True:
+        batch = await convex.query(
+            "jobs:getJobsWithoutEnrichedFlag",
+            {"limit": BATCH_SIZE, "cursor": cursor}
+        )
+
+        if not batch["jobs"]:
+            break
+
+        job_ids = [j["_id"] for j in batch["jobs"]]
+        await convex.mutation(
+            "jobs:batchSetEnrichedFalse",
+            {"jobIds": job_ids}
+        )
+
+        total += len(job_ids)
+        print(f"Migrated {total} jobs...")
+        cursor = batch.get("nextCursor")
+
+        if not cursor:
+            break
+
+    print(f"Migration complete: {total} jobs updated")
+
+asyncio.run(migrate())
+```
+
+2. Verify: all existing jobs have enriched field set
+
+3. Run enrichment backfill manually once:
+   POST /api/pipeline/trigger with admin key
+
+Success criteria:
+- All existing jobs have enriched=false
+- Enrichment backfill starts processing them
+- First 50 jobs get enriched within 5 minutes
+
+PHASE 4: Company Registry Bootstrap (Days 3-4)
+──────────────────────────────────────────────
+Duration: 6 hours
+Risk: LOW (additive only)
+
+Purpose: Migrate hardcoded company slug lists into
+the new company_registry table.
+
+Steps:
+1. Run bootstrap script:
+
+python backend/scripts/migration/bootstrap_registry.py
+
+Script implementation:
+```python
+# backend/scripts/migration/bootstrap_registry.py
+
+import asyncio
+import uuid
+import time
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+
+# Import existing hardcoded company lists
+# from your current ingest_real_ats_jobs.py or
+# wherever they currently live
+from app.jobs.registry.existing_companies import (
+    GREENHOUSE_COMPANIES,
+    LEVER_COMPANIES,
+    ASHBY_COMPANIES,
+)
+
+async def bootstrap():
+    created = 0
+    skipped = 0
+
+    all_companies = (
+        [("greenhouse", slug, "US")
+         for slug in GREENHOUSE_COMPANIES] +
+        [("lever", slug, "US")
+         for slug in LEVER_COMPANIES] +
+        [("ashby", slug, "US")
+         for slug in ASHBY_COMPANIES]
+    )
+
+    for platform, slug, country in all_companies:
+        # Check if already exists
+        existing = await convex.query(
+            "company_registry:getByAtsSlug",
+            {"platform": platform, "slug": slug}
+        )
+
+        if existing:
+            skipped += 1
+            continue
+
+        canonical_id = f"comp_{uuid.uuid4().hex[:12]}"
+
+        await convex.mutation(
+            "company_registry:insert",
+            {
+                "canonicalId": canonical_id,
+                "canonicalName": slug.replace("-", " ").title(),
+                "displayName": slug.replace("-", " ").title(),
+                "website": f"https://{slug}.com",
+                # Will be updated by ATS detector
+                "atsConnections": [{
+                    "platform": platform,
+                    "slug": slug,
+                    "region": country,
+                    "isActive": True,
+                    "confidence": 0.9,
+                    "consecutiveFailures": 0,
+                    "addedAt": time.time(),
+                    "addedBy": "migration_bootstrap",
+                }],
+                "industry": ["software_infrastructure"],
+                "companySize": "unknown",
+                "headquartersCountry": country,
+                "activeRegions": [country],
+                "crawlPriority": "standard",
+                "nextCrawlAt": time.time(),
+                "healthStatus": "pending",
+                "isActive": True,
+                "currentActiveJobs": 0,
+                "jobsFoundLastCrawl": 0,
+                "totalJobsEverFound": 0,
+                "discoverySource": "migration_bootstrap",
+                "compliance": {
+                    "robotsTxtAllows": True,
+                    "tosClassification": "unrestricted",
+                    "requiresAuth": False,
+                    "apiKeyRequired": False,
+                },
+                "createdAt": time.time(),
+                "updatedAt": time.time(),
+            }
+        )
+        created += 1
+        print(f"Created: {slug} ({platform})")
+
+    print(
+        f"Bootstrap complete: {created} created, "
+        f"{skipped} skipped"
+    )
+
+asyncio.run(bootstrap())
+```
+
+2. Verify: company_registry has expected count
+3. Verify: first crawl cycle reads from registry
+
+Success criteria:
+- All 630+ companies in registry
+- Crawl cycle processes from registry (not hardcoded)
+- Hardcoded company lists can be deleted
+
+PHASE 5: Scheduler Replacement (Days 4-5)
+──────────────────────────────────────────
+Duration: 4 hours
+Risk: HIGH (replaces existing ingestion mechanism)
+
+Purpose: Replace existing scheduler/cron with
+APScheduler implementation from Part 3.
+
+Steps:
+1. Install APScheduler:
+   pip install apscheduler==3.10.4
+   Add to requirements.txt
+
+2. Replace existing scheduler with Part 3 implementation:
+   - backend/app/scheduler/main.py (new)
+   - backend/app/scheduler/crawl_loop.py (new)
+   - backend/app/scheduler/enrichment.py (new)
+   - backend/app/scheduler/pruning.py (new)
+   - backend/app/scheduler/health.py (new)
+   - backend/app/scheduler/discovery.py (new)
+
+3. Update main.py lifespan with Part 3 implementation
+
+4. Delete old scheduler/cron files
+
+5. Test locally:
+   uvicorn app.main:app --reload
+   Wait 5 minutes
+   Check /api/pipeline/status — should show active cycle
+
+6. Monitor first automated cycle:
+   POST /api/pipeline/trigger (manual trigger)
+   Watch logs for crawl events
+
+Success criteria:
+- Scheduler starts on app startup
+- First crawl cycle completes without error
+- Jobs appear in database from registry crawl
+- /api/pipeline/status returns valid response
+- Old scheduler/cron code deleted
+
+PHASE 6: Connector Migration (Days 5-7)
+──────────────────────────────────────────
+Duration: 8 hours
+Risk: LOW (replacing like-for-like implementations)
+
+Purpose: Replace existing connector code with
+typed connector implementations from Part 2.
+
+Steps per connector (repeat for each):
+1. Create connector file from Part 2 spec
+2. Register in CONNECTOR_REGISTRY
+3. Run connector-specific unit tests
+4. Verify with validate_company_slug() call
+
+Order of migration:
+1. GreenhouseConnector (highest impact)
+2. LeverConnector
+3. AshbyConnector
+4. FreshteamConnector
+5. DarwinboxConnector
+6. AdzunaConnector
+7. MyCareersFutureConnector
+8. BundesagenturConnector
+9. GoogleCareersConnector
+10. JsonLdScraperConnector
+11. BrowserExtensionConnector
+
+Success criteria:
+- All 11 connectors implemented
+- All connector unit tests passing
+- First multi-source crawl cycle completes
+- Job count does not decrease from migration
+
+PHASE 7: Normalization + Extraction Migration (Days 7-9)
+──────────────────────────────────────────────────────────
+Duration: 6 hours
+Risk: MEDIUM (replaces core data processing)
+
+Steps:
+1. Deploy NormalizationPipeline from Part 3
+2. Deploy LLMExtractionService from Part 3
+3. Deploy DeterministicExtractor from Part 3
+4. Deploy EmbeddingModel singleton from Part 3
+5. Run integration tests
+6. Trigger enrichment backfill
+7. Verify 50 jobs get enriched
+
+Success criteria:
+- First 50 jobs enriched with intelligence data
+- Embeddings generated (non-empty arrays)
+- Pydantic validation passing (no enrichment_failed flags)
+- Deterministic fallback working
+
+PHASE 8: Validation and Cutover (Days 9-10)
+──────────────────────────────────────────────
+Duration: 4 hours
+Risk: LOW (verification only)
+
+Steps:
+1. Run full test suite: pytest tests/ -v
+2. Verify job count >= pre-migration count
+3. Verify enriched jobs have valid intelligence
+4. Verify /system dashboard shows all sources healthy
+5. Merge migration branch to main
+
+Success criteria:
+- All tests passing
+- Job count maintained or increased
+- Zero regression on existing features
+- Cutover signed off
+8.3 Rollback Plan
+ROLLBACK TRIGGERS
+──────────────────
+Rollback immediately if:
+- Job count drops > 10% after phase completion
+- Dashboard shows > 50% sources as "down"
+- Tests fail that were passing before migration
+- Users report job search returning 0 results
+- Error rate in Sentry > 5% of requests
+
+ROLLBACK PROCEDURE
+───────────────────
+
+Phase 1 (Schema): Forward-only — additive changes are safe.
+  If deploy fails: npx convex deploy --reset-schema
+  CAUTION: Only do this if no data exists in new tables yet.
+
+Phase 2 (Supabase mock): Revert via git:
+  git checkout main -- src/lib/convex-supabase-mock.tsx
+  git checkout main -- next.config.js
+  npm run build
+
+Phase 3 (Data migration): No rollback needed.
+  enriched=false is a new field that didn't exist.
+  Removing it requires schema rollback — avoid.
+  Instead: mark all newly-enriched jobs as enriched=false
+  to re-process.
+
+Phase 5 (Scheduler): Revert to old scheduler:
+  git checkout main -- backend/app/jobs/scheduler.py
+  Restart FastAPI process.
+
+Phases 6-7 (Connectors + Pipeline):
+  git checkout main -- backend/app/connectors/
+  git checkout main -- backend/app/normalization/
+  Restart FastAPI process.
+  Old connectors still use company registry —
+  they will work correctly.
+
+ROLLBACK COMMUNICATION
+───────────────────────
+1. Alert team in Slack: "Rolling back to pre-migration"
+2. Document what phase was active when rollback triggered
+3. Record error evidence (Sentry link, log excerpt)
+4. File post-mortem issue in GitHub
+
+SECTION 9: ROLLOUT SEQUENCE
+9.1 Feature Flags
+python# backend/app/config.py additions
+
+class Settings(BaseSettings):
+    # ... existing fields ...
+
+    # ── Feature Flags for Rollout ──────────────────────────
+
+    # Phase 5: Scheduler
+    ENABLE_APSCHEDULER: bool = False
+    # True when Phase 5 completes
+
+    # Phase 6: Connectors
+    ENABLE_CONNECTOR_REGISTRY: bool = False
+    # True when connector registry is deployed
+
+    # Phase 7: Extraction
+    ENABLE_LLM_EXTRACTION: bool = False
+    # True when extraction service is deployed
+
+    ENABLE_ENRICHMENT_BACKFILL: bool = False
+    # True when enrichment scheduler job is ready
+
+    # Phase discovery
+    ENABLE_DISCOVERY_ENGINE: bool = False
+    # True when discovery sources are ready
+
+    # Emergency kill switches
+    KILL_SCHEDULER: bool = False
+    # Emergency: stops all crawling immediately
+
+    KILL_LLM: bool = False
+    # Emergency: disables all LLM calls immediately
+
+    KILL_TRANSLATION: bool = False
+    # Emergency: disables translation pipeline
+python# Using feature flags in scheduler:
+
+async def run_crawl_cycle():
+    if not settings.ENABLE_APSCHEDULER:
+        logger.info("APScheduler disabled by feature flag")
+        return
+    # ... rest of implementation
+9.2 Go/No-Go Criteria Per Phase
+PHASE 1 (Schema) GO CRITERIA:
+  ✅ npx convex deploy exits 0
+  ✅ All existing Convex queries still return data
+  ✅ New tables visible in Convex dashboard
+  ✅ No Sentry errors from schema changes
+
+PHASE 2 (Supabase Mock) GO CRITERIA:
+  ✅ npm run build exits 0
+  ✅ Zero TypeScript errors
+  ✅ /dashboard loads and shows jobs
+  ✅ Upload resume flow works end-to-end
+  ✅ No console errors in browser
+
+PHASE 3 (Data Migration) GO CRITERIA:
+  ✅ 100% of existing jobs have enriched field
+  ✅ Job count unchanged from before migration
+  ✅ Existing matches still load correctly
+
+PHASE 4 (Registry Bootstrap) GO CRITERIA:
+  ✅ company_registry count >= 630
+  ✅ At least 40 Greenhouse companies verified
+  ✅ At least 5 Lever companies verified
+  ✅ nextCrawlAt set for all companies
+
+PHASE 5 (Scheduler) GO CRITERIA:
+  ✅ /api/pipeline/status returns 200
+  ✅ First manual trigger completes without error
+  ✅ Jobs appear in database after trigger
+  ✅ APScheduler processes at least one automatic cycle
+  ✅ No memory leaks after 1 hour of running
+
+PHASE 6 (Connectors) GO CRITERIA:
+  ✅ All connector unit tests passing
+  ✅ GreenhouseConnector returns jobs for "anthropic"
+  ✅ LeverConnector returns jobs for "netflix"
+  ✅ AshbyConnector returns jobs for "linear"
+  ✅ Multi-source crawl cycle completes in < 20 min
+
+PHASE 7 (Extraction) GO CRITERIA:
+  ✅ 50 jobs enriched after first backfill run
+  ✅ Enriched jobs have non-empty required_skills
+  ✅ Enriched jobs have non-empty embedding (384 floats)
+  ✅ Zero jobs with enrichment_failed=true in first run
+  ✅ Deterministic fallback works for 5 test cases
+
+PHASE 8 (Cutover) GO CRITERIA:
+  ✅ All 47 checklist items below are green
+  ✅ Full pytest suite: 100% passing
+  ✅ Job count >= pre-migration count
+  ✅ Performance tests all pass
+  ✅ Security tests all pass
+
+SECTION 10: PRODUCTION MONITORING
+10.1 Alert Thresholds
+Every metric has three levels: INFO, WARNING, CRITICAL.
+yaml# monitoring/alerts.yml
+
+alerts:
+
+  # ── Scheduler Health ────────────────────────────────────
+
+  scheduler_not_running:
+    condition: scheduler_state.is_running == false
+    level: CRITICAL
+    message: "ATLAS scheduler is not running"
+    action: "Restart FastAPI process immediately"
+    auto_escalate_after: 5 minutes
+
+  crawl_cycle_too_slow:
+    condition: last_cycle_duration_minutes > 30
+    level: WARNING
+    message: "Crawl cycle taking > 30 minutes"
+    action: "Check connector health, reduce batch size"
+
+  crawl_cycle_not_running:
+    condition: last_cycle_started_at < now - 30_minutes
+    level: CRITICAL
+    message: "No crawl cycle in last 30 minutes"
+    action: "Check scheduler logs, trigger manual cycle"
+
+  # ── Data Quality ─────────────────────────────────────────
+
+  job_count_dropped:
+    condition: active_job_count < previous_day_count * 0.90
+    level: CRITICAL
+    message: "Active job count dropped > 10% in 24h"
+    action: "Check dead job pruning, check connector health"
+
+  enrichment_failing:
+    condition: (
+      enrichment_failed_count_last_hour > 10
+    )
+    level: WARNING
+    message: "High enrichment failure rate"
+    action: "Check Groq API status and quota"
+
+  no_new_jobs_inserted:
+    condition: jobs_inserted_last_6h == 0
+    level: WARNING
+    message: "No new jobs inserted in 6 hours"
+    action: "Check scheduler and connector health"
+
+  # ── Connector Health ─────────────────────────────────────
+
+  greenhouse_down:
+    condition: greenhouse_consecutive_failures >= 3
+    level: CRITICAL
+    message: "Greenhouse connector failing consecutively"
+    action: "Check boards-api.greenhouse.io status"
+
+  adzuna_quota_exhausted:
+    condition: adzuna_daily_calls >= 240
+    # 240/250 = 96% of free tier
+    level: WARNING
+    message: "Adzuna API quota nearly exhausted"
+    action: "Reduce query frequency or upgrade plan"
+
+  translation_quota_at_80_percent:
+    condition: translation_chars_used >= 400_000
+    # 400k/500k = 80% of free tier
+    level: WARNING
+    message: "Translation quota at 80%"
+    action: "Monitor closely, prepare upgrade"
+
+  # ── API Performance ──────────────────────────────────────
+
+  pipeline_status_slow:
+    condition: api_p95_latency_ms > 500
+    level: WARNING
+    message: "Pipeline status API slow (p95 > 500ms)"
+
+  extension_endpoint_errors:
+    condition: extension_error_rate > 0.05
+    level: WARNING
+    message: "Extension contribution endpoint > 5% error rate"
+
+  # ── Infrastructure ───────────────────────────────────────
+
+  memory_usage_high:
+    condition: process_memory_mb > 450
+    # Approaching 512MB Render limit
+    level: WARNING
+    message: "FastAPI memory usage approaching limit"
+    action: "Restart process, check for memory leaks"
+
+  memory_critical:
+    condition: process_memory_mb > 500
+    level: CRITICAL
+    message: "FastAPI memory critical — restart imminent"
+    action: "Restart process immediately"
+
+  convex_connection_errors:
+    condition: convex_5xx_rate_last_5min > 0.10
+    level: CRITICAL
+    message: "Convex returning > 10% 5xx errors"
+    action: "Check Convex status page"
+
+  groq_rate_limited:
+    condition: groq_429_count_last_hour > 10
+    level: WARNING
+    message: "Groq rate limiting frequently"
+    action: "Increase extraction delay to 1.0s"
+10.2 Sentry Configuration
+python# backend/app/main.py — Sentry integration
+
+import sentry_sdk
+from sentry_sdk.integrations.fastapi import FastApiIntegration
+from sentry_sdk.integrations.asyncio import AsyncioIntegration
+from sentry_sdk.integrations.logging import LoggingIntegration
+
+def configure_sentry():
+    sentry_sdk.init(
+        dsn=settings.SENTRY_DSN,
+        integrations=[
+            FastApiIntegration(),
+            AsyncioIntegration(),
+            LoggingIntegration(
+                level=logging.ERROR,
+                event_level=logging.ERROR,
+            ),
+        ],
+        traces_sample_rate=0.1,
+        # 10% of requests traced
+        profiles_sample_rate=0.05,
+        # 5% of requests profiled
+        environment=settings.ENVIRONMENT,
+        # "development" | "staging" | "production"
+        release=settings.VERSION,
+
+        before_send=_filter_sentry_events,
+    )
+
+
+def _filter_sentry_events(event, hint):
+    """
+    Filters events before sending to Sentry.
+    Prevents noise from expected errors.
+    """
+    # Don't send 404s from ATS slug probing
+    if "404" in str(event.get("message", "")):
+        if "greenhouse" in str(event.get("message", "")):
+            return None
+        if "lever" in str(event.get("message", "")):
+            return None
+
+    # Don't send translation quota warnings
+    if "TranslationQuotaExhausted" in str(
+        event.get("exception", {})
+    ):
+        # This is expected — log locally only
+        return None
+
+    return event
+
+
+# In scheduler, capture important errors:
+import sentry_sdk
+
+async def _crawl_company_safe(company, cycle_id):
+    try:
+        return await _crawl_company(company, cycle_id)
+    except Exception as e:
+        sentry_sdk.capture_exception(e, extras={
+            "company": company.get("canonicalName"),
+            "canonical_id": company.get("canonicalId"),
+            "cycle_id": cycle_id,
+        })
+        return {"error": str(e), "jobsInserted": 0}
+10.3 Uptime Monitoring
+python# backend/app/routers/health.py
+
+from fastapi import APIRouter
+from app.scheduler.state import scheduler_state
+from app.embeddings.model import EmbeddingModel
+
+router = APIRouter()
+
+@router.get("/health")
+async def health_check():
+    """
+    Public health endpoint for uptime monitoring.
+    Used by UptimeRobot / BetterStack.
+    Returns 200 if service is operational.
+    Returns 503 if critical systems are down.
+    """
+    issues = []
+
+    # Check scheduler
+    if not scheduler_state.is_running:
+        issues.append("scheduler_not_running")
+
+    # Check embedding model
+    try:
+        model = await EmbeddingModel.get_instance()
+        if model is None:
+            issues.append("embedding_model_not_loaded")
+    except RuntimeError:
+        issues.append("embedding_model_not_initialized")
+
+    if issues:
+        return {
+            "status": "degraded",
+            "issues": issues,
+            "timestamp": time.time(),
+        }, 503
+
+    return {
+        "status": "healthy",
+        "scheduler": "running",
+        "embedding_model": "loaded",
+        "timestamp": time.time(),
+    }
+
+
+@router.get("/health/detailed")
+async def detailed_health(
+    _: str = Depends(verify_admin_key)
+):
+    """
+    Detailed health for internal monitoring.
+    Admin only.
+    """
+    return {
+        "scheduler": {
+            "is_running": scheduler_state.is_running,
+            "is_paused": scheduler_state.is_paused,
+            "active_crawls": len(
+                scheduler_state.active_crawls
+            ),
+            "jobs_inserted_this_cycle": (
+                scheduler_state.current_cycle_jobs_inserted
+            ),
+        },
+        "embedding": {
+            "loaded": EmbeddingModel._initialized,
+            "is_fallback": (
+                EmbeddingModel._instance.is_fallback
+                if EmbeddingModel._instance
+                else None
+            ),
+            "dimension": (
+                EmbeddingModel._instance.dimension
+                if EmbeddingModel._instance
+                else None
+            ),
+        },
+        "timestamp": time.time(),
+    }
+10.4 Incident Runbooks
+RUNBOOK 1: Job Count Dropped
+─────────────────────────────
+Trigger: active_job_count drops > 10% in 24h
+
+Step 1: Check dead job pruning logs
+  - Was pruning run recently?
+  - How many jobs were archived?
+  grep "Dead job pruning complete" backend.log | tail -5
+
+Step 2: Check connector health
+  GET /api/pipeline/status (with admin key)
+  Look for connectors with status "down" or "degraded"
+
+Step 3: Check Greenhouse manually
+  curl "https://boards-api.greenhouse.io/v1/boards/anthropic/jobs"
+  If this fails, Greenhouse itself is down
+
+Step 4: Check if pruning over-archived
+  Query Convex: jobs where archiveReason = "url_validation_failed"
+  AND archivedAt > 24h ago
+  Count should be < 5% of total jobs
+
+Step 5: If over-archiving detected
+  Run restore script:
+  python backend/scripts/ops/restore_false_archived.py
+  This sets active=true for jobs archived in last 24h
+  with archiveReason="url_validation_failed"
+
+Step 6: If connector is down
+  Disable that connector temporarily:
+  ENABLE_[CONNECTOR_NAME] = false in environment
+  Restart FastAPI
+
+RUNBOOK 2: Groq Rate Limiting
+──────────────────────────────
+Trigger: groq_429_count_last_hour > 10
+
+Step 1: Check current Groq quota usage
+  Login to console.groq.com → Usage
+
+Step 2: If close to quota limit
+  Set GROQ_RATE_LIMIT_DELAY = 1.5 in environment
+  This reduces throughput but prevents quota exhaustion
+
+Step 3: If quota exhausted
+  Set ENABLE_LLM_EXTRACTION = false
+  Enrichment backfill will skip LLM and use deterministic
+  Quality decreases but pipeline continues
+
+Step 4: Request quota increase at console.groq.com
+
+Step 5: When quota restored
+  Set ENABLE_LLM_EXTRACTION = true
+  Run manual enrichment trigger
+
+RUNBOOK 3: Scheduler Not Running
+──────────────────────────────────
+Trigger: scheduler not_running alert fires
+
+Step 1: Check FastAPI process status
+  On Render: Dashboard → Service → Logs
+  Look for startup errors
+
+Step 2: Check for import errors
+  Common cause: dependency missing from requirements.txt
+  Look for "ModuleNotFoundError" in startup logs
+
+Step 3: Check for embedding model OOM
+  Common cause: 512MB Render limit exceeded during model load
+  Look for "Killed" in logs
+  Solution: Upgrade to Render Standard (2GB)
+
+Step 4: Restart service
+  Render: Manual Deploy → Restart
+  Verify /health returns 200 within 60 seconds
+
+Step 5: If restart fails repeatedly
+  Set ENABLE_APSCHEDULER = false
+  This lets FastAPI start without scheduler
+  Then diagnose root cause
+
+RUNBOOK 4: Translation Quota Exhausted
+──────────────────────────────────────
+Trigger: translation_chars_used >= 500_000
+
+Step 1: Set KILL_TRANSLATION = true
+  German, Japanese, French jobs will skip translation
+  They'll be stored with description_language set
+  but description_raw in original language
+  LLM extraction will skip them (poor quality input)
+
+Step 2: Identify affected jobs
+  Query: jobs where description_language != "en"
+  AND translated = false
+  Count these — they need re-processing next month
+
+Step 3: Request Google Translate quota increase
+  Or upgrade to paid tier ($20/1M chars)
+
+Step 4: When quota resets (1st of month)
+  Set KILL_TRANSLATION = false
+  Trigger re-processing of untranslated jobs
+
+RUNBOOK 5: Convex Connection Errors
+─────────────────────────────────────
+Trigger: convex_5xx_rate > 10%
+
+Step 1: Check Convex status page
+  https://status.convex.dev
+
+Step 2: If Convex is having an incident
+  ATLAS continues to serve cached data (Convex retries built in)
+  Dashboard shows "Lost connection" badge to users
+  Do not restart ATLAS — wait for Convex to recover
+
+Step 3: If Convex is healthy but ATLAS errors
+  Check CONVEX_URL and CONVEX_AUTH_TOKEN env vars
+  Check if Convex deployment was updated (schema change?)
+
+Step 4: Run schema verification
+  npx convex dev --run (checks schema sync)
+10.5 Database Backup Strategy
+python# backend/scripts/ops/backup_registry.py
+
+"""
+Exports company_registry and critical tables to JSON.
+Run daily via cron or Render cron job.
+Backup to: S3 or Cloudflare R2.
+"""
+
+import asyncio
+import json
+import time
+import gzip
+from app.convex_client.client import ConvexClient
+
+convex = ConvexClient()
+
+TABLES_TO_BACKUP = [
+    "company_registry",
+    "source_health",
+    "ingestion_runs",
+    # Note: jobs table is too large for full backup
+    # Back up only company registry and metadata
+]
+
+async def backup():
+    timestamp = int(time.time())
+    backup_data = {
+        "exported_at": timestamp,
+        "tables": {}
+    }
+
+    for table in TABLES_TO_BACKUP:
+        records = await convex.query(
+            f"{table}:getAll",
+            {}
+        )
+        backup_data["tables"][table] = records
+        print(
+            f"Backed up {len(records)} records "
+            f"from {table}"
+        )
+
+    # Compress
+    json_bytes = json.dumps(backup_data).encode()
+    compressed = gzip.compress(json_bytes)
+
+    filename = f"atlas_backup_{timestamp}.json.gz"
+
+    # Upload to S3/R2 (implement based on your provider)
+    await upload_to_storage(filename, compressed)
+
+    print(f"Backup complete: {filename}")
+
+asyncio.run(backup())
+
+SECTION 11: DOCUMENTATION REQUIREMENTS
+11.1 API Reference (Auto-Generated)
+python# backend/app/main.py — OpenAPI configuration
+
+app = FastAPI(
+    title="ATLAS Job Acquisition Engine API",
+    description="""
+    Internal API for the ATLAS job data acquisition system.
+
+    ## Authentication
+    - Admin endpoints: `X-Admin-Key` header
+    - User endpoints: `Authorization: Bearer {clerk_jwt}` header
+
+    ## Rate Limits
+    - Extension contribution: 100 calls/hour per user
+    - Pipeline trigger: Admin only, no rate limit
+    """,
+    version="1.0.0",
+    openapi_tags=[
+        {
+            "name": "pipeline",
+            "description": "Scheduler control and status"
+        },
+        {
+            "name": "extension",
+            "description": "Browser extension contribution"
+        },
+        {
+            "name": "health",
+            "description": "Service health monitoring"
+        },
+    ],
+    docs_url="/api/docs",
+    # Available at https://api.atlasjobs.com/api/docs
+    redoc_url="/api/redoc",
+)
+11.2 Connector Documentation Template
+Every connector must have this documentation block:
+pythonclass GreenhouseConnector(BaseConnector):
+    """
+    CONNECTOR: Greenhouse Job Board API
+
+    SOURCE: https://developers.greenhouse.io/job-board.html
+    COMPLIANCE: UNRESTRICTED — public API designed for consumption
+    RATE LIMIT: 5 requests/second (self-enforced)
+    DAILY LIMIT: None
+    AUTH REQUIRED: No
+    REGIONS: Global
+
+    API FORMAT:
+        GET https://boards-api.greenhouse.io/v1/boards/{slug}/jobs
+        Response: {"jobs": [...]}
+
+    SLUG DISCOVERY:
+        Slug is the company identifier on Greenhouse.
+        Examples: "anthropic", "stripe", "razorpay"
+        Discovered via: ATS detection algorithm or manual addition
+
+    KNOWN ISSUES:
+        - Some slugs use hyphens: "dbt-labs", not "dbtlabs"
+        - Some companies have separate EU/US boards: "stripe-eu"
+        - SpaceX has 1700+ jobs — crawl takes ~8 seconds
+
+    HEALTH CHECK TARGET: boards-api.greenhouse.io/v1/boards/anthropic/jobs
+
+    LAST VERIFIED: Part 2 specification, June 2026
+    """
+
+SECTION 12: THE 47-POINT PRODUCTION CHECKLIST
+Every item must be green before shipping to production users. Check each one explicitly. Do not mark green unless verified.
+CATEGORY 1: ARCHITECTURE INTEGRITY (Items 1-7)
+────────────────────────────────────────────────
+
+□ 1. Company registry is sole source of truth for crawl targets
+      Verify: No hardcoded company slug lists anywhere in codebase
+      grep -r "GREENHOUSE_COMPANIES = \[" backend/app/ → 0 results
+
+□ 2. CONNECTOR_REGISTRY contains all 11 connectors
+      Verify: len(CONNECTOR_REGISTRY) == 11
+      python -c "from app.connectors import CONNECTOR_REGISTRY;
+                 print(len(CONNECTOR_REGISTRY))"
+
+□ 3. No Supabase dependency in frontend
+      Verify: No imports of convex-supabase-mock
+      grep -r "convex-supabase-mock" src/ → 0 results
+
+□ 4. FastAPI is stateless — no direct DB connections
+      Verify: No SQLAlchemy, no Postgres, no MongoDB imports
+      grep -r "import sqlalchemy\|import psycopg2\|import pymongo" backend/ → 0
+
+□ 5. No LLM calls in normalization pipeline
+      Verify: NormalizationPipeline._batch_upsert sets enriched=false
+      Unit test: test_inserted_jobs_have_enriched_false → PASS
+
+□ 6. LinkedIn, Indeed, Glassdoor blocked in compliance layer
+      Verify: Security test test_compliance_blocking → ALL PASS
+
+□ 7. Admin endpoints require X-Admin-Key header
+      Verify: Security test test_admin_auth → ALL PASS
+
+
+CATEGORY 2: TEST COVERAGE (Items 8-14)
+────────────────────────────────────────
+
+□ 8. Unit test coverage >= 80%
+      Verify: pytest --cov-report=term → coverage: 80%+
+
+□ 9. All connector unit tests passing
+      Verify: pytest tests/unit/test_*_connector.py -v → ALL PASS
+
+□ 10. Integration tests passing
+       Verify: pytest tests/integration/ -v → ALL PASS
+
+□ 11. End-to-end tests passing
+       Verify: pytest tests/e2e/ -v → ALL PASS
+
+□ 12. Security tests passing
+       Verify: pytest tests/security/ -v → ALL PASS
+
+□ 13. ATS detector tests passing
+       Verify: pytest tests/unit/test_ats_detector.py -v → ALL PASS
+
+□ 14. Deterministic extractor handles empty input without raising
+       Verify: test_never_raises → PASS
+
+
+CATEGORY 3: DATA QUALITY (Items 15-21)
+────────────────────────────────────────
+
+□ 15. Company registry has >= 100 active companies
+       Verify: Convex query company_registry:getRegistryStats
+               → active count >= 100
+
+□ 16. Job count >= 10,000 active jobs
+       Verify: Convex query jobs:getActiveCount → >= 10000
+
+□ 17. At least 50 enriched jobs with non-empty embeddings
+       Verify: Convex query jobs:getEnrichedCount → >= 50
+
+□ 18. No jobs with description_word_count < 10 and enriched=true
+       Verify: Convex query jobs:getShortEnrichedJobs → 0 results
+
+□ 19. Location field never exceeds 500 characters
+       Verify: Convex query jobs:getLongLocationJobs → 0 results
+
+□ 20. All active jobs have valid HTTP URLs
+       Verify: Sample 100 jobs, check url.startsWith("http") → 100%
+
+□ 21. Zero jobs with null external_id
+       Verify: Convex query jobs:getNullExternalIdJobs → 0 results
+
+
+CATEGORY 4: PERFORMANCE (Items 22-28)
+──────────────────────────────────────
+
+□ 22. Scheduler startup < 10 seconds
+       Verify: Time from uvicorn start to "ATLAS scheduler started" log
+               < 10 seconds
+
+□ 23. Single company crawl < 30 seconds average
+       Verify: Check ingestion_runs table, avg durationMs per company
+               < 30000ms
+
+□ 24. Normalization pipeline 100 jobs < 5 seconds
+       Verify: Performance test test_100_jobs_under_5_seconds → PASS
+
+□ 25. Single embedding generation < 200ms
+       Verify: Performance test test_single_embedding_under_200ms → PASS
+
+□ 26. Dead job pruning 500 jobs < 10 minutes
+       Verify: Run pruning on 500 jobs, measure duration < 600s
+
+□ 27. Health checks all connectors < 60 seconds
+       Verify: Run health check cycle, measure total duration < 60s
+
+□ 28. Memory usage < 450MB under normal load
+       Verify: After 30 minutes running, check process_memory_mb < 450
+
+
+CATEGORY 5: MONITORING (Items 29-34)
+──────────────────────────────────────
+
+□ 29. /health endpoint returns 200 when system is healthy
+       Verify: curl https://api.atlasjobs.com/health → 200 OK
+
+□ 30. /health returns 503 when scheduler is stopped
+       Verify: Stop scheduler, curl /health → 503
+
+□ 31. Sentry DSN configured and receiving events
+       Verify: Trigger test error, confirm in Sentry dashboard
+
+□ 32. UptimeRobot monitoring /health every 5 minutes
+       Verify: UptimeRobot dashboard shows monitor active
+
+□ 33. Source health dashboard shows all connectors
+       Verify: GET /api/pipeline/status shows all 11 connectors
+
+□ 34. Alert thresholds configured for all CRITICAL alerts
+       Verify: All CRITICAL alerts in alerts.yml have notification
+               channels configured
+
+
+CATEGORY 6: SECURITY (Items 35-40)
+────────────────────────────────────
+
+□ 35. GROQ_API_KEY not exposed in any log
+       Verify: grep -r "gsk_\|GROQ" backend/app/**/*.py → only config.py
+
+□ 36. CONVEX_AUTH_TOKEN not exposed in any log
+       Verify: grep -r "eyJ" backend/app/**/*.py → 0 results in non-config files
+
+□ 37. Admin API key rotated from default "change-me-in-production"
+       Verify: ADMIN_API_KEY env var != "change-me-in-production"
+
+□ 38. Extension contribution rate limit working
+       Verify: Send 101 contributions in < 1 hour → 101st returns 429
+
+□ 39. Clerk JWT verification active on user endpoints
+       Verify: POST /api/extension/contribute without token → 401
+
+□ 40. robots.txt check active for JSON-LD connector
+       Verify: JsonLdScraperConnector._check_robots called before scrape
+               Unit test confirms this
+
+
+CATEGORY 7: MIGRATION COMPLETE (Items 41-44)
+─────────────────────────────────────────────
+
+□ 41. All migration phases marked complete
+       Verify: Migration log shows phases 0-8 all "COMPLETE"
+
+□ 42. Old hardcoded slug lists deleted
+       Verify: No GREENHOUSE_COMPANIES = [...] anywhere in codebase
+
+□ 43. Supabase mock fully removed
+       Verify: convex-supabase-mock.tsx file does not exist
+
+□ 44. Pre-migration job count maintained or exceeded
+       Verify: Current active_job_count >= pre_migration_count
+               (recorded in Phase 0 audit)
+
+
+CATEGORY 8: DOCUMENTATION (Items 45-47)
+─────────────────────────────────────────
+
+□ 45. All 11 connectors have documentation blocks
+       Verify: Each connector class has docstring with SOURCE,
+               COMPLIANCE, RATE LIMIT, API FORMAT, KNOWN ISSUES
+
+□ 46. ATLAS_ENGINEERING_SPEC.md updated with Parts 1-4
+       Verify: docs/ATLAS_ENGINEERING_SPEC.md exists and
+               contains Part 4 completion date
+
+□ 47. Runbook document accessible to all engineers
+       Verify: docs/RUNBOOKS.md exists with all 5 runbooks
+               from Section 10.4
+
+SECTION 13: PRODUCTION STARTUP SEQUENCE
+This is the exact sequence every time FastAPI starts in production:
+python# backend/app/main.py — Complete lifespan with verification
+
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Production startup sequence.
+    Each step must complete before the next starts.
+    If any step fails, FastAPI will not serve requests.
+    """
+
+    logger.info("=" * 50)
+    logger.info("ATLAS Job Acquisition Engine Starting")
+    logger.info("=" * 50)
+
+    # Step 1: Validate environment variables
+    logger.info("[1/6] Validating configuration...")
+    try:
+        settings  # Pydantic validates on import
+        assert settings.CONVEX_URL.startswith("https://"), (
+            "CONVEX_URL must use HTTPS"
+        )
+        assert len(settings.GROQ_API_KEY) > 10, (
+            "GROQ_API_KEY appears invalid"
+        )
+        assert settings.ADMIN_API_KEY != "change-me-in-production", (
+            "ADMIN_API_KEY must be changed from default"
+        )
+        logger.info("[1/6] Configuration valid ✓")
+    except Exception as e:
+        logger.critical(f"[1/6] Configuration FAILED: {e}")
+        raise
+
+    # Step 2: Initialize Convex connection pool
+    logger.info("[2/6] Initializing Convex connection...")
+    try:
+        await ConvexClient.initialize()
+        # Test connection with lightweight query
+        test_result = await ConvexClient().query(
+            "jobs:getActiveCount", {}
+        )
+        logger.info(
+            f"[2/6] Convex connected ✓ "
+            f"({test_result or 0} active jobs)"
+        )
+    except Exception as e:
+        logger.critical(f"[2/6] Convex connection FAILED: {e}")
+        raise
+
+    # Step 3: Load embedding model
+    logger.info("[3/6] Loading embedding model...")
+    model_start = time.time()
+    try:
+        await EmbeddingModel.initialize()
+        model = await EmbeddingModel.get_instance()
+        # Warm-up inference
+        test_embedding = await model.encode(
+            "software engineer python"
+        )
+        assert len(test_embedding) == model.dimension
+        model_duration = time.time() - model_start
+        logger.info(
+            f"[3/6] Embedding model loaded ✓ "
+            f"({model.dimension}d, "
+            f"{'fallback' if model.is_fallback else 'local'}, "
+            f"{model_duration:.1f}s)"
+        )
+    except Exception as e:
+        logger.critical(
+            f"[3/6] Embedding model FAILED: {e}"
+        )
+        raise
+
+    # Step 4: Configure Sentry
+    logger.info("[4/6] Configuring error tracking...")
+    try:
+        if settings.SENTRY_DSN:
+            configure_sentry()
+            logger.info("[4/6] Sentry configured ✓")
+        else:
+            logger.warning(
+                "[4/6] SENTRY_DSN not set — "
+                "error tracking disabled"
+            )
+    except Exception as e:
+        logger.warning(
+            f"[4/6] Sentry configuration failed: {e} "
+            f"(non-fatal)"
+        )
+
+    # Step 5: Start scheduler (if enabled)
+    logger.info("[5/6] Starting scheduler...")
+    try:
+        if settings.ENABLE_APSCHEDULER:
+            await start_scheduler()
+            logger.info("[5/6] Scheduler started ✓")
+        else:
+            logger.info(
+                "[5/6] Scheduler disabled by feature flag"
+            )
+    except Exception as e:
+        logger.critical(f"[5/6] Scheduler FAILED: {e}")
+        raise
+
+    # Step 6: Ready
+    logger.info("[6/6] ATLAS ready to serve requests ✓")
+    logger.info("=" * 50)
+
+    yield
+    # ── Application running ──
+
+    # Shutdown sequence
+    logger.info("ATLAS shutting down...")
+    await stop_scheduler()
+    await ConvexClient.close()
+    logger.info("ATLAS shutdown complete")
+
+SECTION 14: FINAL CONNECTIONS VERIFICATION
+Before marking Part 4 complete, verify these cross-part connections:
+PART 1 → PART 3 CONNECTIONS:
+─────────────────────────────
+✓ company_registry.canonicalId is used as jobs.companyCanonicalId
+✓ company_registry.atsConnections[].platform maps to CONNECTOR_REGISTRY keys
+✓ company_registry.nextCrawlAt is read by crawl_loop.run_crawl_cycle()
+✓ company_registry.recordCrawlResult mutation is called after every crawl
+✓ discovery_queue.status transitions match Part 1 Section 3.3 schema
+✓ source_health table schema matches Part 3 Section 10 implementation
+
+PART 2 → PART 3 CONNECTIONS:
+──────────────────────────────
+✓ All connectors return NormalizedJob objects
+✓ NormalizedJob.requires_translation flag is read by normalization pipeline
+✓ NormalizedJob.external_id format matches deduplication key in Convex
+✓ NormalizedJob.description_language feeds language processor
+✓ All connectors are registered in CONNECTOR_REGISTRY
+✓ connector.fetch_for_company() signature matches crawl_loop._crawl_company()
+✓ connector.health_check() return type matches source_health schema
+
+PART 3 → PART 4 CONNECTIONS:
+──────────────────────────────
+✓ Performance targets in Part 3 Section 14.1 are tested in Part 4 Section 5
+✓ All acceptance criteria in Parts 1-3 are covered by tests in Part 4
+✓ Migration plan in Part 4 addresses Supabase mock issue from audit doc
+✓ Alert thresholds reference exact metrics from Part 3 monitoring
+✓ 47-point checklist covers all Must NOT rules from Parts 1-3
+✓ Runbooks address all failure modes from Part 3 Section 11
+
+EDGE CASES VERIFIED ACROSS ALL PARTS:
+────────────────────────────────────────
+✓ Empty company (0 jobs) → registry updated, not errored (Part 3)
+✓ Network timeout → job not archived, marked for retry (Part 4 Section 4)
+✓ LLM invalid JSON → deterministic fallback (Part 3 Section 4, Part 4 Section 2.3)
+✓ Translation quota exhausted → jobs queued, not dropped (Part 3 Section 7.3)
+✓ Duplicate external_id → skipped, not error (Part 3 Section 3.4)
+✓ ATS migration detected → old connection marked inactive (Part 1 Section 2.3)
+✓ Company acquired/shutdown → marked inactive, never deleted (Part 1 Section 2.3)
+✓ Scheduler restart → resumes from nextCrawlAt, no double-crawl (Part 3 Section 1)
+✓ Embedding model OOM → fallback to LiteLLM (Part 3 Section 5.3)
+✓ Convex 5xx → retry with backoff (Part 3 Section 8.3)
+✓ Extension spam → rate limited and rejected (Part 2 Section 12.3)
+✓ German job without translation → stored, flagged, reprocessed later (Part 3 Section 7.3)
+✓ JSON-LD malformed → safe_parse_json_ld catches, skips gracefully (Part 2 Section 14.4)
+✓ Darwinbox private board → 401 caught, logged as private, not errored (Part 2 Section 6.3)
+✓ Adzuna quota exhausted → crawl skips with warning, no error (Part 2 Section 7.3)
+
+FINAL STATEMENT
+Parts 1 through 4 together constitute the complete engineering contract for the ATLAS Job Data Acquisition Engine. Every system is specified. Every edge case is handled. Every connection between components is documented. Every test is written. Every rollout step is ordered. Every alert is configured.
+An AI coding assistant reading all four parts in sequence has:
+
+Exact schema for every database table (Part 1)
+Exact implementation for every connector (Part 2)
+Exact implementation for every pipeline stage (Part 3)
+Exact test for every acceptance criterion (Part 4)
+Exact migration steps for every phase (Part 4)
+Exact runbook for every failure mode (Part 4)

@@ -3,7 +3,7 @@
 This audit investigates the runtime exception:
 `Failed to retrieve file from Convex storage: This Convex deployment does not have HTTP actions enabled.`
 
----
+
 
 ## 1. Executive Summary
 * **The Problem:** The FastAPI backend attempts to fetch file bytes directly from the Convex Site server at `/api/storage/<storageId>`. However, the request fails because the Convex deployment has **no HTTP actions configured**, as there is no `convex/http.ts` routing file.

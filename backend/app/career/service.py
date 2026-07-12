@@ -134,7 +134,7 @@ def parse_db_match(m: dict) -> MatchIntelligence:
     parsed = {
         "jobId": m.get("jobId"),
         "score": score,
-        "confidence": m.get("confidence") or 80.0,
+        "confidence": m.get("confidence"),
         "difficulty": m.get("difficulty") or "medium",
         "explanation": explanation,
         "breakdown": m.get("breakdown") or {

@@ -866,7 +866,18 @@ export default function OnboardingPage() {
           </div>
 
           {/* Stepper Actions */}
-          <div className="flex justify-end pt-4 border-t border-white/[0.04]">
+          <div className="flex justify-between items-center pt-4 border-t border-white/[0.04] gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.setItem('skipOnboarding', 'true')
+                sessionStorage.setItem('skipOnboarding', 'true')
+                router.push('/results')
+              }}
+              className="text-xs font-semibold text-white/40 hover:text-white/80 transition-colors py-2.5 px-4 rounded-xl hover:bg-white/[0.03] cursor-pointer"
+            >
+              Skip Onboarding
+            </button>
             <button
               onClick={() => {
                 if (isStep1Valid()) {

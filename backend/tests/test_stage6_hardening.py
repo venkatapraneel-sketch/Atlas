@@ -4,17 +4,20 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.jobs.scheduler import control_state, validate_link
 from app.utils.security import verify_token
+from app.auth.admin import verify_admin_key
 
 client = TestClient(app)
 
 # Mock headers for API authentication bypass
 MOCK_HEADERS = {
-    "Authorization": "Bearer mock-token"
+    "Authorization": "Bearer mock-token",
+    "X-Admin-Key": "admin-secret-key"
 }
 
 @pytest.fixture(autouse=True)
 def override_verify_token():
     app.dependency_overrides[verify_token] = lambda: {"sub": "user_test123"}
+    app.dependency_overrides[verify_admin_key] = lambda: "admin-secret-key"
     yield
     app.dependency_overrides.clear()
 

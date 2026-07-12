@@ -1,6 +1,8 @@
 'use client';
 
 import React, { ReactNode, createContext, useContext, useState, useEffect } from 'react';
+import { SEED_COMPANIES, buildSeedIntelligence } from './company-seed-data';
+
 
 // Proxy all Supabase requests through our server-side API endpoint to prevent secret key leakage and browser blockages.
 const SUPABASE_URL = "/api/supabase";
@@ -39,7 +41,12 @@ async function getInternalUserId(clerkId: string | null): Promise<string | null>
 
 const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL || "http://127.0.0.1:3210";
 
+let isConvexDevServerOffline = true;
+
 async function callConvexDevServer(type: 'query' | 'mutation', path: string, args: any) {
+  if (isConvexDevServerOffline) {
+    return null;
+  }
   try {
     const res = await fetch(`${CONVEX_URL}/api/${type}`, {
       method: 'POST',
@@ -53,17 +60,18 @@ async function callConvexDevServer(type: 'query' | 'mutation', path: string, arg
       })
     });
     if (!res.ok) {
-      console.error(`Convex HTTP ${type} failed for ${path}:`, await res.text());
+      console.warn(`Convex HTTP ${type} failed for ${path}:`, await res.text());
       return null;
     }
     const data = await res.json();
     if (data.status === 'error') {
-      console.error(`Convex HTTP ${type} returned error for ${path}:`, data.errorMessage);
+      console.warn(`Convex HTTP ${type} returned error for ${path}:`, data.errorMessage);
       return null;
     }
     return data.value;
   } catch (err) {
-    console.error(`Failed to call Convex Dev Server for ${path}:`, err);
+    isConvexDevServerOffline = true;
+    console.warn(`Convex Dev Server is offline (${CONVEX_URL}). Falling back to Supabase mock for all subsequent operations.`);
     return null;
   }
 }
@@ -88,6 +96,48 @@ async function fetchLocalExtensions(cid?: string) {
   }
 }
 
+function getCreativeDescription(name: string, industry: string, desc: string | null): string {
+  const cleanName = name.trim().toLowerCase();
+  
+  if (cleanName.includes('spacex')) {
+    return "SpaceX is an aerospace pioneer developing reusable orbital rockets (Falcon 9, Starship) and satellite internet (Starlink) to enable multi-planetary life.";
+  }
+  if (cleanName.includes('databricks')) {
+    return "Databricks is the data intelligence platform pioneer, unified under the lakehouse architecture and driving open-source AI, Apache Spark, and Delta Lake.";
+  }
+  if (cleanName.includes('elastic')) {
+    return "Elastic is the search analytics leader, creator of the Elastic Search platform, Kibana, and enterprise search, observability, and security solutions.";
+  }
+  if (cleanName.includes('microsoft')) {
+    return "Microsoft is a global technology leader developing enterprise cloud services (Azure), professional networks (LinkedIn), and generative AI innovations.";
+  }
+  if (cleanName.includes('google')) {
+    return "Google is a world leader in search engineering, digital ads, mobile platforms (Android), and state-of-the-art AI infrastructure (Gemini, GCP).";
+  }
+  if (cleanName.includes('amazon')) {
+    return "Amazon is a global ecommerce leader and cloud computing pioneer (AWS), managing global logistics networks and enterprise cloud solutions.";
+  }
+  if (cleanName.includes('meta')) {
+    return "Meta is a social technology company building global connection systems, open-source LLMs (Llama), and advanced virtual/augmented reality platforms.";
+  }
+  if (cleanName.includes('apple')) {
+    return "Apple is a premium hardware and software innovator, developing custom Silicon (M-series), personal electronics (iPhone, Mac), and ecosystem services.";
+  }
+  if (cleanName.includes('netflix')) {
+    return "Netflix is the world's leading streaming entertainment service, pioneering cloud streaming engineering, high-throughput delivery, and personalization systems.";
+  }
+  if (cleanName.includes('uber')) {
+    return "Uber is a global mobility and logistics platform, pioneering real-time dispatch matching, mapping, and food delivery systems.";
+  }
+
+  if (!desc || desc.includes("leading organization in the technology sector")) {
+    const ind = industry || "technology";
+    return `${name} is an innovative organization pioneering solutions and high-scale engineering systems within the ${ind.toLowerCase()} sector.`;
+  }
+  
+  return desc;
+}
+
 function mapIntelligence(c: any, intel: any, ext: any) {
   const baseIntel = intel ? {
     canonicalName: intel.canonical_name || c.canonical_name || c.display_name,
@@ -105,7 +155,7 @@ function mapIntelligence(c: any, intel: any, ext: any) {
     stockTicker: intel.stock_ticker || c.stock_ticker,
     fundingStage: intel.funding_stage || c.funding_stage,
     parentCompany: intel.parent_company || c.parent_company,
-    description: intel.description || c.description,
+    description: getCreativeDescription(intel.canonical_name || c.canonical_name || c.display_name || "Unknown Company", intel.industry || c.industry || "Technology", intel.description || c.description),
     productsServices: intel.products_services || [],
     businessDomains: intel.business_domains || [],
     hiringActivity: intel.hiring_activity || 'medium',
@@ -209,7 +259,7 @@ function mapIntelligence(c: any, intel: any, ext: any) {
     stockTicker: null,
     fundingStage: null,
     parentCompany: null,
-    description: c.description || `${c.display_name || c.canonical_name} is a leading organization in the ${c.industry || 'technology'} sector.`,
+    description: getCreativeDescription(c.display_name || c.canonical_name || "Unknown Company", c.industry || "Technology", c.description),
     productsServices: [],
     businessDomains: [],
     hiringActivity: c.active_jobs_count > 0 ? "high" : "medium",
@@ -470,11 +520,39 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       const cid = args?.companyId;
       if (!cid) return null;
 
+      // ── Seed company fast-path ──────────────────────────────
+      if (cid.startsWith('seed-')) {
+        const seedEntry = SEED_COMPANIES.find(s => s.id === cid);
+        if (!seedEntry) return null;
+
+        const intelligence = buildSeedIntelligence(seedEntry);
+
+        return {
+          company: {
+            _id: seedEntry.id,
+            name: seedEntry.display_name,
+            logoUrl: seedEntry.logo_url,
+            industry: seedEntry.industry,
+            description: seedEntry.description,
+            atsPlatform: seedEntry.ats_platform,
+            atsSlug: null,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+          intelligence,
+          openJobs: [],
+          candidateInsights: undefined,
+          applicationHistory: undefined,
+        };
+      }
+      // ── End seed fast-path ──────────────────────────────────
+
       const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?id=eq.${cid}&limit=1`, { headers });
       if (!res.ok) return null;
       const data = await res.json();
       const companyRegistry = data[0] || null;
       if (!companyRegistry) return null;
+
 
       const ext = await fetchLocalExtensions(cid);
 
@@ -496,7 +574,7 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
 
       const mappedIntel = mapIntelligence(companyRegistry, intelRecord, ext);
 
-      const jobsRes = await fetch(`${SUPABASE_URL}/rest/v1/jobs?company=eq.${companyRegistry.display_name || companyRegistry.canonical_name}&active=eq.true`, { headers });
+      const jobsRes = await fetch(`${SUPABASE_URL}/rest/v1/jobs?company=ilike.${companyRegistry.display_name || companyRegistry.canonical_name}&active=eq.true&limit=2000`, { headers });
       const openJobsList = jobsRes.ok ? await jobsRes.json() : [];
       const openJobs = openJobsList.map((j: any) => ({
         _id: j.id,
@@ -665,9 +743,98 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
     if (path.includes("company_intelligence:search") || path.includes("company_intelligence:listAll")) {
       const isSearch = path.includes("company_intelligence:search");
       
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?limit=100`, { headers });
-      if (!res.ok) return [];
-      const companies = await res.json();
+      // Try to load from Supabase; fall back to seed data if empty or unavailable
+      let companies: any[] = [];
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?order=active_jobs_count.desc.nullslast&limit=500`, { headers });
+        if (res.ok) {
+          const raw = await res.json();
+          if (Array.isArray(raw)) companies = raw;
+        }
+      } catch (_) {
+        // Network error — fall through to seed data
+      }
+
+      // ── SEED FALLBACK ──────────────────────────────────────
+      // If Supabase returned nothing (table empty, not set up, etc.)
+      // use the built-in company seed dataset so the page is never blank.
+      const usingSeedData = companies.length === 0;
+      if (usingSeedData) {
+        const seedMapped = SEED_COMPANIES.map(s => ({
+          company: {
+            _id: s.id,
+            name: s.display_name,
+            logoUrl: s.logo_url,
+            industry: s.industry,
+            description: s.description,
+          },
+          intelligence: buildSeedIntelligence(s),
+        }));
+
+        // Apply search/filter on seed data identically to Supabase path
+        let filtered = seedMapped;
+
+        if (isSearch) {
+          if (args?.queryText) {
+            const q = args.queryText.toLowerCase();
+            filtered = filtered.filter((item: any) => {
+              return item.company.name.toLowerCase().includes(q) ||
+                (item.intelligence.description || '').toLowerCase().includes(q) ||
+                item.intelligence.aliases.some((a: string) => a.toLowerCase().includes(q));
+            });
+          }
+          if (args?.industry) {
+            const ind = args.industry.toLowerCase();
+            filtered = filtered.filter((item: any) =>
+              (item.intelligence.industry || '').toLowerCase().includes(ind)
+            );
+          }
+          if (args?.location) {
+            const loc = args.location.toLowerCase();
+            filtered = filtered.filter((item: any) =>
+              (item.intelligence.headquarters || '').toLowerCase().includes(loc)
+            );
+          }
+          if (args?.companySize) {
+            filtered = filtered.filter((item: any) => item.intelligence.companySize === args.companySize);
+          }
+          if (args?.publicPrivateStatus) {
+            filtered = filtered.filter((item: any) => item.intelligence.publicPrivateStatus === args.publicPrivateStatus);
+          }
+          if (args?.remoteHiring) {
+            filtered = filtered.filter((item: any) => item.intelligence.remoteHiring === true);
+          }
+          if (args?.internshipHiring) {
+            filtered = filtered.filter((item: any) => item.intelligence.internshipHiring === true);
+          }
+          if (args?.newGradHiring) {
+            filtered = filtered.filter((item: any) => item.intelligence.newGradHiring === true);
+          }
+          if (args?.engineeringHiring) {
+            filtered = filtered.filter((item: any) => (item.intelligence.rolesDistribution?.engineeringRolesCount ?? 0) > 0);
+          }
+          if (args?.technology) {
+            const tech = args.technology.toLowerCase();
+            filtered = filtered.filter((item: any) => {
+              const stack = item.intelligence.technologyStack;
+              if (!stack) return false;
+              return (
+                stack.languages.some((t: string) => t.toLowerCase() === tech) ||
+                stack.frameworks.some((t: string) => t.toLowerCase() === tech) ||
+                stack.cloudPlatforms.some((t: string) => t.toLowerCase() === tech) ||
+                stack.databases.some((t: string) => t.toLowerCase() === tech) ||
+                stack.aiTechnologies.some((t: string) => t.toLowerCase() === tech) ||
+                stack.developerTools.some((t: string) => t.toLowerCase() === tech) ||
+                stack.infrastructureTools.some((t: string) => t.toLowerCase() === tech)
+              );
+            });
+          }
+        }
+
+        return filtered;
+      }
+      // ── END SEED FALLBACK ───────────────────────────────────
+
 
       let intelMap: Record<string, any> = {};
       if (companies.length > 0) {
@@ -810,9 +977,12 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       if (args?.employmentType?.length > 0 && !args.employmentType.includes("All")) {
         params.set("employmentType", args.employmentType.join(","));
       }
+      if (args?.disciplines?.length > 0) {
+        params.set("disciplines", args.disciplines.join(","));
+      }
       if (internalUserId) params.set("userId", internalUserId);
 
-      const res = await fetch(`/api/jobs/list?${params.toString()}`);
+      const res = await fetch(`/api/jobs/list?${params.toString()}`, { cache: 'no-store' });
       if (!res.ok) {
         return { page: [], isDone: true, continueCursor: "", totalActiveJobs: 0, totalMatchedJobs: 0, totalCount: 0 };
       }
@@ -1214,7 +1384,7 @@ export function useMutation(apiPathObj: any) {
   const path = getConvexPath(apiPathObj);
   const clerkId = useContext(ClerkUserContext);
 
-  return async (args: any) => {
+  return async (args?: any) => {
     console.log(`[Mock useMutation] executing: "${path}"`, args);
     return await executeSupabaseMutation(path, args, clerkId);
   };

@@ -926,4 +926,293 @@ export const migrateExistingDescriptions = mutation({
   },
 });
 
+export const checkExternalIdsBatch = query({
+  args: { externalIds: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const existingIds: string[] = [];
+    for (const extId of args.externalIds) {
+      const match = await ctx.db
+        .query("jobs")
+        .withIndex("by_externalId", q => q.eq("externalId", extId))
+        .first();
+      if (match) {
+        existingIds.push(extId);
+      }
+    }
+    return { existingIds };
+  }
+});
+
+export const batchInsert = mutation({
+  args: {
+    jobs: v.array(v.any())
+  },
+  handler: async (ctx, args) => {
+    let inserted = 0;
+    let failed = 0;
+    for (const job of args.jobs) {
+      try {
+        const { descriptionRaw, ...jobData } = job;
+        const jobId = await ctx.db.insert("jobs", {
+          externalId: jobData.externalId,
+          source: jobData.source,
+          title: jobData.title,
+          company: jobData.company,
+          location: jobData.location || "Remote",
+          url: jobData.url,
+          active: jobData.active,
+          description: "", // Keep description in separate table
+          terms: jobData.terms || ["New Grad"],
+          atsPlatform: jobData.atsPlatform || "other",
+          atsSlug: jobData.atsSlug || "",
+          atsConfidence: jobData.atsConfidence || 1.0,
+          datePosted: jobData.datePosted || Date.now() / 1000,
+          remoteStatus: jobData.remoteStatus || "onsite",
+          employmentType: jobData.employmentType || "full_time",
+          requiredSkills: jobData.requiredSkills || [],
+          preferredSkills: jobData.preferredSkills || [],
+          experienceYearsRequired: jobData.experienceYearsRequired || 0,
+          educationRequired: jobData.educationRequired || "any",
+          sponsorsVisa: jobData.sponsorsVisa || false,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        if (descriptionRaw) {
+          await ctx.db.insert("job_descriptions", {
+            jobId,
+            description: descriptionRaw,
+          });
+        }
+        // Resolve canonical group
+        const canonicalGroupId = await resolveCanonicalGroup(ctx, jobId, {
+          company: jobData.company,
+          title: jobData.title,
+          location: jobData.location || "Remote",
+          employmentType: jobData.employmentType || "full_time",
+          remoteStatus: jobData.remoteStatus || "onsite",
+          active: jobData.active,
+        });
+        await ctx.db.patch(jobId, { canonicalGroupId });
+        inserted++;
+      } catch (err) {
+        failed++;
+      }
+    }
+    return { inserted, failed };
+  }
+});
+
+
+export const batchUpdate = mutation({
+  args: {
+    jobs: v.array(v.object({
+      externalId: v.string(),
+      active: v.boolean(),
+      dateCloses: v.optional(v.number()),
+      updatedAt: v.number(),
+    }))
+  },
+  handler: async (ctx, args) => {
+    let updated = 0;
+    for (const job of args.jobs) {
+      const existing = await ctx.db
+        .query("jobs")
+        .withIndex("by_externalId", q => q.eq("externalId", job.externalId))
+        .unique();
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          active: job.active,
+          updatedAt: Date.now(),
+        });
+        if (existing.canonicalGroupId) {
+          await updateGroupActiveStatus(ctx, existing.canonicalGroupId);
+        }
+        updated++;
+      }
+    }
+    return { updated };
+  }
+});
+
+export const getUnenrichedJobs = query({
+  args: {
+    limit: v.number(),
+    minWordCount: v.number()
+  },
+  handler: async (ctx, args) => {
+    const activeJobs = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", q => q.eq("active", true))
+      .collect();
+
+    const unenriched = [];
+    for (const job of activeJobs) {
+      if (job.enriched === false || job.enriched === undefined) {
+        const descDoc = await ctx.db
+          .query("job_descriptions")
+          .withIndex("by_jobId", q => q.eq("jobId", job._id))
+          .unique();
+        
+        const descText = descDoc?.description || "";
+        const wordCount = descText.split(/\s+/).length;
+        if (wordCount >= args.minWordCount) {
+          unenriched.push({
+            _id: job._id,
+            title: job.title,
+            companyCanonicalId: job.company,
+            descriptionRaw: descText
+          });
+          if (unenriched.length >= args.limit) {
+            break;
+          }
+        }
+      }
+    }
+    return unenriched;
+  }
+});
+
+export const markEnrichmentFailed = mutation({
+  args: { jobId: v.id("jobs") },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.jobId, {
+      enriched: false,
+      enrichmentFailed: true,
+      updatedAt: Date.now(),
+    });
+  }
+});
+
+export const updateAfterEnrichment = mutation({
+  args: {
+    jobId: v.id("jobs"),
+    intelligence: v.any(),
+    embedding: v.array(v.number()),
+    enrichedAt: v.number()
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.jobId, {
+      enriched: true,
+      enrichmentFailed: false,
+      requiredSkills: args.intelligence.required_skills,
+      preferredSkills: args.intelligence.preferred_skills,
+      experienceLevel: args.intelligence.seniority_level,
+      experienceYearsRequired: args.intelligence.experience_years_min,
+      educationRequired: args.intelligence.education_required,
+      remoteStatus: args.intelligence.remote_policy,
+      sponsorsVisa: args.intelligence.visa_sponsorship,
+      employmentType: args.intelligence.employment_type,
+      embedding: args.embedding,
+      updatedAt: Date.now(),
+    });
+
+    const existingIntel = await ctx.db
+      .query("job_intelligence")
+      .withIndex("by_jobId", q => q.eq("jobId", args.jobId))
+      .unique();
+
+    const formattedIntel = {
+      jobId: args.jobId,
+      requiredSkills: (args.intelligence.required_skills || []).map((s: string) => ({
+        name: s,
+        category: "technical",
+        isCritical: true,
+        surroundingTextSpan: ""
+      })),
+      preferredSkills: (args.intelligence.preferred_skills || []).map((s: string) => ({
+        name: s,
+        category: "technical",
+        isCritical: false,
+        surroundingTextSpan: ""
+      })),
+      educationRequirements: {
+        degreeRequired: args.intelligence.education_required || "any",
+        fieldOfStudy: [],
+        details: ""
+      },
+      experienceRequirements: {
+        minYears: args.intelligence.experience_years_min || 0,
+        seniorityRequired: args.intelligence.seniority_level || "any",
+        details: ""
+      },
+      legalRequirements: {
+        workAuthorizationRequired: "any",
+        sponsorshipAvailable: args.intelligence.visa_sponsorship || false
+      },
+      remotePolicy: args.intelligence.remote_policy || "onsite",
+      responsibilities: [],
+      createdAt: Date.now()
+    };
+
+    if (existingIntel) {
+      await ctx.db.patch(existingIntel._id, formattedIntel);
+    } else {
+      await ctx.db.insert("job_intelligence", formattedIntel);
+    }
+  }
+});
+
+export const getOldActiveJobs = query({
+  args: {
+    olderThanTimestamp: v.number(),
+    limit: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const allActive = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", q => q.eq("active", true))
+      .collect();
+
+    const thresholdMs = args.olderThanTimestamp * 1000;
+    
+    return allActive
+      .filter(j => (j.datePosted * 1000) < thresholdMs)
+      .slice(0, args.limit);
+  }
+});
+
+export const getExpiredJobs = query({
+  args: {
+    beforeTimestamp: v.number(),
+    limit: v.number()
+  },
+  handler: async (ctx, args) => {
+    const allActive = await ctx.db
+      .query("jobs")
+      .withIndex("by_active", q => q.eq("active", true))
+      .collect();
+
+    const thresholdMs = args.beforeTimestamp * 1000;
+
+    return allActive
+      .filter(j => j.dateCloses !== undefined && (j.dateCloses * 1000) < thresholdMs)
+      .slice(0, args.limit);
+  }
+});
+
+export const archiveBatch = mutation({
+  args: {
+    jobIds: v.array(v.id("jobs")),
+    reason: v.string()
+  },
+  handler: async (ctx, args) => {
+    let archived = 0;
+    for (const id of args.jobIds) {
+      const job = await ctx.db.get(id);
+      if (job && job.active) {
+        await ctx.db.patch(id, {
+          active: false,
+          updatedAt: Date.now()
+        });
+        if (job.canonicalGroupId) {
+          await updateGroupActiveStatus(ctx, job.canonicalGroupId);
+        }
+        archived++;
+      }
+    }
+    return { archived };
+  }
+});
+
+
 

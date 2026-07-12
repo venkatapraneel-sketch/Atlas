@@ -95,9 +95,35 @@ async def parse_document(content: bytes, filename: str) -> str:
     Returns:
         Markdown text content
     """
-    suffix = Path(filename).suffix.lower()
-    if suffix not in (".pdf", ".docx"):
-        raise ValueError(f"Unsupported file format: {suffix}")
+    # 1. Pure Python magic byte content detection
+    if content.startswith(b'%PDF'):
+        detected_format = "pdf"
+    elif content.startswith(b'PK\x03\x04'):
+        # Verify it's a valid zip and check for zip bomb
+        import zipfile
+        import io
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                # Check uncompressed size
+                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                if total_uncompressed > 50 * 1024 * 1024:  # 50MB uncompressed limit
+                    raise ValueError("File failed safety validation: potential zip-bomb detected.")
+                
+                # Check for standard DOCX elements
+                names = zf.namelist()
+                if "[Content_Types].xml" in names:
+                    detected_format = "docx"
+                else:
+                    raise ValueError("Zip file does not contain valid Word document structure.")
+        except ValueError as ve:
+            raise ve
+        except Exception:
+            raise ValueError("Invalid zip file archive.")
+    else:
+        raise ValueError("Unsupported file format or invalid file content.")
+
+    # 2. Prevent path traversal / suffix spoofing by generating safe suffix
+    suffix = ".pdf" if detected_format == "pdf" else ".docx"
 
     # Write to temp file for markitdown
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:

@@ -273,8 +273,12 @@ class MatchingCoordinator:
             experienceGaps=gap_details.get("experienceGaps", []),
             educationGaps=gap_details.get("educationGaps", []),
             projectGaps=gap_details.get("projectGaps", []),
-            careerSummary=gap_details.get("careerSummary", "")
+            careerSummary=gap_details.get("careerSummary", ""),
+            clearlyMet=gap_details.get("clearlyMet", []),
+            partiallyMet=gap_details.get("partiallyMet", []),
+            missing=gap_details.get("missing", [])
         )
+
 
         return MatchIntelligence(
             jobId=job.jobId,

@@ -15,6 +15,43 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 
+function getLocalizedCareersUrl(url: string, timeZone: string, locale: string): string {
+  if (!url) return '';
+  const lowerUrl = url.toLowerCase();
+  
+  let country = 'US';
+  if (timeZone.includes('Kolkata') || locale.includes('IN') || locale.includes('in')) {
+    country = 'IN';
+  } else if (timeZone.includes('London') || locale.includes('GB') || locale.includes('gb')) {
+    country = 'GB';
+  } else if (timeZone.includes('Berlin') || timeZone.includes('Europe') || locale.includes('DE') || locale.includes('de')) {
+    country = 'DE';
+  }
+
+  if (country === 'IN') {
+    if (lowerUrl.includes('microsoft.com')) return 'https://careers.microsoft.com/in/en';
+    if (lowerUrl.includes('amazon.jobs')) return 'https://www.amazon.jobs/en/locations/india';
+    if (lowerUrl.includes('google.com') && lowerUrl.includes('careers')) return 'https://careers.google.com/jobs/results/?location=India';
+    if (lowerUrl.includes('apple.com')) return 'https://www.apple.com/careers/in/';
+    if (lowerUrl.includes('meta.com') || lowerUrl.includes('metacareers.com')) return 'https://www.metacareers.com/jobs?locations[0]=India';
+    if (lowerUrl.includes('netflix.com')) return 'https://jobs.netflix.com/locations/india';
+    if (lowerUrl.includes('uber.com')) return 'https://www.uber.com/careers/list/?location=India';
+    if (lowerUrl.includes('elastic.co')) return 'https://www.elastic.co/careers/jobs?location=India';
+    if (lowerUrl.includes('ashbyhq.com') || lowerUrl.includes('greenhouse.io') || lowerUrl.includes('lever.co')) {
+      return `${url}${url.includes('?') ? '&' : '?'}location=India`;
+    }
+  } else if (country === 'GB') {
+    if (lowerUrl.includes('microsoft.com')) return 'https://careers.microsoft.com/us/en';
+    if (lowerUrl.includes('amazon.jobs')) return 'https://www.amazon.jobs/en-gb';
+    if (lowerUrl.includes('google.com') && lowerUrl.includes('careers')) return 'https://careers.google.com/jobs/results/?location=United%20Kingdom';
+    if (lowerUrl.includes('apple.com')) return 'https://www.apple.com/careers/gb/';
+    if (lowerUrl.includes('meta.com') || lowerUrl.includes('metacareers.com')) return 'https://www.metacareers.com/jobs?locations[0]=United%20Kingdom';
+    if (lowerUrl.includes('elastic.co')) return 'https://www.elastic.co/careers/jobs?location=United%20Kingdom';
+  }
+
+  return url;
+}
+
 export default function CompanyWorkspacePage() {
   const params = useParams()
   const router = useRouter()
@@ -105,6 +142,11 @@ export default function CompanyWorkspacePage() {
   const estDiffScore = intelligence?.estimatedInterviewDifficulty === "hard" ? "8/10" : intelligence?.estimatedInterviewDifficulty === "medium" ? "6/10" : "4/10"
   const competitionLevel = intelligence?.estimatedInterviewDifficulty === "hard" ? "High" : "Medium"
 
+  const timeZone = typeof window !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+  const locale = typeof window !== 'undefined' ? navigator.language : '';
+  const rawCareersUrl = intelligence?.careersWebsite || company.website || intelligence?.officialWebsite || '';
+  const localizedCareersUrl = getLocalizedCareersUrl(rawCareersUrl, timeZone, locale);
+
   return (
     <div className="space-y-8 max-w-6xl mx-auto px-4 select-text">
       
@@ -171,12 +213,12 @@ export default function CompanyWorkspacePage() {
                   <Users className="w-3.5 h-3.5 text-white/20" /> Size: {intelligence.companySize}
                 </span>
               )}
-              {(company.website || intelligence?.officialWebsite) && (
+              {localizedCareersUrl && (
                 <a 
-                  href={company.website || intelligence?.officialWebsite || ''} 
+                  href={localizedCareersUrl} 
                   target="_blank" 
                   rel="noreferrer"
-                  className="flex items-center gap-1 text-[#5b73ff] hover:underline"
+                  className="flex items-center gap-1 text-[#5b73ff] hover:underline font-semibold"
                 >
                   <Globe className="w-3.5 h-3.5 text-[#5b73ff]/50" /> Portal
                 </a>
@@ -286,7 +328,7 @@ export default function CompanyWorkspacePage() {
                     <Sparkle className="w-4 h-4 text-[#00c781]" /> Why Work Here (Grounded Summary)
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {intelligence.whyWorkHere.map((point, idx) => (
+                    {intelligence.whyWorkHere.map((point: string, idx: number) => (
                       <div key={idx} className="flex gap-2.5 items-start bg-white/[0.01] border border-white/[0.03] p-3.5 rounded-xl">
                         <CheckCircle2 className="w-4 h-4 text-[#00c781] flex-shrink-0 mt-0.5" />
                         <span className="text-xs text-white/70 font-light leading-relaxed">{point}</span>
@@ -318,7 +360,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-2">
                         <span className="text-[10px] font-mono text-white/30 uppercase block">Matched Skills (Strengths)</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {candidateInsights.strengths.map((s, i) => (
+                          {candidateInsights.strengths.map((s: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded-lg bg-[#00c781]/5 border border-[#00c781]/15 text-xs text-[#00c781] font-mono">
                               ✓ {s}
                             </span>
@@ -332,7 +374,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-2">
                         <span className="text-[10px] font-mono text-white/30 uppercase block">Missing Skills (Gaps)</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {candidateInsights.weaknesses.map((s, i) => (
+                          {candidateInsights.weaknesses.map((s: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded-lg bg-rose-500/5 border border-rose-500/15 text-xs text-rose-400 font-mono">
                               ✗ {s}
                             </span>
@@ -345,13 +387,13 @@ export default function CompanyWorkspacePage() {
                     <div className="space-y-4 bg-white/[0.01] border border-white/[0.04] p-4 rounded-xl">
                       <span className="text-[10px] font-mono text-white/30 uppercase block">Why {companyName} Alignment?</span>
                       <div className="space-y-2.5">
-                        {candidateInsights.whyWorkHereExplanation.map((line, idx) => (
+                        {candidateInsights.whyWorkHereExplanation.map((line: string, idx: number) => (
                           <div key={idx} className="text-xs text-white/70 font-light flex items-center gap-2">
                             <span className="text-[#00c781] font-bold">{line.startsWith('✓') ? '✓' : '✓'}</span>
                             <span>{line.replace('✓', '').trim()}</span>
                           </div>
                         ))}
-                        {candidateInsights.missingBulletPoints.map((line, idx) => (
+                        {candidateInsights.missingBulletPoints.map((line: string, idx: number) => (
                           <div key={idx} className="text-xs text-white/40 font-light flex items-center gap-2">
                             <span className="text-rose-500 font-bold">✗</span>
                             <span className="line-through">{line.replace('✗', '').trim()}</span>
@@ -367,7 +409,7 @@ export default function CompanyWorkspacePage() {
                     <div className="space-y-1.5">
                       <span className="text-[10px] font-mono text-white/35 uppercase block">Recommended Prep Projects</span>
                       <ul className="space-y-2">
-                        {candidateInsights.recommendedProjects.map((p, idx) => (
+                        {candidateInsights.recommendedProjects.map((p: string, idx: number) => (
                           <li key={idx} className="text-xs text-white/75 font-light leading-relaxed bg-black/40 border border-white/[0.03] p-2.5 rounded-lg">
                             💡 {p}
                           </li>
@@ -378,7 +420,7 @@ export default function CompanyWorkspacePage() {
                     <div className="space-y-1.5">
                       <span className="text-[10px] font-mono text-white/35 uppercase block">Certification Suggestions</span>
                       <ul className="space-y-2">
-                        {candidateInsights.certificationSuggestions.map((c, idx) => (
+                        {candidateInsights.certificationSuggestions.map((c: string, idx: number) => (
                           <li key={idx} className="text-xs text-white/75 font-light leading-relaxed bg-black/40 border border-white/[0.03] p-2.5 rounded-lg flex items-center gap-1.5">
                             🛡️ {c}
                           </li>
@@ -459,7 +501,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Programming Languages</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.languages.map((l, i) => (
+                          {intelligence.technologyStack.languages.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
                           ))}
                         </div>
@@ -470,7 +512,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Frameworks & Libraries</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.frameworks.map((l, i) => (
+                          {intelligence.technologyStack.frameworks.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.03] border border-white/[0.06] text-xs text-white/80 font-mono">{l}</span>
                           ))}
                         </div>
@@ -481,7 +523,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Frontend Stack</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.frontendStack.map((l, i) => (
+                          {intelligence.technologyStack.frontendStack.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-blue-500/5 border border-blue-500/10 text-xs text-blue-400 font-mono">{l}</span>
                           ))}
                         </div>
@@ -494,7 +536,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Cloud Providers</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.cloudPlatforms.map((l, i) => (
+                          {intelligence.technologyStack.cloudPlatforms.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-[#5b73ff]/5 border border-[#5b73ff]/10 text-xs text-[#8c9eff] font-mono">{l}</span>
                           ))}
                         </div>
@@ -505,7 +547,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Databases & Caching</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.databases.map((l, i) => (
+                          {intelligence.technologyStack.databases.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-[#00c781]/5 border border-[#00c781]/10 text-xs text-[#48ffb0] font-mono">{l}</span>
                           ))}
                         </div>
@@ -516,7 +558,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Backend Infrastructure</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.backendStack.map((l, i) => (
+                          {intelligence.technologyStack.backendStack.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-emerald-500/5 border border-emerald-500/10 text-xs text-emerald-400 font-mono">{l}</span>
                           ))}
                         </div>
@@ -527,7 +569,7 @@ export default function CompanyWorkspacePage() {
                       <div className="space-y-1.5">
                         <span className="text-[9px] font-mono text-white/30 uppercase tracking-wider block">Mobile Stack</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {intelligence.technologyStack.mobileStack.map((l, i) => (
+                          {intelligence.technologyStack.mobileStack.map((l: string, i: number) => (
                             <span key={i} className="px-2.5 py-0.5 rounded bg-indigo-500/5 border border-indigo-500/10 text-xs text-indigo-400 font-mono">{l}</span>
                           ))}
                         </div>
@@ -575,7 +617,7 @@ export default function CompanyWorkspacePage() {
                   <div className="space-y-2">
                     <span className="text-[9px] font-mono text-white/30 uppercase block">Postings Volume Trend</span>
                     <div className="flex items-end gap-1.5 h-16 pt-4 border-b border-white/[0.05]">
-                      {intelligence.historicalHiringPatterns.map((pt, idx) => (
+                      {intelligence.historicalHiringPatterns.map((pt: any, idx: number) => (
                         <div key={idx} className="flex-1 flex flex-col items-center gap-1">
                           <div 
                             className="bg-[#5b73ff]/80 w-full rounded-t-sm"
@@ -646,7 +688,7 @@ export default function CompanyWorkspacePage() {
                     <Milestone className="w-4 h-4" /> Corporate Milestones & History
                   </h3>
                   <div className="space-y-4 pl-3 relative border-l border-white/[0.08]">
-                    {intelligence.timeline.map((item, idx) => (
+                    {intelligence.timeline.map((item: any, idx: number) => (
                       <div key={idx} className="relative">
                         <div className="absolute -left-[17px] top-1.5 w-2 h-2 rounded-full bg-[#5b73ff] border border-black" />
                         <span className="text-[10px] font-mono text-[#5b73ff] font-bold block">{item.year}</span>
@@ -702,7 +744,7 @@ export default function CompanyWorkspacePage() {
                   <div className="space-y-2">
                     <span className="text-[9px] font-mono text-white/30 uppercase block">Standard loop stages flow</span>
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                      {intelligence.interviewStages.map((stage, idx) => (
+                      {intelligence.interviewStages.map((stage: string, idx: number) => (
                         <div key={idx} className="flex items-center gap-2">
                           <span className="px-2.5 py-1.5 rounded-lg bg-white/[0.02] border border-white/[0.06] text-white">
                             {stage}
@@ -718,7 +760,7 @@ export default function CompanyWorkspacePage() {
                   <div className="space-y-3">
                     <span className="text-[10px] font-mono text-white/35 uppercase block">Preparation tips</span>
                     <ul className="space-y-2 text-xs text-white/70 font-light">
-                      {intelligence.preparationTips.map((tip, idx) => (
+                      {intelligence.preparationTips.map((tip: string, idx: number) => (
                         <li key={idx} className="bg-white/[0.01] border border-white/[0.04] p-3 rounded-xl flex gap-2.5 items-start">
                           <CheckCircle2 className="w-4 h-4 text-[#5b73ff] mt-0.5 flex-shrink-0" />
                           <span>{tip}</span>
@@ -754,7 +796,7 @@ export default function CompanyWorkspacePage() {
                   <div className="space-y-1 pt-2">
                     <span className="text-[9px] font-mono text-white/20 uppercase block">Known Application steps</span>
                     <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-white/60">
-                      {intelligence.knownApplicationFlow.map((flow, i) => (
+                      {intelligence.knownApplicationFlow.map((flow: string, i: number) => (
                         <div key={i} className="flex items-center gap-2">
                           <span className="bg-white/[0.02] border border-white/[0.06] p-1.5 rounded-lg">{flow}</span>
                           {i < (intelligence?.knownApplicationFlow?.length ?? 0) - 1 && <span>↓</span>}
@@ -874,7 +916,7 @@ export default function CompanyWorkspacePage() {
                   <div className="space-y-2 pt-2">
                     <span className="text-[9px] font-mono text-white/25 uppercase block">Recent Acquisitions</span>
                     <div className="flex flex-wrap gap-1.5">
-                      {intelligence.acquisitions.map((acq, i) => (
+                      {intelligence.acquisitions.map((acq: string, i: number) => (
                         <span key={i} className="px-2.5 py-0.5 rounded bg-white/[0.02] border border-white/[0.06] text-xs text-white/60">{acq}</span>
                       ))}
                     </div>
@@ -1138,7 +1180,7 @@ export default function CompanyWorkspacePage() {
               </div>
             ) : (
               <div className="space-y-4">
-                {openJobs.map((job) => {
+                {openJobs.map((job: any) => {
                   const isExpanded = !!expandedJobs[job._id];
                   const hasMultipleOpenings = job.isGroup && job.openingsCount && job.openingsCount > 1;
 

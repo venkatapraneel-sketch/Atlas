@@ -190,6 +190,8 @@ class JobSkill(BaseModel):
     category: str
     isCritical: bool = False
     surroundingTextSpan: str
+    necessityTier: str = "preferred"
+
 
 class EducationRequirements(BaseModel):
     degreeRequired: str
@@ -226,6 +228,9 @@ class JobIntelligence(BaseModel):
     salaryRange: Optional[SalaryBounds] = None
     responsibilities: List[str]
     createdAt: float
+    confidence: float = 1.0
+    fieldConfidences: Dict[str, float] = Field(default_factory=dict)
+
 
 class TransferableSkillEntry(BaseModel):
     requiredSkill: str
@@ -274,6 +279,10 @@ class GapAnalysis(BaseModel):
     educationGaps: List[str]
     projectGaps: List[str]
     careerSummary: str
+    clearlyMet: List[str] = Field(default_factory=list)
+    partiallyMet: List[str] = Field(default_factory=list)
+    missing: List[str] = Field(default_factory=list)
+
 
 class CareerAlignmentEntry(BaseModel):
     path: str
@@ -289,6 +298,11 @@ class MatchMetadata(BaseModel):
     processingTimeMs: float
     cacheStatus: str
 
+class ExtractionConfidencePayload(BaseModel):
+    level: str
+    reason: Optional[str] = None
+
+
 class MatchIntelligence(BaseModel):
     jobId: Optional[str] = None
     score: float
@@ -301,3 +315,4 @@ class MatchIntelligence(BaseModel):
     gapAnalysis: GapAnalysis
     careerAlignment: List[CareerAlignmentEntry]
     metadata: MatchMetadata
+    extractionConfidence: Optional[ExtractionConfidencePayload] = None

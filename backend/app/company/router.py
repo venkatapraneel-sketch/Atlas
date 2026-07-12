@@ -81,8 +81,8 @@ async def trigger_enrichment(
         enriched_data = await company_intel_service.enrich_company(company_id)
         return {"status": "success", "data": enriched_data}
     except Exception as e:
-        logger.error(f"Enrichment error for company {company_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Enrichment error for company {company_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to enrich company data.")
 
 @router.post("/ingest", response_model=Dict[str, Any])
 async def ingest_company(
@@ -148,7 +148,8 @@ async def get_all_company_extensions(
             res[cid] = data
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error in get_company_profiles_bulk: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve company profiles.")
 
 @router.get("/{company_id}/extensions", response_model=Dict[str, Any])
 async def get_company_extensions(

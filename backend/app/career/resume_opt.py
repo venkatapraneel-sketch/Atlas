@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Dict, List, Any
 from app.utils.ai_gateway import ai_gateway
 completion = ai_gateway.completion
@@ -21,6 +22,46 @@ BULLET_REWRITE_USER = """Original Bullet: {original}
 Target Job Title: {job_title}
 Highlight Skill: {skill}
 """
+
+def validate_tailored_bullet(original: str, suggested: str, candidate_skills: List[str]) -> bool:
+    """
+    Validate that the suggested tailored bullet point does not introduce any fabricated technologies
+    or numerical achievements not present in the original bullet or candidate's profile.
+    """
+    # 1. Numeric verification (no new numbers/digits introduced)
+    orig_numbers = set(re.findall(r'\b\d+(?:\.\d+)?\b', original))
+    sugg_numbers = set(re.findall(r'\b\d+(?:\.\d+)?\b', suggested))
+    new_numbers = sugg_numbers - orig_numbers
+    if new_numbers:
+        logger.warning(f"Bullet optimization fabrication validation failed: suggested text introduced new numbers: {new_numbers}")
+        return False
+
+    # 2. Technology validation (no brand new technology keywords introduced)
+    from app.schemas.matching import AlgorithmConfig
+    config = AlgorithmConfig()
+    
+    # Flatten all taxonomy and synonym keys to lowercase
+    all_techs = set()
+    for category, skills in config.taxonomy.items():
+        for s in skills:
+            all_techs.add(s.lower().strip())
+    for syn in config.synonyms.keys():
+        all_techs.add(syn.lower().strip())
+        
+    sugg_lower = suggested.lower()
+    orig_lower = original.lower()
+    cand_skills_lower = {s.lower().strip() for s in candidate_skills}
+    
+    for tech in all_techs:
+        # Check if the tech keyword appears in the suggested text
+        pattern = r'\b' + re.escape(tech) + r'\b'
+        if re.search(pattern, sugg_lower):
+            # If present in suggestion, it must either be present in the original bullet OR in candidate's skills
+            if not re.search(pattern, orig_lower) and tech not in cand_skills_lower:
+                logger.warning(f"Bullet optimization fabrication validation failed: suggested text introduced new technology: '{tech}'")
+                return False
+                
+    return True
 
 class ResumeOptimizationService:
     async def optimize(
@@ -102,6 +143,13 @@ class ResumeOptimizationService:
                     suggested_text = suggested_text.strip('"').strip("'")
                     if "Original" in suggested_text:
                         suggested_text = desc # Rollback if LLM hallucinations occurred
+                    else:
+                        cand_skills = [s.name for s in candidate.canonicalSkills]
+                        is_valid = validate_tailored_bullet(desc, suggested_text, cand_skills)
+                        if not is_valid:
+                            logger.warning("Factual validation failed, falling back to original bullet.")
+                            suggested_text = desc
+
                         
                     bullet_suggestions.append(OptimizeBulletSuggestion(
                         originalText=desc,
