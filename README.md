@@ -14,14 +14,14 @@
 
 ## What is ATLAS?
 
-Most job-seekers send the same resume to every listing. ATS (Applicant Tracking System) filters screen out good candidates before a human ever sees them — not because the person isn't qualified, but because their resume doesn't use the right words for that specific role.
+Most job-seekers send the same resume to every listing. ATS (Applicant Tracking System) filters screen out good candidates before a human ever sees them , not because the person isn't qualified, but because their resume doesn't use the right words for that specific role.
 
 **ATLAS solves this in four steps:**
 
-1. **Find jobs** — a curated live pool of ~500+ active listings, scraped from 15+ ATS platforms and kept fresh with a 4-hour link validator.
-2. **Score your fit** — semantic matching that reads the *intent* behind requirements, not just exact keyword counts.
-3. **Tailor your resume** — rewrites your existing bullet points to better match the role. It never makes up experience you don't have.
-4. **Fill the form** — a Chrome extension that pre-fills the application form on Greenhouse, Lever, and Ashby. You review and click Submit.
+1. **Find jobs** : a curated live pool of ~500+ active listings, scraped from 15+ ATS platforms and kept fresh with a 4-hour link validator.
+2. **Score your fit** : semantic matching that reads the *intent* behind requirements, not just exact keyword counts.
+3. **Tailor your resume** : rewrites your existing bullet points to better match the role. It never makes up experience you don't have.
+4. **Fill the form** : a Chrome extension that pre-fills the application form on Greenhouse, Lever, and Ashby. You review and click Submit.
 
 ---
 
@@ -30,7 +30,7 @@ Most job-seekers send the same resume to every listing. ATS (Applicant Tracking 
 Early-career candidates have a specific problem that most job tools don't address:
 
 - They *have* the skills but their resume doesn't signal it in ATS-readable language.
-- Paid tools like LinkedIn Premium are $40/mo — a barrier when you don't have an income yet.
+- Paid tools like LinkedIn Premium are $40/mo , a barrier when you don't have an income yet.
 - Generic "AI resume rewriters" hallucinate experience, which gets candidates caught in background checks.
 - Most open-source projects try to *automate* applications, which violates ATS ToS and harms candidates when caught.
 
@@ -51,7 +51,7 @@ ATLAS's design philosophy is different:
 | **LLM** | Groq (Llama 3, free tier) | Free API with low latency; swappable via env var |
 | **Primary DB** | Convex | Real-time reactivity for live job feed and user profiles |
 | **Secondary DB** | Supabase (PostgreSQL) | Job ingestion writes, scraping history, contribution moderation |
-| **Embeddings** | `all-MiniLM-L6-v2` | Fast, small, runs on CPU — works in a free cloud container |
+| **Embeddings** | `all-MiniLM-L6-v2` | Fast, small, runs on CPU , works in a free cloud container |
 | **Frontend** | Next.js 14 + Clerk | SSR job feed, Clerk auth, GSAP animations |
 | **Extension** | Chrome MV3 | Job contribution scraper + assisted application fill |
 
@@ -78,7 +78,7 @@ ESTIMATED → LLM was unavailable; heuristic-only fallback
 
 ### Stage B: The Escalation Gate
 
-If more than 30% of extracted requirements are `LOW` confidence — or if the job title or seniority level is ambiguous — the pipeline escalates to the LLM.
+If more than 30% of extracted requirements are `LOW` confidence , or if the job title or seniority level is ambiguous , the pipeline escalates to the LLM.
 
 **Key design decision:** The LLM is only asked to fix the specific fields that failed, not to re-do the entire extraction. This means a typical escalation adds ~200ms and ~150 tokens instead of a full re-parse.
 
@@ -90,7 +90,7 @@ Each job requirement is compared to every resume bullet using cosine similarity 
 - `0.50 ≤ similarity < 0.72` → **PARTIAL** 🟡 (gets partial credit)
 - `similarity < 0.50` → **MISSING** ❌
 
-Skills listed in an explicit "Skills" section of the resume are **forced to MET** without checking similarity — if you say you know Python and the job needs Python, we trust you.
+Skills listed in an explicit "Skills" section of the resume are **forced to MET** without checking similarity : if you say you know Python and the job needs Python, we trust you.
 
 The final match score weights requirements by necessity:
 - Hard requirements: 3× weight
@@ -109,7 +109,7 @@ How the guardrails work:
    - The tailored version is traceable back to the original via `original_bullet_id`.
 3. If validation fails, the original bullet is returned unchanged.
 
-> "Missing" gaps are surfaced to the user honestly — ATLAS never fills in experience you don't have.
+> "Missing" gaps are surfaced to the user honestly : ATLAS never fills in experience you don't have.
 
 ---
 
@@ -170,7 +170,7 @@ The scheduler runs a link health check every 4 hours. It fetches the URL of each
 Every extension user contributes listings they encounter naturally. The contribution moderation system:
 - Deduplicates within a 1-hour window (same URL = same job).
 - Applies the same trust scoring used in the seed runner.
-- Tracks `contributor_reputation` — high-reputation contributors (≥3 approved listings) get auto-approval.
+- Tracks `contributor_reputation` : high-reputation contributors (≥3 approved listings) get auto-approval.
 
 ### Metric: Are Contributions Outpacing Decay?
 
@@ -309,7 +309,7 @@ npm run dev
 2. Enable "Developer mode"
 3. Click "Load unpacked" → select the `extension/` folder
 4. Open the popup, enter your ATLAS API URL and Clerk JWT token
-5. Browse a job on LinkedIn or Greenhouse — the contribution HUD should appear
+5. Browse a job on LinkedIn or Greenhouse : the contribution HUD should appear
 
 ### Seed the Job Pool
 
@@ -374,7 +374,7 @@ pytest tests/ -v
 
 - **Resume matching pipeline**: parse → extract → gap-analyze → score → tailor → validate. 18/18 tests pass.
 - **Confidence scoring**: every extracted field carries a `ConfidenceScore`. Low-confidence fields trigger LLM escalation, not a full re-parse.
-- **Fabrication guardrails**: structural (not just prompt instructions) — numbers and tech names are validated against the original bullet.
+- **Fabrication guardrails**: structural (not just prompt instructions) : numbers and tech names are validated against the original bullet.
 - **Telemetry**: escalation rate, LLM failures, throughput tracked and exposed via API.
 - **Chrome extension**: job contribution scraping (4 platforms) + assisted application fill (Greenhouse/Lever/Ashby) + fallback copy overlay.
 - **Cold-start seed runner**: scrapes 10 roles × 8 locations, trust-scores each listing, supports dry-run.
@@ -399,16 +399,16 @@ pytest tests/ -v
 
 ATLAS is open-source and early-stage. The best ways to contribute:
 
-1. **Install the extension and contribute job listings** — every contribution helps other candidates.
-2. **Fix a failing connector** — the ATS landscape changes constantly. If Workday breaks, open a PR.
-3. **Add a new connector** — see `backend/app/connectors/base.py` for the interface.
-4. **Improve heuristic patterns** — `job_requirements.py` has pattern lists at the top that could be extended.
+1. **Install the extension and contribute job listings** : every contribution helps other candidates.
+2. **Fix a failing connector** : the ATS landscape changes constantly. If Workday breaks, open a PR.
+3. **Add a new connector** : see `backend/app/connectors/base.py` for the interface.
+4. **Improve heuristic patterns** : `job_requirements.py` has pattern lists at the top that could be extended.
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT : see [LICENSE](LICENSE).
 
 ---
 

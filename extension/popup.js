@@ -65,7 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (chrome.runtime.lastError) {
               showStatus('No ATLAS fill script on this page', 'err');
             } else if (response && response.result && response.result.fallback) {
-              showStatus('Fallback overlay shown — copy your content', 'ok');
+              showStatus('Fallback overlay shown: copy your content', 'ok');
             } else {
               const n = (response && response.result && response.result.filled) || 0;
               const plat = (response && response.result && response.result.platform) || 'page';

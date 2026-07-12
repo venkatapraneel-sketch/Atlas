@@ -1,5 +1,5 @@
 /**
- * ATLAS Assisted-Fill Module — Section 3 of the Strategy Spec
+ * ATLAS Assisted-Fill Module: Section 3 of the Strategy Spec
  *
  * Strategy: Keep the human as the final actor (they click Submit).
  * This module does ALL the preparation work:
@@ -9,7 +9,7 @@
  *   4. Highlights unmapped fields that need manual input.
  *   5. Falls back to a copyable overlay if the form can't be detected.
  *
- * This is NOT a bot — it fills inputs the same way a user would by setting
+ * This is NOT a bot: it fills inputs the same way a user would by setting
  * the .value property and dispatching input/change events. The actual POST
  * to the employer's ATS is always triggered by the human clicking Submit.
  */
@@ -236,7 +236,7 @@ async function runAssistedFill(profile) {
    */
   const platform = detectPlatformForFill();
   if (!platform) {
-    // Unknown form — surface fallback overlay
+    // Unknown form: surface fallback overlay
     showFallbackOverlay(profile);
     return { filled: 0, fallback: true };
   }
