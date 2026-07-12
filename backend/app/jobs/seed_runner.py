@@ -1,5 +1,5 @@
 """
-ATLAS Career Copilot — Cold-Start Seed Runner
+ATLAS Career Copilot: Cold-Start Seed Runner
 Implements robust security checks, rate limiting, trust scoring, spam detection,
 reputation audits, supply health monitoring, and fuzzy deduplication.
 Uses the identical heuristic-first, LLM-gated job requirements extraction pipeline.
@@ -206,7 +206,7 @@ async def check_supply_health() -> dict:
     if active_pool_size < SEED_TARGET_JOB_COUNT * 0.5:
         alerts.append(f"CRITICAL: active pool ({active_pool_size}) below 50% of target ({SEED_TARGET_JOB_COUNT})")
     if net_gain_7day < 0:
-        alerts.append(f"WARNING: 7-day rolling net gain is negative ({net_gain_7day}) — decay is outpacing supply")
+        alerts.append(f"WARNING: 7-day rolling net gain is negative ({net_gain_7day}): decay is outpacing supply")
 
     return {
         "active_pool_size": active_pool_size,
