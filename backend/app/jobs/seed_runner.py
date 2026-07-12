@@ -220,6 +220,7 @@ async def check_supply_health() -> dict:
 
 async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
     results = {"inserted": 0, "duplicates_skipped": 0, "rejected_low_trust": 0, "errors": []}
+    seen_in_run = []
     
     health_before = await check_supply_health()
     active_count = health_before["active_pool_size"]
@@ -269,9 +270,10 @@ async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
                             continue
 
                         # Deduplication check
-                        is_dup = await check_duplicate_fuzzy(job)
+                        is_dup = await check_duplicate_fuzzy(job, seen_in_run)
                         if is_dup:
                             results["duplicates_skipped"] += 1
+                            logger.info(f"  [DEDUPLICATED] Skipped duplicate: '{job['title']}' at '{job['company_name']}'")
                             continue
 
                         # Generate unique ID
@@ -313,6 +315,8 @@ async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
 
                         if not dry_run:
                             await insert_supabase("jobs", [record])
+                        
+                        seen_in_run.append(job)
                         results["inserted"] += 1
                         logger.info(f"  [{'DRY' if dry_run else 'SUCCESS'}] Seeded '{job['title']}' at '{job['company_name']}' (trust={trust_score:.1f})")
 
