@@ -8,6 +8,20 @@ import { initViewportHeightFix } from "@/lib/viewportHeightFix";
 
 const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
 
+// Immediate dev-mode unregistration to break reload loops before mounting
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && process.env.NODE_ENV !== 'production') {
+  navigator.serviceWorker.getRegistrations().then((registrations) => {
+    for (const registration of registrations) {
+      registration.unregister().then((unregistered) => {
+        if (unregistered) {
+          console.log('Dev Mode Module: Unregistered active service worker. Refreshing clean page...');
+          window.location.reload();
+        }
+      });
+    }
+  });
+}
+
 export default function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {
     initViewportHeightFix();
