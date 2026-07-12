@@ -295,13 +295,13 @@ function RevealSection({ children, className = "" }: { children: React.ReactNode
 export default function UpgradePage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen bg-[#fafafa] dark:bg-[#050505] flex items-center justify-center font-sans">
+      <div className="min-h-screen bg-[#050505] flex items-center justify-center font-sans">
         <div className="flex flex-col items-center gap-4">
-          <svg className="animate-spin h-6 w-6 text-neutral-900 dark:text-white" fill="none" viewBox="0 0 24 24">
+          <svg className="animate-spin h-6 w-6 text-white" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
           </svg>
-          <span className="text-xs text-neutral-500 dark:text-white/40">Initializing checkout system...</span>
+          <span className="text-xs text-white/40">Initializing checkout system...</span>
         </div>
       </div>
     }>
@@ -384,10 +384,10 @@ function UpgradePageContent() {
 
   return (
     <SmoothScrollProvider>
-      <div className="relative min-h-screen bg-[#fafafa] dark:bg-[#050505] text-neutral-900 dark:text-neutral-100 transition-colors duration-500 font-sans">
+      <div className="relative min-h-screen bg-[#050505] text-neutral-100 font-sans">
 
         {/* ────── HEADER ────── */}
-        <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200/80 dark:border-white/[0.04] bg-white/80 dark:bg-[#050505]/80 backdrop-blur-2xl transition-colors duration-300">
+        <header className="fixed top-0 left-0 w-full z-50 border-b border-white/[0.04] bg-[#050505]/80 backdrop-blur-2xl transition-colors duration-300">
           <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
             <Link href="/" className="flex items-center gap-2.5 group">
               <svg className="w-7 h-7 group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none">

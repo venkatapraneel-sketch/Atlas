@@ -1815,8 +1815,8 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
           top: '50%',
           transform: 'translateY(-50%)',
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          display: scrollProgress >= 0.8 ? 'none' : 'block',
-          pointerEvents: scrollProgress >= 0.8 ? 'none' : 'auto',
+          display: 'block',
+          pointerEvents: scrollProgress >= 0.67 ? 'none' : 'auto',
           cursor: 'grab',
         }}
       />
@@ -1835,7 +1835,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
           left: 'calc(50vw - 2.5vh)',
           top: '50%',
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          display: scrollProgress >= 0.8 ? 'none' : 'block',
+          display: 'block',
           transform: 'translate(-50%, -50%)',
         }}
       >
@@ -1904,10 +1904,10 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
 
       {/* ── Compact Live Telemetry Notification ── */}
       <div 
-        className="absolute right-6 md:right-12 bottom-8 z-30 w-[300px] select-none pointer-events-auto transition-all duration-500"
+        className="absolute left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 right-auto md:right-12 bottom-8 z-30 w-[calc(100vw-32px)] sm:w-[300px] select-none pointer-events-auto transition-all duration-500"
         style={{
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          display: scrollProgress >= 0.8 ? 'none' : 'block',
+          pointerEvents: scrollProgress >= 0.67 ? 'none' : 'auto',
         }}
       >
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] dark:border-white/[0.05] bg-black/60 backdrop-blur-xl p-4 shadow-[0_16px_48px_rgba(0,0,0,0.4)]">
