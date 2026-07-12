@@ -56,5 +56,9 @@ export interface JobMatch {
     score: number;
     reasoning: string;
   }>;
+  extractionConfidence?: {
+    level: 'low' | 'estimated';
+    reason?: string;
+  } | null;
 }
 

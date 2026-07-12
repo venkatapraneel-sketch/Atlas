@@ -1,6 +1,12 @@
 from typing import Tuple, Dict, Any, List, Set
+import re
+import logging
+import numpy as np
 from app.matching.engines.base import BaseEngine
 from app.schemas.matching import CandidateIntelligence, JobIntelligence
+from app.embeddings.model import EmbeddingModel
+
+logger = logging.getLogger(__name__)
 
 class GapEngine(BaseEngine):
     def normalize_skill(self, name: str) -> str:
@@ -8,7 +14,8 @@ class GapEngine(BaseEngine):
         return self.config.synonyms.get(cleaned, cleaned)
 
     def evaluate(self, candidate: CandidateIntelligence, job: JobIntelligence) -> Tuple[float, Dict[str, Any]]:
-        cand_skills: Set[str] = {self.normalize_skill(s.name) for s in candidate.canonicalSkills}
+        cand_skill_names = [s.name for s in candidate.canonicalSkills]
+        cand_skills_norm = {self.normalize_skill(s) for s in cand_skill_names}
         
         top_missing_skills: List[str] = []
         top_strengths: List[str] = []
@@ -18,28 +25,99 @@ class GapEngine(BaseEngine):
         education_gaps: List[str] = []
         project_gaps: List[str] = []
 
-        # 1. Skills deficiencies
-        for js in job.requiredSkills:
-            norm_name = self.normalize_skill(js.name)
-            if norm_name not in cand_skills:
-                # Check if transferable
-                is_trans = False
-                for cluster_name, cluster_skills in self.config.transferability.items():
-                    if norm_name in cluster_skills:
-                        for cs in cand_skills:
-                            if cs in cluster_skills:
-                                is_trans = True
-                                break
-                if not is_trans:
-                    top_missing_skills.append(js.name)
-                    if js.isCritical:
-                        weaknesses.append(f"Missing critical skill: {js.name}")
+        # 1. Bucket-based Skill Classification
+        clearly_met: List[str] = []
+        partially_met: List[str] = []
+        missing: List[str] = []
 
-        # Strengths
+        # Check local embedding model availability
+        local_model = None
+        try:
+            if EmbeddingModel._initialized and EmbeddingModel._instance is not None:
+                instance = EmbeddingModel._instance
+                if not instance.is_fallback and instance._model is not None:
+                    local_model = instance._model
+        except Exception as e:
+            logger.warning(f"Could not load local model in GapEngine: {e}")
+
+        # Check skills deficiencies
         for js in job.requiredSkills:
             norm_name = self.normalize_skill(js.name)
-            if norm_name in cand_skills:
+            
+            # 1.1 Direct match
+            if norm_name in cand_skills_norm:
+                clearly_met.append(js.name)
                 top_strengths.append(f"Proficient in {js.name}")
+                continue
+                
+            # 1.2 Check transferable cluster match
+            is_transferable = False
+            for cluster_name, cluster_skills in self.config.transferability.items():
+                if norm_name in cluster_skills:
+                    for cs in cand_skills_norm:
+                        if cs in cluster_skills:
+                            partially_met.append(f"{js.name} (Transferable: user has {cs})")
+                            is_transferable = True
+                            break
+                    if is_transferable:
+                        break
+            if is_transferable:
+                continue
+
+            # 1.3 Semantic match (local sentence-transformers cosine similarity)
+            is_semantic = False
+            if local_model is not None:
+                try:
+                    req_emb = local_model.encode(js.name, normalize_embeddings=True, show_progress_bar=False)
+                    
+                    # Compare to candidate skills
+                    for cs in cand_skill_names:
+                        cs_emb = local_model.encode(cs, normalize_embeddings=True, show_progress_bar=False)
+                        sim = float(np.dot(req_emb, cs_emb))
+                        if sim > 0.65:
+                            partially_met.append(f"{js.name} (Related to {cs})")
+                            is_semantic = True
+                            break
+                            
+                    # Compare to candidate project technologies if not matched
+                    if not is_semantic:
+                        for proj in candidate.projects:
+                            for tech in proj.technologies:
+                                tech_emb = local_model.encode(tech, normalize_embeddings=True, show_progress_bar=False)
+                                sim = float(np.dot(req_emb, tech_emb))
+                                if sim > 0.65:
+                                    partially_met.append(f"{js.name} (Related to project tech {tech})")
+                                    is_semantic = True
+                                    break
+                            if is_semantic:
+                                break
+                except Exception as e:
+                    logger.warning(f"Local embedding similarity check failed: {e}")
+
+            if is_semantic:
+                continue
+
+            # 1.4 Category match (same taxonomy category)
+            is_related = False
+            req_category = js.category
+            category_skills = self.config.taxonomy.get(req_category, [])
+            category_skills_norm = {self.normalize_skill(s) for s in category_skills}
+            
+            if norm_name in category_skills_norm:
+                for cs in cand_skills_norm:
+                    if cs in category_skills_norm:
+                        partially_met.append(f"{js.name} (Category match: user has {cs})")
+                        is_related = True
+                        break
+            
+            if is_related:
+                continue
+
+            # 1.5 Truly missing
+            missing.append(js.name)
+            top_missing_skills.append(js.name)
+            if js.isCritical:
+                weaknesses.append(f"Missing critical skill: {js.name}")
 
         # 2. Experience check
         req_years = job.experienceRequirements.minYears
@@ -53,8 +131,6 @@ class GapEngine(BaseEngine):
             weaknesses.append("Experience duration falls below target requirements")
 
         # 3. Education Check
-        # Simplified degree verification for strengths
-        # BS=3, MS=4, PhD=5
         DEGREE_LEVELS = {"bs": 3, "ms": 4, "phd": 5}
         req_deg = job.educationRequirements.degreeRequired.lower()
         req_lvl = DEGREE_LEVELS.get(req_deg, 0)
@@ -84,7 +160,7 @@ class GapEngine(BaseEngine):
         if len(proj_techs) > 0 and len(proj_intersection) == 0:
             project_gaps.append("Projects do not demonstrate experience in target tech stack")
 
-        # 5. Career Summary Summary
+        # 5. Career Summary
         career_sum = f"Candidate is a '{candidate.seniorityEstimate}' with expertise in {', '.join(candidate.careerDomains[:3])}."
 
         details = {
@@ -95,8 +171,12 @@ class GapEngine(BaseEngine):
             "experienceGaps": experience_gaps,
             "educationGaps": education_gaps,
             "projectGaps": project_gaps,
-            "careerSummary": career_sum
+            "careerSummary": career_sum,
+            "clearlyMet": clearly_met,
+            "partiallyMet": partially_met,
+            "missing": missing
         }
 
         # Non-scoring engine returns 100
         return 100.0, details
+

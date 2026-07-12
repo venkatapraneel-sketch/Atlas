@@ -69,3 +69,82 @@ def evaluate_duplicate(
                 return "new", None
                 
     return "new", None
+
+
+from difflib import SequenceMatcher
+from app.utils.supabase import query_supabase, update_supabase
+
+TITLE_SIMILARITY_THRESHOLD = 0.85
+DESCRIPTION_SIMILARITY_THRESHOLD = 0.75
+
+async def check_duplicate_fuzzy(new_listing: Dict[str, Any], seen_in_run: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """
+    Fuzzy, cross-source deduplication.
+    Checks for exact URL matches and title/description similarity matches
+    within 14 days window for the same company.
+    Also checks against the list of jobs processed in the current run (seen_in_run).
+    """
+    url = new_listing.get("url")
+    company = new_listing.get("company") or new_listing.get("company_name")
+    
+    # 1. Check against in-memory seen list first (highly performant, avoids DB calls, works in dry-run)
+    if seen_in_run and company:
+        for candidate in seen_in_run:
+            cand_url = candidate.get("url")
+            if url and cand_url == url:
+                return True
+                
+            cand_company = candidate.get("company") or candidate.get("company_name")
+            if cand_company and cand_company.lower() == company.lower():
+                title_sim = SequenceMatcher(None, new_listing.get("title", "").lower(), candidate.get("title", "").lower()).ratio()
+                if title_sim >= TITLE_SIMILARITY_THRESHOLD:
+                    new_desc = new_listing.get("description", "")[:500]
+                    cand_desc = candidate.get("description", "")[:500]
+                    desc_sim = SequenceMatcher(None, new_desc.lower(), cand_desc.lower()).ratio()
+                    if desc_sim >= DESCRIPTION_SIMILARITY_THRESHOLD:
+                        return True
+
+    # 2. Exact URL Check on DB
+    if url:
+        exact_url = await query_supabase("jobs", {"url": f"eq.{url}"})
+        if exact_url and len(exact_url) > 0:
+            return True
+
+    if not company:
+        return False
+
+    try:
+        # 3. Query recent jobs for same company in DB
+        recent_jobs = await query_supabase("jobs", {
+            "company": f"ilike.{company}"
+        })
+        if not recent_jobs or not isinstance(recent_jobs, list):
+            return False
+
+        for candidate in recent_jobs:
+            # Check Title Similarity
+            title_sim = SequenceMatcher(None, new_listing.get("title", "").lower(), candidate.get("title", "").lower()).ratio()
+            if title_sim < TITLE_SIMILARITY_THRESHOLD:
+                continue
+
+            # Check Description Similarity (first 500 chars)
+            new_desc = new_listing.get("description", "")[:500]
+            cand_desc = candidate.get("description", "")[:500]
+            desc_sim = SequenceMatcher(None, new_desc.lower(), cand_desc.lower()).ratio()
+
+            if desc_sim >= DESCRIPTION_SIMILARITY_THRESHOLD:
+                # Refresh: update last_seen/date_posted timestamp on existing job instead of inserting new
+                try:
+                    await update_supabase(
+                        "jobs", 
+                        {"active": True, "date_posted": int(time.time())},
+                        {"id": f"eq.{candidate['id']}"}
+                    )
+                except Exception:
+                    pass
+                return True
+    except Exception as e:
+        import logging
+        logging.getLogger("atlas.dedup").warning(f"check_duplicate_fuzzy error: {e}")
+        
+    return False

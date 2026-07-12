@@ -7,6 +7,10 @@ import { X, CheckCircle, AlertCircle, RefreshCw, HelpCircle, ArrowUpRight } from
 import { useAuth } from '@clerk/nextjs'
 import { refreshMatch } from '@/lib/api/matches'
 import { JobMatch } from '@/types/match'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { ConfidenceBadge } from '../matching/ConfidenceBadge'
+import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCaveat'
+
 
 // ──────────────────────────────────────────────────────────────────────────────
 // MatchScoreRing Component
@@ -142,10 +146,21 @@ export default function FitAnalysisModal({
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const isDesktop = useMediaQuery('(min-width: 768px)')
+
   // Sync match updates from parent
   useEffect(() => {
     setMatch(initialMatch)
   }, [initialMatch])
+
+  // Lock body scroll while open
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [])
 
   useGSAP(() => {
     // Entrance animations
@@ -153,19 +168,74 @@ export default function FitAnalysisModal({
       { opacity: 0 },
       { opacity: 1, duration: 0.3, ease: 'power2.out' }
     )
-    gsap.fromTo(modalRef.current,
-      { scale: 0.95, y: 20, opacity: 0 },
-      { scale: 1, y: 0, opacity: 1, duration: 0.4, delay: 0.05, ease: 'back.out(1.15)' }
-    )
-  }, [])
+    if (isDesktop) {
+      gsap.fromTo(modalRef.current,
+        { scale: 0.95, y: 20, opacity: 0 },
+        { scale: 1, y: 0, opacity: 1, duration: 0.4, delay: 0.05, ease: 'back.out(1.15)' }
+      )
+    } else {
+      gsap.fromTo(modalRef.current,
+        { y: '100%', opacity: 1 },
+        { y: 0, opacity: 1, duration: 0.45, ease: 'power3.out' }
+      )
+    }
+  }, [isDesktop])
 
   const handleClose = () => {
-    gsap.to(modalRef.current, {
-      scale: 0.95, y: 15, opacity: 0, duration: 0.2, ease: 'power2.in',
-      onComplete: onClose
-    })
+    if (isDesktop) {
+      gsap.to(modalRef.current, {
+        scale: 0.95, y: 15, opacity: 0, duration: 0.2, ease: 'power2.in',
+        onComplete: onClose
+      })
+    } else {
+      gsap.to(modalRef.current, {
+        y: '100%', duration: 0.3, ease: 'power3.in',
+        onComplete: onClose
+      })
+    }
     gsap.to(overlayRef.current, { opacity: 0, duration: 0.2, ease: 'power2.in' })
   }
+
+  // Swipe-to-dismiss handlers on mobile
+  const touchStartY = useRef(0)
+  const touchMoveY = useRef(0)
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (isDesktop) return
+    touchStartY.current = e.touches[0].clientY
+  }
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (isDesktop) return
+    const currentY = e.touches[0].clientY
+    const deltaY = currentY - touchStartY.current
+    if (deltaY > 0 && modalRef.current) {
+      gsap.set(modalRef.current, { y: deltaY })
+      touchMoveY.current = deltaY
+    }
+  }
+
+  const handleTouchEnd = () => {
+    if (isDesktop) return
+    if (touchMoveY.current > 120) {
+      handleClose()
+    } else if (modalRef.current) {
+      gsap.to(modalRef.current, { y: 0, duration: 0.2, ease: 'power2.out' })
+    }
+    touchStartY.current = 0
+    touchMoveY.current = 0
+  }
+
+  // Keyboard dismiss
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isDesktop])
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -199,7 +269,7 @@ export default function FitAnalysisModal({
   const tier = getTierInfo(match.matchScore)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 md:px-6">
+    <div className={`fixed inset-0 z-50 flex ${isDesktop ? 'items-center justify-center px-4 md:px-6' : 'items-end'}`}>
       {/* Overlay Backdrop */}
       <div 
         ref={overlayRef}
@@ -210,8 +280,23 @@ export default function FitAnalysisModal({
       {/* Modal Container */}
       <div 
         ref={modalRef}
-        className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#0a0a0a]/90 border border-white/[0.08] rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10"
+        className={isDesktop 
+          ? "relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#0a0a0a]/90 border border-white/[0.08] rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10"
+          : "relative w-full max-h-[90dvh] overflow-y-auto bg-[#0a0a0a]/95 border-t border-white/[0.08] rounded-t-3xl shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10 mobile-bottom-sheet"
+        }
       >
+        {/* Sticky Handle for swipe dismiss on mobile */}
+        {!isDesktop && (
+          <div 
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            className="sticky top-0 bg-[#0a0a0a]/95 pt-3 pb-2 flex justify-center rounded-t-3xl z-20 cursor-grab active:cursor-grabbing"
+          >
+            <div className="w-10 h-1.5 bg-white/20 rounded-full" />
+          </div>
+        )}
+
         {/* Header Block */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/[0.06]">
           <div className="min-w-0">
@@ -262,8 +347,9 @@ export default function FitAnalysisModal({
           
           <div className="md:col-span-3 space-y-2.5">
             <div className="flex items-center gap-4 flex-wrap text-xs font-mono text-white/40">
-              <div>
-                Confidence Level: <span className="text-emerald-400 font-bold">{match.confidence}%</span>
+              <div className="flex items-center gap-1.5">
+                <span>Confidence:</span>
+                <ConfidenceBadge level={match.confidence != null ? (match.confidence >= 85 ? "high" : match.confidence >= 70 ? "medium" : match.confidence >= 50 ? "low" : "estimated") : "estimated"} />
               </div>
               <div className="w-1.5 h-1.5 rounded-full bg-white/10" />
               <div>
@@ -274,6 +360,8 @@ export default function FitAnalysisModal({
                 Cache Status: <span className="text-[#5b73ff] capitalize">{(match as any).cacheStatus || 'miss'}</span>
               </div>
             </div>
+            
+            <ExtractionConfidenceCaveat extractionConfidence={match.extractionConfidence ?? null} />
             
             <p className="text-sm text-white/70 leading-relaxed font-medium">
               {match.fitExplanation || 'Calculating detailed compatibility explanation...'}

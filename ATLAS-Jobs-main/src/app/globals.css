@@ -64,6 +64,25 @@
 :root {
   --background: #0a0a0a;
   --foreground: #ffffff;
+  --app-height: 100vh; /* fallback for browsers without dvh support */
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --app-height: 100dvh; /* dynamic viewport height — accounts for browser chrome */
+  }
+}
+
+.full-screen-mobile {
+  height: var(--app-height);
+}
+
+.bottom-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mobile-bottom-sheet {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 html {

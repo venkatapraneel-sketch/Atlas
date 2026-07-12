@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>ATLAS Job Contributor</title>
+  <style>
+    :root {
+      --bg-gradient: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --card-bg: rgba(255, 255, 255, 0.05);
+      --card-border: rgba(255, 255, 255, 0.1);
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --success: #10b981;
+    }
+
+    body {
+      width: 320px;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg-gradient);
+      color: var(--text);
+      overflow-x: hidden;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+
+    h3 {
+      margin-top: 0;
+      margin-bottom: 4px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      background: linear-gradient(to right, #a5b4fc, #818cf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+      backdrop-filter: blur(10px);
+    }
+
+    .form-group {
+      margin-bottom: 10px;
+    }
+
+    label {
+      display: block;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      font-weight: bold;
+    }
+
+    input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.2);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 8px;
+      color: var(--text);
+      font-size: 12px;
+      box-sizing: border-box;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    input:focus {
+      border-color: var(--accent);
+    }
+
+    button {
+      width: 100%;
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 6px;
+      padding: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+    }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .stat-box {
+      background: rgba(0, 0, 0, 0.15);
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+      border: 1px solid rgba(255, 255, 255, 0.03);
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: bold;
+      color: var(--accent);
+    }
+
+    .stat-label {
+      font-size: 9px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    #status-msg {
+      font-size: 11px;
+      text-align: center;
+      margin-top: 8px;
+      min-height: 16px;
+    }
+
+    .status-ok {
+      color: var(--success);
+    }
+
+    .status-err {
+      color: #ef4444;
+    }
+  </style>
+</head>
+<body>
+  <h3>ATLAS Contributor</h3>
+  <div class="subtitle">Contribute active jobs to earn profile credits</div>
+
+  <div class="card">
+    <div class="form-group">
+      <label for="server-url">ATLAS API URL</label>
+      <input type="text" id="server-url" value="http://localhost:8000">
+    </div>
+    <div class="form-group">
+      <label for="auth-token">Access Token / JWT</label>
+      <input type="password" id="auth-token" placeholder="Paste Clerk JWT or bypass-token">
+    </div>
+    <button id="save-btn">Save Configurations</button>
+    <div id="status-msg"></div>
+  </div>
+
+  <div class="card">
+    <label>Your Contribution Stats</label>
+    <div class="stats-row">
+      <div class="stat-box">
+        <div class="stat-val" id="stat-total">0</div>
+        <div class="stat-label">Total Sent</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="stat-credits">0</div>
+        <div class="stat-label">Credits Earned</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Assisted Application Fill</label>
+    <div class="subtitle" style="margin-bottom:10px;font-size:10px;color:#94a3b8">
+      Fills your profile into the form on screen. You still click Submit.
+    </div>
+    <button id="fill-btn" style="background:linear-gradient(135deg,#5b73ff,#8b5cf6)">
+      Auto-Fill Application
+    </button>
+  </div>
+
+
+  <script src="popup.js"></script>
+</body>
+</html>

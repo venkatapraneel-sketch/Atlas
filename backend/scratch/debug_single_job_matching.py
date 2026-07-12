@@ -33,8 +33,15 @@ async def main():
     print(f"Fetching job details for {job_id}...")
     job = await call_convex("query", "jobs:get", {"id": job_id})
     if not job:
-        print("Job not found!")
-        return
+        print("Job not found by hardcoded ID, fetching first active job...")
+        active_jobs = await call_convex("query", "jobs:listActive", {})
+        if active_jobs:
+            job = active_jobs[0]
+            job_id = job["_id"]
+            print(f"Found active job: {job.get('company')} - {job.get('title')}")
+        else:
+            print("No active jobs found!")
+            return
 
     print(f"Job found: {job.get('company')} - {job.get('title')}")
     

@@ -187,3 +187,44 @@ async def fetch_jobspy_jobs(source_type: str) -> List[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"[JobSpy] Scrape failed for '{source_type}': {e}")
         return []
+
+
+async def scrape_jobs_via_jobspy(
+    search_term: str,
+    location: str,
+    results_wanted: int = 20,
+    site_names: List[str] = None,
+) -> List[Dict[str, Any]]:
+    """Generic wrapper for direct search terms, utilized by seed runner."""
+    site_names = site_names or ["linkedin", "indeed", "glassdoor", "zip_recruiter"]
+    logger.info(f"[JobSpy] Searching '{search_term}' in '{location}' across {site_names}")
+    try:
+        from jobspy import scrape_jobs
+        import asyncio
+        loop = asyncio.get_event_loop()
+
+        def _scrape():
+            return scrape_jobs(
+                site_name=site_names,
+                search_term=search_term,
+                location=location,
+                results_wanted=results_wanted,
+                hours_old=168,
+                country_indeed="USA",
+                linkedin_fetch_description=True,
+                verbose=0,
+            )
+
+        df = await loop.run_in_executor(None, _scrape)
+        if df is None or len(df) == 0:
+            return []
+
+        jobs = []
+        for row in df.itertuples(index=False):
+            normalized = _normalize_jobspy_listing(row, "New-Grad-Positions")
+            if normalized:
+                jobs.append(normalized)
+        return jobs
+    except Exception as e:
+        logger.error(f"[JobSpy] scrape_jobs_via_jobspy error: {e}")
+        return []

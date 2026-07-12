@@ -2,14 +2,14 @@ import time
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
 
-from app.utils.security import verify_token
+from app.utils.security import verify_token, require_admin
 from app.utils.supabase import query_supabase
 from app.jobs.scheduler import control_state
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 @router.get("/ingestion/status")
-async def get_ingestion_status(payload: dict = Depends(verify_token)):
+async def get_ingestion_status(payload: dict = Depends(require_admin)):
     """Return the current background scheduler loop state and progress."""
     return {
         "status": control_state.status,
@@ -29,7 +29,7 @@ async def get_ingestion_status(payload: dict = Depends(verify_token)):
     }
 
 @router.get("/ingestion/health")
-async def get_ingestion_health(payload: dict = Depends(verify_token)):
+async def get_ingestion_health(payload: dict = Depends(require_admin)):
     """Return aggregated health reports for all configured ATS platforms and crawl failures."""
     raw_records = await query_supabase("connector_health", {"order": "last_check.desc", "limit": "500"})
     
@@ -104,7 +104,7 @@ async def get_ingestion_health(payload: dict = Depends(verify_token)):
     return aggregated
 
 @router.get("/discovery/analytics")
-async def get_discovery_analytics(payload: dict = Depends(verify_token)):
+async def get_discovery_analytics(payload: dict = Depends(require_admin)):
     """Calculate and return analytics regarding the discovered companies and queue."""
     queue = await query_supabase("company_discovery_queue", {"limit": "1000"})
     registry = await query_supabase("company_registry", {"select": "ats_platform,country,industry,created_at"})
@@ -143,7 +143,7 @@ async def get_discovery_analytics(payload: dict = Depends(verify_token)):
     }
 
 @router.get("/registry/stats")
-async def get_registry_stats(payload: dict = Depends(verify_token)):
+async def get_registry_stats(payload: dict = Depends(require_admin)):
     """Calculate and return stats regarding the company registry coverage."""
     companies = await query_supabase("company_registry", {"select": "id,ats_platform,country,crawl_status,is_active"})
     
@@ -173,7 +173,7 @@ async def get_registry_stats(payload: dict = Depends(verify_token)):
 async def get_registry_companies(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=100),
-    payload: dict = Depends(verify_token)
+    payload: dict = Depends(require_admin)
 ):
     """Retrieve a paginated list of companies in the crawler registry."""
     offset = (page - 1) * limit
@@ -186,7 +186,7 @@ async def get_registry_companies(
     return companies
 
 @router.get("/jobs/coverage")
-async def get_jobs_coverage(payload: dict = Depends(verify_token)):
+async def get_jobs_coverage(payload: dict = Depends(require_admin)):
     """Return a matrix of active jobs by Country × ATS Platform."""
     jobs = await query_supabase("jobs", {"select": "country,ats_platform", "active": "eq.true"})
     
@@ -202,7 +202,7 @@ async def get_jobs_coverage(payload: dict = Depends(verify_token)):
     return matrix
 
 @router.get("/jobs/freshness")
-async def get_jobs_freshness(payload: dict = Depends(verify_token)):
+async def get_jobs_freshness(payload: dict = Depends(require_admin)):
     """Return data freshness details and metrics."""
     jobs = await query_supabase("jobs", {"select": "date_posted", "active": "eq.true"})
     if not jobs:
@@ -236,7 +236,7 @@ async def get_jobs_freshness(payload: dict = Depends(verify_token)):
     }
 
 @router.get("/jobs/sources")
-async def get_jobs_sources(payload: dict = Depends(verify_token)):
+async def get_jobs_sources(payload: dict = Depends(require_admin)):
     """Return the count of active jobs grouped by ingestion source."""
     jobs = await query_supabase("jobs", {"select": "source", "active": "eq.true"})
     
@@ -251,7 +251,7 @@ async def get_jobs_sources(payload: dict = Depends(verify_token)):
 async def get_discovery_queue(
     status: Optional[str] = None,
     limit: int = Query(50, ge=1, le=100),
-    payload: dict = Depends(verify_token)
+    payload: dict = Depends(require_admin)
 ):
     """Retrieve a list of candidates in the discovery queue."""
     params = {
@@ -266,7 +266,7 @@ async def get_discovery_queue(
 @router.post("/discovery/run")
 async def trigger_discovery_run(
     background_tasks: BackgroundTasks,
-    payload: dict = Depends(verify_token)
+    payload: dict = Depends(require_admin)
 ):
     """Manually trigger the company discovery and queue validation/promotion cycle."""
     from app.jobs.scheduler import run_discovery_and_promotion_cycle

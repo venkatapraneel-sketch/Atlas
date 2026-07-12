@@ -3,9 +3,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any
-import fitz  # pymupdf
-from docx import Document
-import io
+from markitdown import MarkItDown
 
 logger = logging.getLogger(__name__)
 
@@ -88,32 +86,53 @@ def restore_dates_from_markdown(
     return parsed_data
 
 async def parse_document(content: bytes, filename: str) -> str:
-    """Parse resume from bytes, supports .pdf and .docx.
-    Returns plain text content.
+    """Convert PDF/DOCX to Markdown using markitdown.
+
+    Args:
+        content: Raw file bytes
+        filename: Original filename for extension detection
+
+    Returns:
+        Markdown text content
     """
-    filename_lower = filename.lower()
-    
-    # Handle PDF
-    if filename_lower.endswith('.pdf'):
-        text = ""
-        pdf = fitz.open(stream=content, filetype="pdf")
-        for page in pdf:
-            text += page.get_text()
-        pdf.close()
-        return text.strip()
-    
-    # Handle DOCX
-    elif filename_lower.endswith('.docx'):
-        doc = Document(io.BytesIO(content))
-        text = ""
-        for paragraph in doc.paragraphs:
-            if paragraph.text.strip():
-                text += paragraph.text + "\n"
-        return text.strip()
-    
-    # Handle DOC (old format)
-    elif filename_lower.endswith('.doc'):
-        return "Please upload your resume as .pdf or .docx format"
-    
+    # 1. Pure Python magic byte content detection
+    if content.startswith(b'%PDF'):
+        detected_format = "pdf"
+    elif content.startswith(b'PK\x03\x04'):
+        # Verify it's a valid zip and check for zip bomb
+        import zipfile
+        import io
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                # Check uncompressed size
+                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                if total_uncompressed > 50 * 1024 * 1024:  # 50MB uncompressed limit
+                    raise ValueError("File failed safety validation: potential zip-bomb detected.")
+                
+                # Check for standard DOCX elements
+                names = zf.namelist()
+                if "[Content_Types].xml" in names:
+                    detected_format = "docx"
+                else:
+                    raise ValueError("Zip file does not contain valid Word document structure.")
+        except ValueError as ve:
+            raise ve
+        except Exception:
+            raise ValueError("Invalid zip file archive.")
     else:
-        raise ValueError(f"Unsupported file format: {filename}")
+        raise ValueError("Unsupported file format or invalid file content.")
+
+    # 2. Prevent path traversal / suffix spoofing by generating safe suffix
+    suffix = ".pdf" if detected_format == "pdf" else ".docx"
+
+    # Write to temp file for markitdown
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(content)
+        tmp_path = Path(tmp.name)
+
+    try:
+        md = MarkItDown()
+        result = md.convert(str(tmp_path))
+        return result.text_content
+    finally:
+        tmp_path.unlink(missing_ok=True)

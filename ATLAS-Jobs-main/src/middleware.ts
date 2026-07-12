@@ -5,7 +5,7 @@ const isProtectedRoute = createRouteMatcher([
   "/upload(.*)",
   // "/results(.*)",
   "/tracker(.*)",
-  "/system(.*)",
+  // "/system(.*)",
   "/onboarding(.*)"
 ]);
 

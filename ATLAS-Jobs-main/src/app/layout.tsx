@@ -3,9 +3,22 @@ import "./globals.css";
 import Providers from "./providers";
 
 export const metadata: Metadata = {
-  title: "ATLAS — Premium Job Matching Dashboard",
+  title: "ATLAS Premium Job Matching Dashboard",
   description: "Upload your resume, find AI-matched jobs, and track your application pipeline in real time.",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "ATLAS",
+  },
 };
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
 
 export default function RootLayout({
   children,

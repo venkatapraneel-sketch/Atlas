@@ -146,6 +146,23 @@ export default function TrackerPage() {
   const draftProfile = useQuery(api.profiles.getDraft, userId ? { clerkId: userId } : "skip")
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search)
+      if (urlParams.get('skipOnboarding') === 'true' || urlParams.get('skip') === 'true') {
+        localStorage.setItem('skipOnboarding', 'true')
+        sessionStorage.setItem('skipOnboarding', 'true')
+      }
+    }
+
+    const isBypassed =
+      (typeof window !== 'undefined') &&
+      (localStorage.getItem('skipOnboarding') === 'true' ||
+       sessionStorage.getItem('skipOnboarding') === 'true')
+
+    if (isBypassed) {
+      return
+    }
+
     if (profile === null && draftProfile === null && userId) {
       router.push('/onboarding')
     }

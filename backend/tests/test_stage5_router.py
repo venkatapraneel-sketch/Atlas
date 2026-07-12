@@ -256,3 +256,51 @@ def test_refresh_match():
         assert response.status_code == 200
         assert "score" in response.json()
         assert "confidence" in response.json()
+
+def test_resume_match_route():
+    from unittest.mock import MagicMock
+    headers = {"Authorization": "Bearer dummy_token"}
+    req_payload = {
+        "resumeId": "resume_123",
+        "jobId": "job_123"
+    }
+
+    from app.matching_engine.models import MatchResult, ConfidenceScore, ConfidenceLevel
+
+    mock_match_result = MatchResult(
+        job_id="job_123",
+        resume_version_id="ver_123",
+        overall_score=85.5,
+        overall_confidence=ConfidenceScore(level=ConfidenceLevel.HIGH, source="test"),
+        gaps=[],
+        hard_requirements_met=2,
+        hard_requirements_total=2
+    )
+
+    with patch("app.matching.router.call_convex", new_callable=AsyncMock) as mock_cc:
+        mock_cc.side_effect = lambda endpoint_type, path, args: {
+            "users:getUserByClerkId": {"_id": "user_123"},
+            "resumes:get": {"rawText": "Candidate Resume Text", "versionId": "ver_123"},
+            "jobs:get": {
+                "_id": "job_123",
+                "title": "React Engineer",
+                "description": "We need a React engineer"
+            }
+        }.get(path)
+
+        with patch("app.matching.router.parse_resume", new_callable=AsyncMock) as mock_parse_resume, \
+             patch("app.matching.router.extract_job_requirements", new_callable=AsyncMock) as mock_extract_job, \
+             patch("app.matching.router.match_resume_to_job", new_callable=AsyncMock) as mock_match_resume:
+            
+            mock_parse_resume.return_value = MagicMock()
+            mock_extract_job.return_value = MagicMock()
+            mock_match_resume.return_value = (mock_match_result, [])
+
+            response = client.post("/api/matching/resume-match", json=req_payload, headers=headers)
+            assert response.status_code == 200
+            res = response.json()
+            assert "matchResult" in res
+            assert res["matchResult"]["overall_score"] == 85.5
+            assert "tailoredBullets" in res
+            assert res["tailoredBullets"] == []
+

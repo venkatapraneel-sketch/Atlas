@@ -25,6 +25,133 @@ from app.schemas.company import (
 logger = logging.getLogger("company_intelligence_service")
 
 # Helper to query/mutate Convex via HTTP API
+async def fallback_call_supabase(endpoint_type: str, path: str, args: dict) -> Any:
+    from app.utils.supabase import query_supabase, insert_supabase
+    
+    if path == "companies:get":
+        company_id = args.get("id")
+        res = await query_supabase("company_registry", {"id": f"eq.{company_id}", "limit": "1"})
+        if not res:
+            return None
+        row = res[0]
+        return {
+            "id": row.get("id"),
+            "_id": row.get("id"),
+            "name": row.get("display_name") or row.get("canonical_name") or "Unknown Company",
+            "website": row.get("website") or row.get("official_website"),
+            "logoUrl": row.get("logo_url"),
+            "industry": row.get("industry")
+        }
+        
+    elif path == "company_intelligence:getCompanyJobsAndIntel":
+        company_name = args.get("companyName")
+        jobs = await query_supabase("jobs", {"company": f"ilike.{company_name}", "limit": "2000"})
+        res = []
+        for j in jobs:
+            job_mapped = {
+                "_id": j.get("id"),
+                "title": j.get("title"),
+                "company": j.get("company"),
+                "location": j.get("location"),
+                "url": j.get("url"),
+                "active": j.get("active"),
+                "remoteStatus": j.get("remote_status"),
+                "experienceLevel": j.get("experience_level"),
+                "employmentType": j.get("employment_type"),
+                "salary": j.get("salary"),
+                "datePosted": j.get("date_posted")
+            }
+            res.append({
+                "job": job_mapped,
+                "intelligence": None
+            })
+        return res
+        
+    elif path == "company_intelligence:upsert":
+        import re
+        def to_snake(name: str) -> str:
+            if name == "id" or name == "_id":
+                return "id"
+            if name == "creation_time" or name == "_creationTime":
+                return "creation_time"
+            s1 = re.sub('(.)([A-Z][a-z]+)', r'\1_\2', name)
+            return re.sub('([a-z0-9])([A-Z])', r'\1_\2', s1).lower()
+
+        supabase_record = {}
+        for k, v in args.items():
+            if k == "companyId":
+                supabase_record["company_id"] = v
+            else:
+                supabase_record[to_snake(k)] = v
+                
+        company_id = args.get("companyId")
+        supabase_record["company_id"] = company_id
+        
+        existing = await query_supabase("company_intelligence", {"company_id": f"eq.{company_id}", "limit": "1"})
+        if existing:
+            supabase_record["id"] = existing[0]["id"]
+            supabase_record["updated_at"] = int(time.time() * 1000)
+        else:
+            supabase_record["id"] = f"intel_{company_id}"
+            supabase_record["created_at"] = int(time.time() * 1000)
+            supabase_record["updated_at"] = int(time.time() * 1000)
+            supabase_record["creation_time"] = int(time.time() * 1000)
+            
+        await insert_supabase("company_intelligence", [supabase_record])
+        return supabase_record["id"]
+        
+    elif path == "companies:upsert":
+        import hashlib
+        name = args.get("name")
+        website = args.get("website")
+        logo_url = args.get("logoUrl")
+        industry = args.get("industry")
+        description = args.get("description")
+        ats_platform = args.get("atsPlatform")
+        ats_slug = args.get("atsSlug")
+        
+        from app.jobs.company import canonicalize_company_name
+        canonical_name = canonicalize_company_name(name)
+        comp_hash = hashlib.md5(canonical_name.encode('utf-8')).hexdigest()[:6]
+        
+        res = await query_supabase("company_registry", {"canonical_name": f"eq.{canonical_name}", "limit": "1"})
+        if not res:
+            res = await query_supabase("company_registry", {"display_name": f"eq.{name}", "limit": "1"})
+            
+        if res:
+            company_id = res[0]["id"]
+            record = {
+                "id": company_id,
+                "display_name": name,
+                "website": website or res[0].get("website"),
+                "logo_url": logo_url or res[0].get("logo_url"),
+                "industry": industry or res[0].get("industry"),
+                "description": description or res[0].get("description"),
+                "ats_platform": ats_platform or res[0].get("ats_platform"),
+                "ats_slug": ats_slug or res[0].get("ats_slug"),
+                "updated_at": int(time.time() * 1000)
+            }
+            await insert_supabase("company_registry", [record])
+        else:
+            company_id = f"comp_{ats_platform or 'custom'}_{comp_hash}"
+            record = {
+                "id": company_id,
+                "canonical_name": canonical_name,
+                "display_name": name,
+                "website": website,
+                "logo_url": logo_url,
+                "industry": industry,
+                "description": description,
+                "ats_platform": ats_platform,
+                "ats_slug": ats_slug,
+                "created_at": int(time.time() * 1000),
+                "updated_at": int(time.time() * 1000)
+            }
+            await insert_supabase("company_registry", [record])
+        return company_id
+
+    return None
+
 async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
     url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
     headers = {
@@ -36,16 +163,20 @@ async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
         "args": args,
         "format": "json"
     }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(url, json=payload, headers=headers, timeout=60.0)
-        if response.status_code != 200:
-            raise Exception(f"Convex {endpoint_type} failed: {response.text}")
-        res = response.json()
-        if res.get("status") == "error":
-            error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-            logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-            raise Exception(f"Convex error: {error_msg}")
-        return res.get("value")
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, json=payload, headers=headers, timeout=5.0)
+            if response.status_code != 200:
+                raise Exception(f"Convex {endpoint_type} failed: {response.text}")
+            res = response.json()
+            if res.get("status") == "error":
+                error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
+                logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
+                raise Exception(f"Convex error: {error_msg}")
+            return res.get("value")
+    except Exception as e:
+        logger.warning(f"Convex call to {path} failed: {e}. Falling back to Supabase.")
+        return await fallback_call_supabase(endpoint_type, path, args)
 
 def _strip_nulls(obj: Any) -> Any:
     """Recursively remove None values to satisfy Convex validator constraints."""

@@ -17,10 +17,18 @@ async def test_detect_ats_platform_greenhouse(mock_get):
     mock_resp.text = '<html><body><a href="https://boards.greenhouse.io/databricks">Careers Page</a></body></html>'
     mock_get.return_value = mock_resp
     
-    platform, slug, confidence, url = await detect_ats_platform("http://databricks.com", "Databricks")
-    assert platform == "greenhouse"
-    assert slug == "databricks"
-    assert confidence == 1.0
+    with patch("app.discovery.ats_detector.ATSDetector._verify_with_api", new_callable=AsyncMock) as mock_verify:
+        def verify_side_effect(detection, client):
+            detection.confidence = 1.0
+            detection.job_count = 1
+            detection.detection_method = "api_verification"
+            return detection
+        mock_verify.side_effect = verify_side_effect
+        
+        platform, slug, confidence, url = await detect_ats_platform("http://databricks.com", "Databricks")
+        assert platform == "greenhouse"
+        assert slug == "databricks"
+        assert confidence == 1.0
 
 @pytest.mark.anyio
 @patch("httpx.AsyncClient.get")
@@ -30,10 +38,18 @@ async def test_detect_ats_platform_lever(mock_get):
     mock_resp.text = '<html><body><a href="https://jobs.lever.co/stripe">Apply Here</a></body></html>'
     mock_get.return_value = mock_resp
     
-    platform, slug, confidence, url = await detect_ats_platform("http://stripe.com", "Stripe")
-    assert platform == "lever"
-    assert slug == "stripe"
-    assert confidence == 1.0
+    with patch("app.discovery.ats_detector.ATSDetector._verify_with_api", new_callable=AsyncMock) as mock_verify:
+        def verify_side_effect(detection, client):
+            detection.confidence = 1.0
+            detection.job_count = 1
+            detection.detection_method = "api_verification"
+            return detection
+        mock_verify.side_effect = verify_side_effect
+        
+        platform, slug, confidence, url = await detect_ats_platform("http://stripe.com", "Stripe")
+        assert platform == "lever"
+        assert slug == "stripe"
+        assert confidence == 1.0
 
 @pytest.mark.anyio
 async def test_discover_all_sources():

@@ -1728,9 +1728,14 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
       points.rotation.y = 0
       points.rotation.x = 0
 
-      // Update particle material opacity: fade in from progress 0.1 to 0.8
+      // Particle opacity: fully opaque when globe is visible (progress < 1), fade in after that
+      // At progress=0: globe shows, particles hidden behind globe (opacity 0 → fade in at 0.6+)
+      // At progress=1+: globe gone, particles fully visible
       if (points.material) {
-        (points.material as THREE.PointsMaterial).opacity = Math.min(1, Math.max(0, (currentProgress - 0.1) * 1.67))
+        const particleOpacity = currentProgress < 0.6
+          ? 0                                                // hidden behind globe
+          : Math.min(1, (currentProgress - 0.6) / 0.4)     // fade in 0.6 → 1.0
+        ;(points.material as THREE.PointsMaterial).opacity = particleOpacity
       }
 
       // Update Cobe globe rotation
@@ -1802,12 +1807,13 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     <div className="fixed inset-0 w-full h-full -z-10 pointer-events-none bg-transparent transition-colors duration-300">
       <canvas
         ref={cobeCanvasRef}
-        className="absolute transition-opacity duration-300"
+        className="absolute transition-opacity duration-500"
         style={{
           width: '59.4vh',
           height: '59.4vh',
           left: 'calc(50vw - 2.5vh)',
           top: '50%',
+          transform: 'translateY(-50%)',
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
           display: scrollProgress >= 0.8 ? 'none' : 'block',
           pointerEvents: scrollProgress >= 0.8 ? 'none' : 'auto',
@@ -1965,3 +1971,4 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     </div>
   )
 }
+

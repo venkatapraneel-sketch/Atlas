@@ -7,12 +7,38 @@ import { Bookmark, ExternalLink, ChevronDown, ChevronUp, Calendar, MapPin, Dolla
 import { LocationBadge, ATSBadge } from '@/components/ui/Badges'
 import { MatchScoreRing } from './FitAnalysisModal'
 import FitAnalysisModal from './FitAnalysisModal'
+import { MatchQualityIndicators } from './MatchQualityIndicators'
+import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCaveat'
 import { JobMatch } from '@/types/match'
 import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { api } from '../../../convex/_generated/api'
 import { fetchWithAuth } from '@/lib/api/client'
 
+function formatJobDescription(description: string): { summary: string; bullets: string[] } {
+  if (!description) return { summary: '', bullets: [] };
+  
+  let cleaned = description.replace(/\\n/g, '\n').trim();
+
+  // Split by typical bullet list indicators
+  const lines = cleaned.split(/\n+|\*|•|–|—/).map(l => l.trim()).filter(Boolean);
+  
+  if (lines.length > 2) {
+    const summary = lines[0];
+    const bullets = lines.slice(1, 6); // Top 5 points
+    return { summary, bullets };
+  }
+
+  // Fallback to sentence split
+  const sentences = cleaned.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
+  if (sentences.length > 3) {
+    const summary = sentences.slice(0, 3).join('. ') + '.';
+    const bullets = sentences.slice(3, 7).map(b => b + '.');
+    return { summary, bullets };
+  }
+
+  return { summary: cleaned, bullets: [] };
+}
 
 interface JobCardProps {
   job: {
@@ -475,13 +501,28 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
                 <h4 className={`text-[10px] font-mono uppercase tracking-[0.12em] mb-2 ${theme === 'light' ? 'text-slate-400' : 'text-white/25'}`}>
                   Job Description Summary
                 </h4>
-                <p className={`text-xs leading-relaxed p-4 rounded-xl border ${
+                <div className={`text-xs leading-relaxed p-4 rounded-xl border space-y-3 ${
                   theme === 'light'
                     ? 'bg-slate-50 border-slate-100 text-slate-600'
                     : 'bg-white/[0.01] border-white/[0.04] text-white/45'
                 }`}>
-                  {job.description}
-                </p>
+                  {(() => {
+                    const { summary, bullets } = formatJobDescription(job.description);
+                    const truncatedSummary = summary.length > 300 ? summary.substring(0, 300) + '...' : summary;
+                    return (
+                      <>
+                        <p>{truncatedSummary}</p>
+                        {bullets.length > 0 && (
+                          <ul className="list-disc pl-5 space-y-1.5 mt-2">
+                            {bullets.map((b, bIdx) => (
+                              <li key={bIdx} className="leading-normal">{b}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
                 
                 <div className={`flex items-center gap-2 text-[10px] font-mono mt-3 ${theme === 'light' ? 'text-slate-400' : 'text-white/25'}`}>
                   <Calendar className="w-3.5 h-3.5" />
@@ -740,9 +781,10 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
         <div className="absolute left-[102%] top-0 w-80 bg-[#0a0a0a]/95 border border-white/10 rounded-2xl p-5 shadow-2xl backdrop-blur-xl z-50 pointer-events-none hidden lg:group-hover:block transition-all duration-150 animate-fadeIn font-sans">
           <div className="flex items-center justify-between mb-4">
             <h4 className="text-xs font-bold font-mono text-white/50 uppercase tracking-wider">Match Preview</h4>
-            <span className="text-[10px] font-mono text-[#00c781] bg-[#00c781]/10 px-2 py-0.5 rounded-full border border-[#00c781]/20">
-              {(localMatch.confidence || 85.0).toFixed(1)}% Confidence
-            </span>
+            <MatchQualityIndicators
+              matchScore={localMatch.matchScore}
+              confidence={localMatch.confidence}
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3 mb-4">
@@ -790,6 +832,8 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
               </p>
             </div>
           )}
+
+          <ExtractionConfidenceCaveat extractionConfidence={localMatch.extractionConfidence ?? null} />
 
           <div className="space-y-3">
             {localMatch.skillsComparison?.matched && localMatch.skillsComparison.matched.length > 0 && (

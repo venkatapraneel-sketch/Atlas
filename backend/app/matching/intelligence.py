@@ -294,45 +294,56 @@ def fallback_extract_job_intelligence(job_id: str, title: str, company: str, des
     """Fallback parser if LLM extraction fails."""
     logger.info(f"Using rule-based fallback job intelligence extraction for job: {title}")
     
-    desc_lower = description.lower()
+    desc_lower = description.lower() if description else ""
+    title_lower = title.lower() if title else ""
     
     # Simple remote check
-    if any(k in desc_lower or k in title.lower() for k in ["remote", "work from home"]):
+    remote_confidence = 1.0
+    if any(k in desc_lower or k in title_lower for k in ["remote", "work from home"]):
         remote = "remote"
-    elif any(k in desc_lower or k in title.lower() for k in ["hybrid"]):
+    elif any(k in desc_lower or k in title_lower for k in ["hybrid"]):
         remote = "hybrid"
     else:
         remote = "onsite"
+        remote_confidence = 0.5  # defaulted
         
     # Seniority check
-    if "intern" in title.lower() or "co-op" in title.lower() or "intern" in desc_lower:
+    seniority_confidence = 1.0
+    if "intern" in title_lower or "co-op" in title_lower or "intern" in desc_lower:
         seniority = "intern"
         emp_type = "internship"
-    elif "senior" in title.lower() or "senior" in desc_lower:
+    elif "senior" in title_lower or "senior" in desc_lower:
         seniority = "senior"
         emp_type = "full-time"
-    elif "lead" in title.lower() or "lead" in desc_lower:
+    elif "lead" in title_lower or "lead" in desc_lower:
         seniority = "lead"
         emp_type = "full-time"
     else:
         seniority = "entry"
         emp_type = "full-time"
+        seniority_confidence = 0.6  # defaulted
         
     # Simple regex for experience years
     min_years = 0.0
+    exp_confidence = 1.0
     exp_match = re.search(r'(\d+)\+?\s*years?\s+of\s+experience', desc_lower)
     if exp_match:
         min_years = float(exp_match.group(1))
-
+    else:
+        exp_confidence = 0.7  # defaulted to 0
+        
     # Basic degree checks
     degree = "none"
+    edu_confidence = 1.0
     if "ph.d" in desc_lower or "phd" in desc_lower:
         degree = "phd"
     elif "master" in desc_lower or "ms" in desc_lower:
         degree = "masters"
     elif "bachelor" in desc_lower or "bs" in desc_lower or "degree in computer science" in desc_lower:
         degree = "bachelors"
-
+    else:
+        edu_confidence = 0.7  # defaulted to none
+        
     # Deterministic skill extraction from description using the taxonomy mapping
     config = AlgorithmConfig()
     req_skills = []
@@ -349,15 +360,64 @@ def fallback_extract_job_intelligence(job_id: str, title: str, company: str, des
             match = re.search(pattern, desc_lower)
             if match:
                 start = max(0, match.start() - 30)
-                end = min(len(description), match.end() + 30)
-                span = description[start:end].replace("\n", " ").strip()
+                end = min(len(description) if description else 0, match.end() + 30)
+                span = description[start:end].replace("\n", " ").strip() if description else ""
+                
+                # Determine necessity tier based on surrounding text span
+                span_lower = span.lower() if span else ""
+                hard_keywords = ["required", "must have", "must", "essential", "minimum", "necessary", "need", "critical", "mandatory", "expected"]
+                bonus_keywords = ["preferred", "nice to have", "bonus", "plus", "desired", "beneficial", "optional", "familiarity", "experience with"]
+                
+                if any(k in span_lower for k in hard_keywords):
+                    tier = "hard"
+                    is_crit = True
+                elif any(k in span_lower for k in bonus_keywords):
+                    tier = "bonus"
+                    is_crit = False
+                else:
+                    tier = "preferred"
+                    is_crit = False
+                
                 req_skills.append(JobSkill(
                     name=skill,
                     category=category,
-                    isCritical=True,
-                    surroundingTextSpan=f"... {span} ..."
+                    isCritical=is_crit,
+                    surroundingTextSpan=f"... {span} ...",
+                    necessityTier=tier
                 ))
-
+ 
+    skills_confidence = 1.0
+    if not req_skills:
+        skills_confidence = 0.0
+    elif len(req_skills) < 3:
+        skills_confidence = 0.6
+        
+    title_confidence = 1.0
+    if not title or len(title.strip()) < 3:
+        title_confidence = 0.0
+        
+    field_confidences = {
+        "title": title_confidence,
+        "skills": skills_confidence,
+        "seniority": seniority_confidence,
+        "location": 0.0,  # Default, updated in caller
+        "remotePolicy": remote_confidence,
+        "education": edu_confidence,
+        "experience": exp_confidence
+    }
+    
+    weights = {
+        "title": 0.20,
+        "skills": 0.30,
+        "seniority": 0.15,
+        "location": 0.10,
+        "remotePolicy": 0.10,
+        "education": 0.08,
+        "experience": 0.07
+    }
+    
+    aggregate_confidence = sum(field_confidences[k] * weights[k] for k in weights)
+ 
     # Default matching location (e.g., from job database if available, otherwise general)
     return JobIntelligence(
         jobId=job_id,
@@ -384,16 +444,59 @@ def fallback_extract_job_intelligence(job_id: str, title: str, company: str, des
         employmentType=emp_type,
         salaryRange=None,
         responsibilities=[],
-        createdAt=time.time()
+        createdAt=time.time(),
+        confidence=round(aggregate_confidence, 2),
+        fieldConfidences=field_confidences
     )
-
-
-
+ 
+ 
 async def extract_job_intelligence(job_id: str, title: str, company: str, location: str, description: str) -> JobIntelligence:
-    """Extract structured JobIntelligence using litellm."""
-    if os.getenv("FAST_INGEST") == "true" or not description or len(description.strip()) < 50:
-        return fallback_extract_job_intelligence(job_id, title, company, description)
+    """Extract structured JobIntelligence using litellm with Heuristic-First Confidence score."""
+    # Stage A: Always run heuristic extraction first
+    heuristic_intel = fallback_extract_job_intelligence(job_id, title, company, description)
+    
+    # Update location and recalculate location/aggregate confidence
+    heuristic_intel.location = location or "Unknown"
+    location_confidence = 0.0 if not location or location == "Unknown" else 1.0
+    heuristic_intel.fieldConfidences["location"] = location_confidence
+    
+    weights = {
+        "title": 0.20,
+        "skills": 0.30,
+        "seniority": 0.15,
+        "location": 0.10,
+        "remotePolicy": 0.10,
+        "education": 0.08,
+        "experience": 0.07
+    }
+    aggregate_confidence = sum(heuristic_intel.fieldConfidences[k] * weights[k] for k in weights)
+    heuristic_intel.confidence = round(aggregate_confidence, 2)
+    
+    # Stage B: Escalation Gate
+    escalation_needed = False
+    
+    # Rule 1: Aggregate confidence below threshold
+    if heuristic_intel.confidence < 0.85:
+        escalation_needed = True
+    # Rule 2: Core fields have zero or low confidence
+    elif heuristic_intel.fieldConfidences["title"] < 0.5 or heuristic_intel.fieldConfidences["skills"] < 0.5 or heuristic_intel.fieldConfidences["seniority"] < 0.5:
+        escalation_needed = True
+    # Rule 3: Structural anomalies
+    elif not description or len(description.strip()) < 100:
+        # If the description is too short, we don't escalate, we just use heuristic fallback
+        escalation_needed = False
         
+    # Check if FAST_INGEST is explicitly requested to override escalation
+    if os.getenv("FAST_INGEST") == "true":
+        logger.info(f"FAST_INGEST is enabled. Bypassing LLM escalation for '{title}'.")
+        return heuristic_intel
+        
+    if not escalation_needed:
+        logger.info(f"Heuristic extraction had high confidence ({heuristic_intel.confidence}) for '{title}'. Bypassing LLM escalation.")
+        return heuristic_intel
+        
+    # Stage C: LLM Extraction (escalated case)
+    logger.info(f"Escalating '{title}' to LLM extraction (heuristic confidence was {heuristic_intel.confidence}).")
     try:
         response = completion(
             model="openai/gpt-oss-120b",
@@ -408,13 +511,24 @@ async def extract_job_intelligence(job_id: str, title: str, company: str, locati
         extracted_json = response.choices[0].message.content
         extracted = JobIntelligenceExtractionSchema.model_validate_json(extracted_json)
         
-        # Convert Extracted sub-models into matching.py schemas
         required_skills = [
-            JobSkill(name=s.name, category=s.category, isCritical=s.isCritical, surroundingTextSpan=s.surroundingTextSpan)
+            JobSkill(
+                name=s.name, 
+                category=s.category, 
+                isCritical=s.isCritical, 
+                surroundingTextSpan=s.surroundingTextSpan,
+                necessityTier="hard" if s.isCritical else "preferred"
+            )
             for s in extracted.requiredSkills
         ]
         preferred_skills = [
-            JobSkill(name=s.name, category=s.category, isCritical=s.isCritical, surroundingTextSpan=s.surroundingTextSpan)
+            JobSkill(
+                name=s.name, 
+                category=s.category, 
+                isCritical=s.isCritical, 
+                surroundingTextSpan=s.surroundingTextSpan,
+                necessityTier="hard" if s.isCritical else "preferred"
+            )
             for s in extracted.preferredSkills
         ]
         
@@ -427,6 +541,8 @@ async def extract_job_intelligence(job_id: str, title: str, company: str, locati
                 interval=extracted.salaryRange.interval
             )
             
+        llm_field_confidences = {k: 1.0 for k in weights}
+        
         return JobIntelligence(
             jobId=job_id,
             title=title,
@@ -452,11 +568,14 @@ async def extract_job_intelligence(job_id: str, title: str, company: str, locati
             employmentType=extracted.employmentType,
             salaryRange=salary_bounds,
             responsibilities=extracted.responsibilities,
-            createdAt=time.time()
+            createdAt=time.time(),
+            confidence=0.95,  # Represent LLM high-confidence extraction
+            fieldConfidences=llm_field_confidences
         )
         
     except Exception as e:
-        logger.error(f"Job intelligence extraction failed for '{title}': {e}. Using fallback.")
-        intel = fallback_extract_job_intelligence(job_id, title, company, description)
-        intel.location = location or "Unknown"
-        return intel
+        # Stage D: Fallback under LLM unavailability / failure
+        logger.error(f"Job intelligence extraction failed for '{title}': {e}. Falling back to heuristic with degraded confidence.")
+        heuristic_intel.confidence = max(0.2, round(heuristic_intel.confidence - 0.3, 2))
+        return heuristic_intel
+

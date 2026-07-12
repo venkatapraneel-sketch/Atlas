@@ -5,15 +5,31 @@ from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.utils.security import verify_token
+from app.utils.security import verify_token, require_admin
+from app.utils.rate_limiter import RateLimiter
 from app.config import settings
-from app.schemas.matching import MatchIntelligence, AlgorithmConfig
+from app.schemas.matching import MatchIntelligence, AlgorithmConfig, ExtractionConfidencePayload
+
+matching_rate_limiter = RateLimiter(limit=10, window=60, endpoint_name="matching")
 from app.matching.service import MatchingCoordinator
 from app.matching.intelligence import compile_candidate_intelligence, extract_job_intelligence, fallback_extract_job_intelligence
+from app.matching_engine import parse_resume, extract_job_requirements, match_resume_to_job
+from app.matching_engine.models import MatchResult as EngineMatchResult, TailoredBullet as EngineTailoredBullet
+from app.matching_engine import telemetry as pipeline_telemetry
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/matching", tags=["matching"])
+
+
+@router.get("/pipeline-metrics", summary="Escalation rate and LLM usage counters (admin)")
+async def get_pipeline_metrics(_=Depends(require_admin)):
+    """
+    Returns in-process telemetry counters for the matching engine.
+    Use this to monitor escalation rate drift over time (cost proxy)
+    and LLM failure rate under load.
+    """
+    return pipeline_telemetry.get_counters()
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Pydantic Request & Response Models
@@ -28,8 +44,9 @@ class RunMatchResponseEntry(BaseModel):
     jobId: str
     score: float
     tier: str
-    confidence: float
+    confidence: Optional[float] = None
     cacheStatus: str
+    extractionConfidence: Optional[ExtractionConfidencePayload] = None
 
 class RunMatchResponse(BaseModel):
     status: str
@@ -229,7 +246,7 @@ def get_job_sort_key(job: dict, existing_matches: dict) -> tuple:
     
     return (-match_score, -date_posted, -salary_val, -desc_len, is_https, -updated_at)
 
-@router.post("/run", response_model=RunMatchResponse)
+@router.post("/run", response_model=RunMatchResponse, dependencies=[Depends(matching_rate_limiter)])
 async def run_matching(
     req: RunMatchRequest,
     payload: dict = Depends(verify_token)
@@ -256,6 +273,13 @@ async def run_matching(
     # We always compile/re-compile to ensure all derived profile fields are populated
     resume = await call_convex("query", "resumes:get", {"resumeId": req.resumeId})
     raw_text = resume.get("rawText", "") if resume else ""
+    parsed_resume = None
+    if raw_text:
+        try:
+            parsed_resume = await parse_resume(raw_text, user_id=user_id, version_id=req.resumeId)
+        except Exception as e:
+            logger.error(f"Failed to parse resume for overall_confidence: {e}")
+
     candidate_intel = compile_candidate_intelligence(
         profile_dict=cand_profile,
         raw_resume_text=raw_text,
@@ -357,6 +381,35 @@ async def run_matching(
             profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
             cached_match = matches_by_job.get(rep_job_id)
 
+            job_reqs = None
+            if parsed_resume and rep_job.get("description"):
+                try:
+                    job_reqs = await extract_job_requirements(
+                        raw_text=rep_job.get("description", ""),
+                        job_id=rep_job_id,
+                        title=rep_job.get("title", ""),
+                        location=rep_job.get("location", "")
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to extract job requirements for {rep_job_id}: {e}")
+
+            overall_confidence = None
+            if parsed_resume and job_reqs:
+                from app.matching_engine.confidence import aggregate
+                overall_confidence = aggregate(
+                    [job_reqs.title_confidence, job_reqs.seniority_confidence]
+                    + [r.tier_confidence for r in job_reqs.requirements]
+                    + [b.extraction_confidence for b in parsed_resume.bullets]
+                )
+
+            from app.matching_engine.models import ConfidenceLevel
+            extraction_confidence_payload = None
+            if overall_confidence and overall_confidence.level in (ConfidenceLevel.LOW, ConfidenceLevel.ESTIMATED):
+                extraction_confidence_payload = {
+                    "level": overall_confidence.level.value,
+                    "reason": overall_confidence.reason,
+                }
+
             is_cache_hit = (
                 cached_match is not None and
                 cached_match.get("profileVersion") == profile_ver and
@@ -379,7 +432,8 @@ async def run_matching(
                 match_result_dict = {
                     "score": score,
                     "tier": score_tier,
-                    "confidence": cached_match.get("confidence", 80.0),
+                    "confidence": cached_match.get("confidence"),
+                    "extractionConfidence": cached_match.get("extractionConfidence") or extraction_confidence_payload,
                     "cacheStatus": "hit",
                     "fitReasons": cached_match.get("fitReasons", []),
                     "missingSkills": cached_match.get("missingSkills", []),
@@ -412,6 +466,7 @@ async def run_matching(
                     "score": match_intel.score,
                     "tier": score_tier,
                     "confidence": match_intel.confidence,
+                    "extractionConfidence": extraction_confidence_payload,
                     "cacheStatus": "miss",
                     "fitReasons": match_intel.gapAnalysis.topStrengths,
                     "missingSkills": match_intel.gapAnalysis.topMissingSkills,
@@ -441,6 +496,7 @@ async def run_matching(
                     "tailoredResumeId": req.resumeId,
 
                     "confidence": match_result_dict["confidence"],
+                    "extractionConfidence": match_result_dict.get("extractionConfidence"),
                     "fitExplanation": match_result_dict["fitExplanation"],
                     "breakdown": match_result_dict["breakdown"],
                     "skillsComparison": match_result_dict["skillsComparison"],
@@ -471,7 +527,8 @@ async def run_matching(
                     score=match_result_dict["score"],
                     tier=match_result_dict["tier"],
                     confidence=match_result_dict["confidence"],
-                    cacheStatus=match_result_dict["cacheStatus"]
+                    cacheStatus=match_result_dict["cacheStatus"],
+                    extractionConfidence=match_result_dict.get("extractionConfidence")
                 ))
         except Exception as group_err:
             logger.error(f"Error matching group {key} (rep_job: {rep_job_id}): {group_err}")
@@ -528,7 +585,7 @@ async def get_match_details(
 
     return match_record
 
-@router.post("/refresh", response_model=MatchIntelligence)
+@router.post("/refresh", response_model=MatchIntelligence, dependencies=[Depends(matching_rate_limiter)])
 async def refresh_match(
     req: RefreshMatchRequest,
     payload: dict = Depends(verify_token)
@@ -593,6 +650,44 @@ async def refresh_match(
     match_payload = match_intel.model_dump()
     profile_ver, job_ver = coordinator.get_version_signatures(candidate_intel, job_intel)
 
+    parsed_resume = None
+    if raw_text:
+        try:
+            parsed_resume = await parse_resume(raw_text, user_id=user_id, version_id=resume_id)
+        except Exception as e:
+            logger.error(f"Failed to parse resume for refresh overall_confidence: {e}")
+
+    job_reqs = None
+    if parsed_resume and job.get("description"):
+        try:
+            job_reqs = await extract_job_requirements(
+                raw_text=job.get("description", ""),
+                job_id=req.jobId,
+                title=job.get("title", ""),
+                location=job.get("location", "")
+            )
+        except Exception as e:
+            logger.error(f"Failed to extract job requirements for refresh: {e}")
+
+    overall_confidence = None
+    if parsed_resume and job_reqs:
+        from app.matching_engine.confidence import aggregate
+        overall_confidence = aggregate(
+            [job_reqs.title_confidence, job_reqs.seniority_confidence]
+            + [r.tier_confidence for r in job_reqs.requirements]
+            + [b.extraction_confidence for b in parsed_resume.bullets]
+        )
+
+    from app.matching_engine.models import ConfidenceLevel
+    extraction_confidence_payload = None
+    if overall_confidence and overall_confidence.level in (ConfidenceLevel.LOW, ConfidenceLevel.ESTIMATED):
+        extraction_confidence_payload = {
+            "level": overall_confidence.level.value,
+            "reason": overall_confidence.reason,
+        }
+
+    match_intel.extractionConfidence = extraction_confidence_payload
+
     # 5. Group replication: find all active jobs with the same group key
     current_group_key = get_group_key(
         job.get("company", ""),
@@ -648,6 +743,7 @@ async def refresh_match(
             "tailoredResumeId": resume_id,
 
             "confidence": match_intel.confidence,
+            "extractionConfidence": extraction_confidence_payload,
             "fitExplanation": match_intel.explanation,
             "breakdown": match_payload.get("breakdown"),
             "skillsComparison": match_payload.get("skillsComparison"),
@@ -684,3 +780,72 @@ async def refresh_match(
         await call_convex("mutation", "matching:addMatchHistoryBulk", {"historyItems": batch})
 
     return match_intel
+
+
+class ResumeMatchRequest(BaseModel):
+    resumeId: str
+    jobId: str
+
+class ResumeMatchResponse(BaseModel):
+    matchResult: EngineMatchResult
+    tailoredBullets: List[EngineTailoredBullet]
+
+@router.post("/resume-match", response_model=ResumeMatchResponse)
+async def resume_match(
+    req: ResumeMatchRequest,
+    payload: dict = Depends(verify_token)
+):
+    clerk_id = payload.get("sub")
+    if not clerk_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    # 1. Fetch user to verify they exist
+    user = await call_convex("query", "users:getUserByClerkId", {"clerkId": clerk_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user_id = user["_id"]
+
+    # 2. Fetch Resume raw text from Convex
+    resume = await call_convex("query", "resumes:get", {"resumeId": req.resumeId})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    raw_resume_text = resume.get("rawText", "")
+    if not raw_resume_text:
+        raise HTTPException(status_code=400, detail="Resume is empty")
+
+    # 3. Fetch Job description from Convex
+    job = await call_convex("query", "jobs:get", {"id": req.jobId})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    raw_job_description = job.get("description", "")
+    if not raw_job_description:
+        raise HTTPException(status_code=400, detail="Job description is empty")
+
+    # 4. Run the modular matching pipeline
+    try:
+        # A. Parse resume to structured versioned format
+        version_id = resume.get("versionId") or f"ver_{int(time.time())}"
+        parsed_resume = await parse_resume(raw_resume_text, user_id=user_id, version_id=version_id)
+        
+        # B. Parse job requirements with necessity tiering
+        job_reqs = await extract_job_requirements(
+            raw_text=raw_job_description,
+            job_id=req.jobId,
+            title=job.get("title", ""),
+            location=job.get("location", "")
+        )
+        
+        # C. Match resume to job via coordinator
+        match_result, tailored_bullets = await match_resume_to_job(parsed_resume, job_reqs)
+        
+        return ResumeMatchResponse(
+            matchResult=match_result,
+            tailoredBullets=tailored_bullets
+        )
+    except Exception as e:
+        logger.error(f"Error executing resume matching pipeline: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to match resume: {str(e)}"
+        )
+

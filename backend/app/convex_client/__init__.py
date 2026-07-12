@@ -1,0 +1,3 @@
+"""
+Convex client module initialization.
+"""

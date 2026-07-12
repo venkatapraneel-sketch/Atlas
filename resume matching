@@ -1,0 +1,494 @@
+# ATLAS Resume ↔ Job Matching Engine — Implementation Blueprint
+
+**Scope note:** The previous strategy document (`ATLAS_Technical_Strategy.md`) covered the *architectural reasoning* for confidence-scoring, the Supabase refactor, assisted-fill, cold-start, and resume matching at a conceptual level. It did **not** specify concrete module structure, data models, or function signatures. This document fills that gap specifically for the **resume ↔ job matching engine** — the component that takes a parsed resume and a parsed job, and produces a match score, a gap analysis, and tailored content. This is meant to be readable by an AI coding agent as a direct implementation guide, not just a human strategy read.
+
+This document assumes Section 1 (confidence-scored pipeline) and Section 5 (resume matching deep-dive) from the prior document as context. It does not repeat the reasoning — it operationalizes it.
+
+---
+
+## 1. Module Layout
+
+```
+matching_engine/
+├── __init__.py
+├── models.py              # All shared data models (Pydantic)
+├── resume_parser.py        # Stage: resume → structured ParsedResume
+├── job_requirements.py     # Stage: job posting → structured JobRequirements (with necessity tiers)
+├── confidence.py           # Shared confidence-scoring utilities (reused across all stages)
+├── semantic_matcher.py     # Embedding-based similarity + gap analysis
+├── tailoring.py             # Gap-driven bullet rewriting + fabrication validation
+├── coordinator.py          # Top-level orchestration, ties everything together
+└── llm_client.py           # Thin wrapper around Groq calls, scoped/narrow prompts
+```
+
+This mirrors the existing 14-engine coordinator pattern you already have for job discovery — `coordinator.py` here is the resume-matching equivalent of that pattern, but scoped specifically to the resume-vs-single-job comparison, not job discovery/ranking across a pool.
+
+---
+
+## 2. Shared Data Models (`models.py`)
+
+These are the backbone. Every stage reads and writes these — an AI agent extending this code should extend the models first, then the stage logic, to keep the whole pipeline consistent.
+
+```python
+from __future__ import annotations
+from enum import Enum
+from typing import Optional
+from pydantic import BaseModel, Field
+
+
+class ConfidenceLevel(str, Enum):
+    HIGH = "high"           # heuristic-only, clean match, no ambiguity
+    MEDIUM = "medium"       # escalated to LLM, resolved with reasonable certainty
+    LOW = "low"             # escalated, still ambiguous, or LLM unavailable
+    ESTIMATED = "estimated" # LLM was unavailable; heuristic-only fallback for a
+                            # field that would normally need escalation
+
+
+class ConfidenceScore(BaseModel):
+    """Attached to every extracted field / computed result in the pipeline.
+    This is the structural backbone of Section 1's confidence-scoring pattern —
+    never compute a value without also computing/propagating this."""
+    level: ConfidenceLevel
+    source: str              # e.g. "heuristic", "llm", "llm_fallback_heuristic"
+    reason: Optional[str] = None   # human-readable, e.g. "ambiguous seniority signal"
+
+
+class NecessityTier(str, Enum):
+    HARD_REQUIREMENT = "hard_requirement"
+    PREFERRED = "preferred"
+    BONUS = "bonus"
+
+
+class RequirementItem(BaseModel):
+    text: str                          # normalized requirement, e.g. "3+ years React"
+    tier: NecessityTier
+    tier_confidence: ConfidenceScore
+    canonical_skill_id: Optional[str] = None  # maps to your skills taxonomy, if matched
+
+
+class JobRequirements(BaseModel):
+    job_id: str
+    title: str
+    title_confidence: ConfidenceScore
+    seniority: Optional[str] = None
+    seniority_confidence: ConfidenceScore
+    requirements: list[RequirementItem]
+    location: Optional[str] = None
+    raw_text_hash: str          # for caching/dedup — avoid re-extracting unchanged postings
+
+
+class ResumeBullet(BaseModel):
+    id: str                      # stable id, so tailored versions can reference the original
+    section: str                 # e.g. "experience", "skills", "projects"
+    raw_text: str
+    canonical_skills: list[str] = Field(default_factory=list)
+    extraction_confidence: ConfidenceScore
+
+
+class ParsedResume(BaseModel):
+    user_id: str
+    version_id: str               # every parse/edit gets a new version_id — never overwrite
+    bullets: list[ResumeBullet]
+    skills_declared: list[str]    # from an explicit "Skills" section, if present
+    raw_text_hash: str
+
+
+class GapStatus(str, Enum):
+    MET = "met"
+    PARTIAL = "partial"
+    MISSING = "missing"
+
+
+class RequirementGap(BaseModel):
+    requirement: RequirementItem
+    status: GapStatus
+    supporting_bullet_ids: list[str] = Field(default_factory=list)  # empty if MISSING
+    similarity_score: float        # raw embedding similarity, for debugging/tuning thresholds
+
+
+class MatchResult(BaseModel):
+    job_id: str
+    resume_version_id: str
+    overall_score: float                     # 0-100, weighted by necessity tier
+    overall_confidence: ConfidenceScore       # aggregated from extraction + matching confidence
+    gaps: list[RequirementGap]
+    hard_requirements_met: int
+    hard_requirements_total: int
+
+
+class TailoredBullet(BaseModel):
+    original_bullet_id: str
+    original_text: str
+    tailored_text: str
+    target_requirement: RequirementItem
+    validation_passed: bool
+    validation_notes: Optional[str] = None   # populated if validation flagged anything
+```
+
+**Why this shape matters for an AI implementer:** notice that almost nothing is a bare `str` or `float` without an accompanying confidence field. That's deliberate, not decorative — it's the mechanism that makes Section 1's "never claim more certainty than you have" principle enforceable in code rather than just in prompts. If you (or an AI agent) add a new extracted field later, add its confidence field alongside it in the same commit — don't let a field exist without one.
+
+---
+
+## 3. Resume Parsing (`resume_parser.py`)
+
+```python
+from .models import ParsedResume, ResumeBullet, ConfidenceScore, ConfidenceLevel
+
+
+def parse_resume(raw_text: str, user_id: str, version_id: str) -> ParsedResume:
+    """Top-level entry point. Heuristic section-detection first (cheap, high-confidence
+    for section *boundaries*), then per-section extraction. Skills/experience sections
+    escalate to LLM by default (see blueprint doc Section 5.2 rationale: resumes are
+    low-volume per user, so cost isn't the constraint quality is)."""
+    sections = _detect_sections_heuristic(raw_text)
+    bullets: list[ResumeBullet] = []
+
+    for section_name, section_text in sections.items():
+        if section_name in ("experience", "skills", "projects"):
+            bullets.extend(_extract_section_llm(section_name, section_text))
+        else:
+            bullets.extend(_extract_section_heuristic(section_name, section_text))
+
+    return ParsedResume(
+        user_id=user_id,
+        version_id=version_id,
+        bullets=bullets,
+        skills_declared=_extract_declared_skills(sections.get("skills", "")),
+        raw_text_hash=_hash(raw_text),
+    )
+
+
+def _detect_sections_heuristic(raw_text: str) -> dict[str, str]:
+    """Detect section boundaries via header pattern matching
+    (regex against common headers: 'Experience', 'Work History', 'Skills',
+    'Education', 'Projects', etc. — include common synonyms/casing variants).
+    Returns {section_name: section_raw_text}.
+    TODO: implement header regex table + splitting logic."""
+    raise NotImplementedError
+
+
+def _extract_section_heuristic(section_name: str, section_text: str) -> list[ResumeBullet]:
+    """Cheap extraction for low-ambiguity sections (education, certifications).
+    TODO: implement line-splitting + basic field capture."""
+    raise NotImplementedError
+
+
+def _extract_section_llm(section_name: str, section_text: str) -> list[ResumeBullet]:
+    """Escalate to LLM for experience/skills/projects sections — these carry
+    the highest tailoring value, so extraction quality matters most here.
+    Each returned bullet MUST carry its own ConfidenceScore based on the LLM's
+    self-reported certainty or a consistency check (see confidence.py).
+    TODO: call llm_client, parse structured response into ResumeBullet list."""
+    raise NotImplementedError
+
+
+def _extract_declared_skills(skills_section_text: str) -> list[str]:
+    """TODO: normalize against canonical skills taxonomy."""
+    raise NotImplementedError
+
+
+def _hash(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+```
+
+---
+
+## 4. Job Requirement Extraction with Necessity Tiering (`job_requirements.py`)
+
+```python
+import re
+from .models import JobRequirements, RequirementItem, NecessityTier, ConfidenceScore, ConfidenceLevel
+
+# Language patterns that heuristically signal necessity tier.
+# Keep this table config-driven / easily extendable — necessity language
+# varies a lot across industries and will need tuning from real data.
+HARD_REQUIREMENT_PATTERNS = [
+    r"\brequired\b", r"\bmust have\b", r"\d+\+?\s*years?\s+of\b", r"\bmust be able to\b",
+]
+BONUS_PATTERNS = [
+    r"\bnice to have\b", r"\bbonus\b", r"\bplus\b", r"\bfamiliarity with\b", r"\bpreferred but not required\b",
+]
+PREFERRED_PATTERNS = [
+    r"\bpreferred\b", r"\bideally\b", r"\bstrong (?:plus|advantage)\b",
+]
+
+
+def extract_job_requirements(raw_text: str, job_id: str) -> JobRequirements:
+    """Entry point. Runs heuristic extraction first (Section 1 pattern);
+    escalates to LLM only for low-confidence aggregate or ambiguous necessity tiering."""
+    heuristic_result = _extract_heuristic(raw_text, job_id)
+
+    if _should_escalate(heuristic_result):
+        return _extract_with_llm_assist(raw_text, job_id, heuristic_result)
+
+    return heuristic_result
+
+
+def _extract_heuristic(raw_text: str, job_id: str) -> JobRequirements:
+    """TODO: split posting into requirement-like lines/clauses (bullet points,
+    sentences matching 'X years', 'experience with X', etc.), classify each
+    against the pattern tables above, and match extracted skill terms against
+    the canonical skills taxonomy (fuzzy match).
+    Each RequirementItem's tier_confidence should be HIGH if a clear pattern
+    matched, LOW if no pattern matched (defaulted to PREFERRED as a safe
+    middle tier, but flagged low-confidence so it can escalate)."""
+    raise NotImplementedError
+
+
+def _should_escalate(result: JobRequirements) -> bool:
+    """Escalate if: title/seniority confidence is LOW, OR any requirement's
+    tier_confidence is LOW while its underlying text looks like it could be
+    a hard requirement (ambiguous necessity language), OR fewer requirements
+    were extracted than the posting's length would suggest (possible parse miss)."""
+    low_conf_requirements = [r for r in result.requirements if r.tier_confidence.level == ConfidenceLevel.LOW]
+    return (
+        result.title_confidence.level == ConfidenceLevel.LOW
+        or result.seniority_confidence.level == ConfidenceLevel.LOW
+        or len(low_conf_requirements) > 0
+    )
+
+
+def _extract_with_llm_assist(raw_text: str, job_id: str, heuristic_result: JobRequirements) -> JobRequirements:
+    """Only re-resolve the specific low-confidence fields/requirements —
+    do NOT re-extract the whole posting. Pass the heuristic result's
+    ambiguous items to the LLM as a narrow, scoped prompt.
+    TODO: implement scoped LLM call + merge logic (LLM output should
+    only replace the specific low-confidence items, not overwrite
+    high-confidence heuristic results)."""
+    raise NotImplementedError
+```
+
+---
+
+## 5. Semantic Matching & Gap Analysis (`semantic_matcher.py`)
+
+```python
+from .models import ParsedResume, JobRequirements, RequirementGap, GapStatus, RequirementItem
+
+# Thresholds are config, not hardcoded — tune against real labeled data once available.
+SIMILARITY_THRESHOLD_MET = 0.80
+SIMILARITY_THRESHOLD_PARTIAL = 0.55
+
+
+def analyze_gaps(resume: ParsedResume, job: JobRequirements) -> list[RequirementGap]:
+    """For each job requirement, find the best-matching resume bullet(s) via
+    embedding similarity, and classify as MET / PARTIAL / MISSING.
+    This is the function whose output directly feeds tailoring.py — get this
+    right before building generative tailoring on top of it."""
+    gaps: list[RequirementGap] = []
+
+    resume_embeddings = _embed_bullets(resume.bullets)
+
+    for requirement in job.requirements:
+        req_embedding = _embed_text(requirement.text)
+        best_bullet_id, best_score = _find_best_match(req_embedding, resume_embeddings)
+
+        status = _classify_gap(best_score)
+        supporting_ids = [best_bullet_id] if status != GapStatus.MISSING else []
+
+        gaps.append(RequirementGap(
+            requirement=requirement,
+            status=status,
+            supporting_bullet_ids=supporting_ids,
+            similarity_score=best_score,
+        ))
+
+    return gaps
+
+
+def _classify_gap(similarity_score: float) -> GapStatus:
+    if similarity_score >= SIMILARITY_THRESHOLD_MET:
+        return GapStatus.MET
+    elif similarity_score >= SIMILARITY_THRESHOLD_PARTIAL:
+        return GapStatus.PARTIAL
+    return GapStatus.MISSING
+
+
+def _embed_bullets(bullets: list) -> dict[str, list[float]]:
+    """TODO: batch-embed all resume bullet texts (e.g. via a sentence-embedding
+    model). Cache per resume version_id — don't re-embed on every match call."""
+    raise NotImplementedError
+
+
+def _embed_text(text: str) -> list[float]:
+    """TODO: embed a single string (job requirement text)."""
+    raise NotImplementedError
+
+
+def _find_best_match(req_embedding: list[float], resume_embeddings: dict[str, list[float]]) -> tuple[str, float]:
+    """TODO: cosine similarity against all resume bullet embeddings, return
+    (best_bullet_id, best_score). Consider also checking canonical_skills
+    overlap as a secondary signal alongside embedding similarity, since pure
+    embedding similarity can be fooled by superficially similar but
+    semantically different phrasing."""
+    raise NotImplementedError
+
+
+def compute_match_score(gaps: list[RequirementGap]) -> tuple[float, int, int]:
+    """Weighted score: hard requirements matter far more than bonus ones.
+    Returns (overall_score_0_to_100, hard_requirements_met, hard_requirements_total).
+    TODO: implement weighting scheme, e.g.:
+      hard: weight 3, preferred: weight 2, bonus: weight 1
+      MET = full weight, PARTIAL = half weight, MISSING = zero
+    Keep weights as named constants, not magic numbers, so they're easy to tune."""
+    raise NotImplementedError
+```
+
+---
+
+## 6. Gap-Driven Tailoring & Fabrication Validation (`tailoring.py`)
+
+This is the highest-stakes module in the whole engine — see the prior strategy doc, Section 5.5, for why. The structural rule enforced here: **the generator only ever receives the specific source bullet(s) plus the target requirement — never a blank prompt to "write something impressive."**
+
+```python
+from .models import ResumeBullet, RequirementGap, GapStatus, TailoredBullet
+
+
+def tailor_bullets_for_gaps(bullets: list[ResumeBullet], gaps: list[RequirementGap]) -> list[TailoredBullet]:
+    """Only processes PARTIAL gaps. MET gaps need no tailoring. MISSING gaps
+    must NEVER be tailored — there's no source content to rewrite, and
+    generating one from scratch is exactly the fabrication risk this
+    module exists to prevent. Missing gaps are surfaced to the user
+    elsewhere (UI layer), not handled here."""
+    tailored: list[TailoredBullet] = []
+    bullets_by_id = {b.id: b for b in bullets}
+
+    for gap in gaps:
+        if gap.status != GapStatus.PARTIAL:
+            continue
+
+        for bullet_id in gap.supporting_bullet_ids:
+            source_bullet = bullets_by_id[bullet_id]
+            candidate = _generate_tailored_bullet(source_bullet, gap.requirement)
+            validated = _validate_no_fabrication(source_bullet, candidate)
+            tailored.append(validated)
+
+    return tailored
+
+
+def _generate_tailored_bullet(source_bullet: ResumeBullet, requirement) -> str:
+    """Scoped LLM call. The prompt must include ONLY:
+      - the exact source bullet text
+      - the target requirement text
+      - an explicit instruction to rephrase/reframe/emphasize ONLY —
+        never introduce a tool, metric, or claim not present in the source
+    Do not include broader resume context, other jobs' requirements, or
+    generic 'make this impressive' framing — narrow scope is itself a
+    safeguard against drift.
+    TODO: implement prompt construction + llm_client call."""
+    raise NotImplementedError
+
+
+def _validate_no_fabrication(source_bullet: ResumeBullet, candidate_text: str) -> TailoredBullet:
+    """Structural check, not just a prompt-level trust. Should verify:
+      1. Every named technology/tool/skill in candidate_text appears
+         (exactly or as a known synonym) in source_bullet.raw_text or
+         source_bullet.canonical_skills.
+      2. Any quantified metric (numbers, percentages) in candidate_text
+         appears in source_bullet.raw_text — never allow a new number
+         to appear that wasn't in the source.
+      3. Job titles / seniority claims are unchanged from source.
+    If any check fails, DO NOT silently accept the candidate — either
+    reject and fall back to the original bullet unmodified, or flag it
+    for the user to manually review before it's used anywhere (assisted-fill
+    or otherwise). validation_passed=False should block downstream use
+    by default, not just annotate it.
+    TODO: implement entity/number extraction + comparison logic."""
+    raise NotImplementedError
+```
+
+---
+
+## 7. Confidence Aggregation Utilities (`confidence.py`)
+
+```python
+from .models import ConfidenceScore, ConfidenceLevel
+
+# Central place for combining confidence scores across pipeline stages —
+# reused by resume parsing, job extraction, and match scoring alike.
+# Keeping this in one module (rather than reimplementing per-stage) is what
+# makes the confidence pattern from the strategy doc Section 1 actually
+# consistent across the whole system.
+
+_LEVEL_ORDER = {
+    ConfidenceLevel.HIGH: 3,
+    ConfidenceLevel.MEDIUM: 2,
+    ConfidenceLevel.LOW: 1,
+    ConfidenceLevel.ESTIMATED: 0,
+}
+
+
+def aggregate(scores: list[ConfidenceScore]) -> ConfidenceScore:
+    """Aggregate confidence is the WEAKEST link, not an average — a single
+    low-confidence required field should pull the aggregate down, not get
+    diluted by several unrelated high-confidence fields. This mirrors the
+    strategy doc's point: a job posting shouldn't look "high confidence
+    overall" just because location was easy to parse while the core skill
+    requirement was ambiguous."""
+    if not scores:
+        return ConfidenceScore(level=ConfidenceLevel.LOW, source="none", reason="no data")
+
+    weakest = min(scores, key=lambda s: _LEVEL_ORDER[s.level])
+    return ConfidenceScore(
+        level=weakest.level,
+        source="aggregated",
+        reason=f"weakest contributing factor: {weakest.reason or weakest.source}",
+    )
+```
+
+---
+
+## 8. Top-Level Coordinator (`coordinator.py`)
+
+```python
+from .models import ParsedResume, JobRequirements, MatchResult, TailoredBullet
+from .semantic_matcher import analyze_gaps, compute_match_score
+from .tailoring import tailor_bullets_for_gaps
+from .confidence import aggregate
+
+
+def match_resume_to_job(resume: ParsedResume, job: JobRequirements) -> tuple[MatchResult, list[TailoredBullet]]:
+    """Single entry point an API endpoint or background job would call.
+    This is the resume-matching equivalent of the existing 14-engine
+    job-discovery coordinator — same philosophy, narrower scope
+    (one resume vs one job, not one candidate vs a pool of jobs)."""
+
+    gaps = analyze_gaps(resume, job)
+    overall_score, hard_met, hard_total = compute_match_score(gaps)
+
+    overall_confidence = aggregate(
+        [job.title_confidence, job.seniority_confidence]
+        + [r.tier_confidence for r in job.requirements]
+        + [b.extraction_confidence for b in resume.bullets]
+    )
+
+    match_result = MatchResult(
+        job_id=job.job_id,
+        resume_version_id=resume.version_id,
+        overall_score=overall_score,
+        overall_confidence=overall_confidence,
+        gaps=gaps,
+        hard_requirements_met=hard_met,
+        hard_requirements_total=hard_total,
+    )
+
+    tailored_bullets = tailor_bullets_for_gaps(resume.bullets, gaps)
+    # Only bullets that passed fabrication validation should ever reach the
+    # UI or the assisted-fill flow — filter defensively here as a last gate,
+    # even though tailoring.py should already enforce this internally.
+    safe_tailored = [t for t in tailored_bullets if t.validation_passed]
+
+    return match_result, safe_tailored
+```
+
+---
+
+## 9. What an AI Agent Should Do With This
+
+If you hand this document to an AI coding assistant to implement:
+
+1. **Build in the order given** — models → resume_parser → job_requirements → semantic_matcher → tailoring → coordinator. Each stage's `TODO` functions depend on the previous stage's data shapes being final, so don't parallelize the build in a way that requires guessing at not-yet-defined models.
+2. **Never let the agent "simplify away" the `ConfidenceScore` fields** to move faster — this is the single most load-bearing structural decision in this document, and it's exactly the kind of thing that looks like unnecessary boilerplate to an AI trying to ship quickly, but it's the mechanism the entire trust story depends on.
+3. **`tailoring.py`'s validation function is not optional/stub-forever** — treat `_validate_no_fabrication` as equally mandatory to build as the generation function itself, ideally before wiring the generator into any user-facing flow. It's fine to ship a conservative first version (e.g., simple string/entity containment checks) rather than a sophisticated one, but it must exist and must default to blocking on failure, not passing through.
+4. **Thresholds (`SIMILARITY_THRESHOLD_MET`, pattern tables, escalation confidence cutoffs) are meant to be tuned** — wire them as config values from day one, not hardcoded constants buried in logic, so they can be adjusted from real usage data without a code change.
