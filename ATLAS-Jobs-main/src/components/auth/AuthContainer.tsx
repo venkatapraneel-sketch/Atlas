@@ -50,22 +50,31 @@ export default function AuthContainer({ mode: initialMode }: AuthContainerProps)
     setSuccessMsg("");
   }, [initialMode]);
 
-  // Google OAuth redirect sign in/up
+  // Google OAuth popup sign in/up
   const handleGoogleAuth = async () => {
     setError("");
     if (!signIn || !signUp) return;
     try {
+      // Open a blank popup window first to prevent browser popup blockers
+      const popup = window.open("about:blank", "Google Sign In", "width=600,height=800");
+      if (!popup) {
+        setError("Failed to open login popup. Please check your popup blocker settings.");
+        return;
+      }
+
       if (mode === "signin") {
         await signIn.sso({
           strategy: "oauth_google",
           redirectUrl: "/sso-callback",
           redirectCallbackUrl: "/sso-callback",
+          popup,
         });
       } else {
         await signUp.sso({
           strategy: "oauth_google",
           redirectUrl: "/sso-callback",
           redirectCallbackUrl: "/sso-callback",
+          popup,
         });
       }
     } catch (err: any) {
