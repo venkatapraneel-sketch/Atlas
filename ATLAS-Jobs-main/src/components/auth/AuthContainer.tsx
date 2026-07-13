@@ -56,7 +56,7 @@ export default function AuthContainer({ mode: initialMode }: AuthContainerProps)
     if (!signIn || !signUp) return;
     try {
       // Open a blank popup window first to prevent browser popup blockers
-      const popup = window.open("about:blank", "Google Sign In", "width=600,height=800");
+      const popup = window.open("about:blank", "_blank", "width=600,height=800");
       if (!popup) {
         setError("Failed to open login popup. Please check your popup blocker settings.");
         return;
