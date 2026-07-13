@@ -165,7 +165,7 @@ export default function DashboardLayout({
                 <UserButton />
                 <div className="hidden sm:block text-left">
                   <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none transition-colors">
-                    {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "Active User"}
+                    {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "User"}
                   </p>
                   <p className="text-[10px] text-neutral-400 dark:text-white/35 font-mono leading-none mt-1 transition-colors">
                     Premium Member
