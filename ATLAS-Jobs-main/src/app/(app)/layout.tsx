@@ -6,7 +6,7 @@ import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
 import ThemeToggle from '@/components/ui/ThemeToggle'
 import GlassSurface from '@/components/ui/GlassSurface'
-import { UserButton, useUser } from '@clerk/nextjs'
+import { UserButton, useUser } from "@/components/auth/custom-auth"
 import { useMutation } from '@/lib/convex-supabase-mock'
 import { api } from '../../../convex/_generated/api'
 import { useEffect, useState, useRef } from 'react'

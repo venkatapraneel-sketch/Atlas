@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { fetchWithAuth } from '@/lib/api/client'
 import { Sparkles, Send, Loader2, ArrowRight } from 'lucide-react'
 

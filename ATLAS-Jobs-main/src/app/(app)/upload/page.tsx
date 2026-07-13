@@ -5,7 +5,7 @@ import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
 import { useMutation, useQuery } from '@/lib/convex-supabase-mock'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useRouter } from 'next/navigation'
 import { api } from '../../../../convex/_generated/api'
 import { Upload, FileText, CheckCircle, Zap, ArrowRight, AlertCircle, Loader2, Sparkles, Layers } from 'lucide-react'

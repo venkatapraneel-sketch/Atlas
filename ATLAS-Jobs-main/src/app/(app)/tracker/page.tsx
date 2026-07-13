@@ -14,7 +14,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { api } from '../../../../convex/_generated/api'
 import type { Application, AppStatus } from '@/lib/types'
 import { GripVertical, ExternalLink, Calendar, Layers, Activity, Star } from 'lucide-react'

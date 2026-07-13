@@ -1,7 +1,7 @@
 'use client';
 
 import { ReactNode, useEffect } from "react";
-import { ClerkProvider, useAuth } from "@clerk/nextjs";
+import { ClerkProvider, useAuth } from "@/components/auth/custom-auth";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { ConvexReactClient } from "convex/react";
 import { initViewportHeightFix } from "@/lib/viewportHeightFix";

@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useRef } from 'react'
 import { useQuery } from '@/lib/convex-supabase-mock'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { api } from '../../../../convex/_generated/api'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'

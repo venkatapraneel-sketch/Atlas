@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@/lib/convex-supabase-mock'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { api } from '../../../../../convex/_generated/api'
 import { fetchWithAuth } from '@/lib/api/client'
 import { 

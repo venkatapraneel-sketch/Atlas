@@ -4,7 +4,7 @@ import { useRef, useEffect, useState } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { X, CheckCircle, AlertCircle, RefreshCw, HelpCircle, ArrowUpRight } from 'lucide-react'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { refreshMatch } from '@/lib/api/matches'
 import { JobMatch } from '@/types/match'
 import { useMediaQuery } from '@/hooks/useMediaQuery'

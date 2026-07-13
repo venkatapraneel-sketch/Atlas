@@ -5,7 +5,7 @@ import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
 import { useMutation, useQuery } from '@/lib/convex-supabase-mock'
-import { useAuth, useUser } from '@clerk/nextjs'
+import { useAuth, useUser } from "@/components/auth/custom-auth"
 import { useRouter } from 'next/navigation'
 import { api } from '../../../../convex/_generated/api'
 import { 
