@@ -13,7 +13,7 @@ import {
   SortableContext, useSortable, verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import type { Application, AppStatus } from '@/lib/types'
 import { GripVertical, ExternalLink, Calendar, Layers, Activity, Star } from 'lucide-react'

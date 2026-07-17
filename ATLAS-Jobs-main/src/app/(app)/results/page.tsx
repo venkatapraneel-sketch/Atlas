@@ -6,7 +6,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { JobCard } from '@/components/jobs/JobCard'
 import { 
   SlidersHorizontal, Search, Trash2, ArrowLeft, ArrowRight, RotateCw, 

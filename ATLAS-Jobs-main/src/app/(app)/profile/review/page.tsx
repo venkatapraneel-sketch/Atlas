@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useRouter } from 'next/navigation'
 import { 
   Check, 

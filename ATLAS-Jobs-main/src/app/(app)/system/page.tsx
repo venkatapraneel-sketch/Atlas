@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState, useEffect } from 'react'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useQuery, useMutation, api } from '@/lib/supabase-client'

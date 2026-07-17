@@ -6,8 +6,9 @@ import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
 import ThemeToggle from '@/components/ui/ThemeToggle'
 import GlassSurface from '@/components/ui/GlassSurface'
-import { UserButton, useUser } from '@clerk/nextjs'
-import { useMutation, api } from '@/lib/supabase-client'
+import { UserButton, useUser } from "@/components/auth/custom-auth"
+import { useMutation } from '@/lib/convex-supabase-mock'
+import { api } from '../../../convex/_generated/api'
 import { useEffect, useState, useRef } from 'react'
 import gsap from 'gsap'
 
@@ -164,7 +165,7 @@ export default function DashboardLayout({
                 <UserButton />
                 <div className="hidden sm:block text-left">
                   <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none transition-colors">
-                    {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "Active User"}
+                    {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "User"}
                   </p>
                   <p className="text-[10px] text-neutral-400 dark:text-white/35 font-mono leading-none mt-1 transition-colors">
                     Premium Member

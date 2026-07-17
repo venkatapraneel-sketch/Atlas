@@ -10,7 +10,7 @@ import FitAnalysisModal from './FitAnalysisModal'
 import { MatchQualityIndicators } from './MatchQualityIndicators'
 import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCaveat'
 import { JobMatch } from '@/types/match'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { fetchWithAuth } from '@/lib/api/client'
 import { trackApplication } from '@/lib/api/applications'

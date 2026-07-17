@@ -1456,14 +1456,32 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     canvas.addEventListener("mouseup", onMouseUp)
     canvas.addEventListener("mouseleave", onMouseLeave)
 
+    let lastWidth = typeof window !== 'undefined' ? window.innerWidth : 0
+    let lastHeight = typeof window !== 'undefined' ? window.innerHeight : 0
+    let resizeTimeout: any = null
+
     // Resize handler
     const handleResize = () => {
-      const w = container.clientWidth
-      const h = container.clientHeight
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
-      renderer.setSize(w, h)
-      initCobe()
+      const currentWidth = window.innerWidth
+      const currentHeight = window.innerHeight
+      
+      // If window dimensions didn't actually change, ignore to avoid infinite layout/scrollbar toggle loops
+      if (currentWidth === lastWidth && currentHeight === lastHeight) return
+
+      lastWidth = currentWidth
+      lastHeight = currentHeight
+
+      if (resizeTimeout) clearTimeout(resizeTimeout)
+      resizeTimeout = setTimeout(() => {
+        const containerEl = containerRef.current
+        if (!containerEl) return
+        const w = containerEl.clientWidth
+        const h = containerEl.clientHeight
+        camera.aspect = w / h
+        camera.updateProjectionMatrix()
+        renderer.setSize(w, h)
+        initCobe()
+      }, 100)
     }
     window.addEventListener('resize', handleResize)
 
@@ -1754,6 +1772,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     // ── Safe Cleanup ──
     return () => {
       window.removeEventListener('resize', handleResize)
+      if (resizeTimeout) clearTimeout(resizeTimeout)
       if (animationFrameId) cancelAnimationFrame(animationFrameId)
       if (renderer) {
         renderer.dispose()

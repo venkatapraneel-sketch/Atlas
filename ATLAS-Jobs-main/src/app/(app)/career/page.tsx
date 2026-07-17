@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useAuth, useUser } from '@clerk/nextjs'
+import { useAuth, useUser } from "@/components/auth/custom-auth"
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { 
   Sparkles, FileText, Layers, Activity, TrendingUp, Compass, 

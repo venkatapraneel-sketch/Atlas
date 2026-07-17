@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { X, Zap, CheckCircle, AlertCircle, ChevronRight, Loader2 } from 'lucide-react'
 import { prepareApplication, submitApplication } from '@/lib/api'
 import type { MatchResult, ApplicationQuestion } from '@/lib/types'

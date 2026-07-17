@@ -3,6 +3,7 @@
 import { useRef, useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useUser, UserButton } from "@/components/auth/custom-auth"
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
@@ -189,6 +190,7 @@ gsap.registerPlugin(ScrollTrigger)
 
 export default function Home() {
   const router = useRouter()
+  const { user, isSignedIn } = useUser()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const [scrollProgress, setScrollProgress] = useState(0)
 
@@ -354,48 +356,75 @@ export default function Home() {
         </div>
 
         {/* ── Premium Top Header ── */}
-        <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/40 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
-          <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
-            <Link href="/" className="flex items-center gap-2 group">
-              <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                  <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#5b73ff" />
-                    <stop offset="100%" stopColor="#00c781" />
-                  </linearGradient>
-                </defs>
-                <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad)" />
-                <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
-                <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
-              </svg>
-              <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
-                ATLAS
-              </span>
-            </Link>
+        {isSignedIn ? (
+          <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/40 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
+            <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
+              <Link href="/" className="flex items-center gap-2 group">
+                <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <defs>
+                    <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#5b73ff" />
+                      <stop offset="100%" stopColor="#00c781" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad)" />
+                  <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
+                  <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
+                </svg>
+                <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
+                  ATLAS
+                </span>
+              </Link>
 
-            {/* Center Floating Dock */}
-            <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
-              <FloatingDockDemo />
-            </div>
+              {/* Center Floating Dock */}
+              <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
+                <FloatingDockDemo />
+              </div>
 
-            {/* Theme Toggle & How It Works button on right */}
-            <div className="flex items-center gap-4">
-              <ThemeToggle />
-              <NoiseBackground
-                containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
-                gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
-              >
-                <button
-                  onClick={() => router.push('/upgrade')}
-                  className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
-                             text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+              {/* Theme Toggle & How It Works button on right */}
+              <div className="flex items-center gap-4">
+                <ThemeToggle />
+                <NoiseBackground
+                  containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
+                  gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
                 >
-                  Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                </button>
-              </NoiseBackground>
+                  <button
+                    onClick={() => router.push('/upgrade')}
+                    className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
+                               text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+                  >
+                    Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                  </button>
+                </NoiseBackground>
+
+                {/* Welcoming User Badge */}
+                <div className="flex items-center gap-3 border-l border-neutral-200 dark:border-white/[0.08] pl-4">
+                  <span className="hidden lg:inline-block text-xs font-mono font-bold text-neutral-500 dark:text-white/40 tracking-wider">
+                    {user?.firstName || 'User'}
+                  </span>
+                  <UserButton
+                    appearance={{
+                      elements: {
+                        avatarBox: 'w-8 h-8 border border-white/[0.08] hover:scale-105 transition-transform duration-200',
+                      },
+                    }}
+                  />
+                </div>
+              </div>
             </div>
+          </header>
+        ) : (
+          /* Sleek Minimal floating Sign In button when not logged in */
+          <div className="fixed top-4 right-6 z-50 flex items-center gap-4">
+            <ThemeToggle />
+            <button
+              onClick={() => router.push('/sign-in')}
+              className="px-5 py-2.5 rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.03] text-neutral-900 dark:text-white text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-all cursor-pointer shadow-sm active:scale-[0.98] select-none animate-fade-in"
+            >
+              Sign In
+            </button>
           </div>
-        </header>
+        )}
 
         {/* ── Storytelling Sections ── */}
 

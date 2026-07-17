@@ -4,7 +4,7 @@ import { useRef, useState, useCallback, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
-import { useAuth } from '@clerk/nextjs'
+import { useAuth } from "@/components/auth/custom-auth"
 import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { Upload, FileText, CheckCircle, Zap, ArrowRight, AlertCircle, Loader2, Sparkles, Layers } from 'lucide-react'

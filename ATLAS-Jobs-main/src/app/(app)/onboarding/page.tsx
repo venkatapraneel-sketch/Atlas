@@ -4,7 +4,7 @@ import { useRef, useState, useCallback, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
-import { useAuth, useUser } from '@clerk/nextjs'
+import { useAuth, useUser } from "@/components/auth/custom-auth"
 import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { 
