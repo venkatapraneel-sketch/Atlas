@@ -2,9 +2,8 @@
 
 import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
-import { api } from '../../../../../convex/_generated/api'
+import { useQuery, api } from '@/lib/supabase-client'
 import { fetchWithAuth } from '@/lib/api/client'
 import { 
   Building2, MapPin, Globe, Users, Clock, Sparkles, CheckCircle2, 
@@ -98,9 +97,9 @@ export default function CompanyWorkspacePage() {
 
   // Dynamic ATLAS Intelligence fit values (Layer 11)
   const skillMatch = candidateInsights?.skillMatchPercentage || 0
-  const cultureMatch = intelligence?.analytics?.careerGrowthScore?.score ? Math.round(intelligence.analytics.careerGrowthScore.score * 1.1) : 80
-  const careerGrowth = intelligence?.analytics?.careerGrowthScore?.score || 75
-  const learningPotential = intelligence?.analytics?.engineeringHiringScore?.score || 78
+  const cultureMatch = intelligence?.analytics?.careerGrowthScore?.score ? Math.round(intelligence.analytics.careerGrowthScore.score * 1.1) : 0
+  const careerGrowth = intelligence?.analytics?.careerGrowthScore?.score ?? 0
+  const learningPotential = intelligence?.analytics?.engineeringHiringScore?.score ?? 0
   const companyFit = Math.round((skillMatch + cultureMatch + careerGrowth + learningPotential) / 4)
   const estDiffScore = intelligence?.estimatedInterviewDifficulty === "hard" ? "8/10" : intelligence?.estimatedInterviewDifficulty === "medium" ? "6/10" : "4/10"
   const competitionLevel = intelligence?.estimatedInterviewDifficulty === "hard" ? "High" : "Medium"
@@ -678,19 +677,19 @@ export default function CompanyWorkspacePage() {
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                   <div className="bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/60 dark:border-white/[0.04] p-3 rounded-xl">
                     <span className="text-[9px] font-mono text-slate-400 dark:text-white/30 uppercase block">Total Rounds</span>
-                    <strong className="text-white text-base">{intelligence?.typicalRounds || 3} rounds</strong>
+                    <strong className="text-white text-base">{intelligence?.typicalRounds != null ? `${intelligence.typicalRounds} rounds` : 'N/A'}</strong>
                   </div>
                   <div className="bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/60 dark:border-white/[0.04] p-3 rounded-xl">
                     <span className="text-[9px] font-mono text-slate-400 dark:text-white/30 uppercase block">Coding Rounds</span>
-                    <strong className="text-white text-base">{intelligence?.codingRounds || 1} rounds</strong>
+                    <strong className="text-white text-base">{intelligence?.codingRounds != null ? `${intelligence.codingRounds} rounds` : 'N/A'}</strong>
                   </div>
                   <div className="bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/60 dark:border-white/[0.04] p-3 rounded-xl">
                     <span className="text-[9px] font-mono text-slate-400 dark:text-white/30 uppercase block">System Design</span>
-                    <strong className="text-white text-base">{intelligence?.systemDesignRounds || 1} rounds</strong>
+                    <strong className="text-white text-base">{intelligence?.systemDesignRounds != null ? `${intelligence.systemDesignRounds} rounds` : 'N/A'}</strong>
                   </div>
                   <div className="bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/60 dark:border-white/[0.04] p-3 rounded-xl">
                     <span className="text-[9px] font-mono text-slate-400 dark:text-white/30 uppercase block">Behavioral</span>
-                    <strong className="text-white text-base">{intelligence?.behavioralRounds || 1} rounds</strong>
+                    <strong className="text-white text-base">{intelligence?.behavioralRounds != null ? `${intelligence.behavioralRounds} rounds` : 'N/A'}</strong>
                   </div>
                   <div className="bg-slate-50/50 dark:bg-white/[0.01] border border-slate-200/60 dark:border-white/[0.04] p-3 rounded-xl">
                     <span className="text-[9px] font-mono text-slate-400 dark:text-white/30 uppercase block">OA Provider</span>

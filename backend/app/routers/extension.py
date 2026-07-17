@@ -328,3 +328,10 @@ async def get_my_contribution_stats(payload: dict = Depends(verify_token)):
         "total_credits_earned": total_credits,
         "recent": rows[:10]
     }
+
+
+@router.get("/check-url")
+async def check_url_exists(url: str, payload: dict = Depends(verify_token)):
+    """Check if a job URL already exists in the ATLAS pool. Used by the HUD for duplicate pre-check."""
+    exists = await _check_url_exists(url)
+    return {"exists": exists, "url": url}

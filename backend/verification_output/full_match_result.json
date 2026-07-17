@@ -1,0 +1,13 @@
+{
+  "job_id": "job_7e4026401ad8",
+  "resume_version_id": "res_1784135236",
+  "overall_score": 100.0,
+  "overall_confidence": {
+    "level": "estimated",
+    "source": "aggregated",
+    "reason": "weakest contributing factor: extracted via line parsing heuristics"
+  },
+  "gaps": [],
+  "hard_requirements_met": 0,
+  "hard_requirements_total": 0
+}

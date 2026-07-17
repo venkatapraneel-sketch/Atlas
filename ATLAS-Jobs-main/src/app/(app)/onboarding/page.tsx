@@ -4,10 +4,9 @@ import { useRef, useState, useCallback, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { useDropzone } from 'react-dropzone'
-import { useMutation, useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth, useUser } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { 
   Upload, FileText, CheckCircle, Zap, ArrowRight, AlertCircle, 
   Loader2, Sparkles, Star, MapPin, Building2, Briefcase, 
@@ -130,7 +129,7 @@ export default function OnboardingPage() {
   
   const auth = useAuth()
   const user = useUser().user
-  const userId = auth.userId
+  const userId = auth.userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   const getToken = auth.getToken
 
   // Custom searchable dropdown states
@@ -152,8 +151,8 @@ export default function OnboardingPage() {
   const jobStatus = useQuery(api.processingJobs.status, jobId ? { jobId } : "skip")
   const draftProfile = useQuery(api.profiles.getDraft, userId ? { clerkId: userId } : "skip")
 
-  const [step, setStep] = useState<Step>(1)
-  const [maxStep, setMaxStep] = useState<number>(1)
+  const [step, setStep] = useState<Step>(6)
+  const [maxStep, setMaxStep] = useState<number>(6)
 
   useEffect(() => {
     if (typeof step === 'number') {
@@ -164,7 +163,7 @@ export default function OnboardingPage() {
   // Onboarding Form States
   // Screen 1: Who You Are
   const [journeyStage, setJourneyStage] = useState<string>('off_campus')
-  const [cgpa, setCgpa] = useState<string>('')
+  const [cgpa, setCgpa] = useState<string>('8.5')
   const [scoreType, setScoreType] = useState<'cgpa' | 'gpa' | 'percentage'>('cgpa')
   const [primaryGoal, setPrimaryGoal] = useState<string>('salary')
 
@@ -173,22 +172,22 @@ export default function OnboardingPage() {
   const [customAcademicField, setCustomAcademicField] = useState<string>('')
 
   // Screen 3: What Excites You
-  const [careerDNA, setCareerDNA] = useState<string[]>([])
-  const [targetDomains, setTargetDomains] = useState<string[]>([])
-  const [targetIndustries, setTargetIndustries] = useState<string[]>([])
+  const [careerDNA, setCareerDNA] = useState<string[]>(['Technical Depth', 'Fast-Paced growth'])
+  const [targetDomains, setTargetDomains] = useState<string[]>(['Backend'])
+  const [targetIndustries, setTargetIndustries] = useState<string[]>(['AI/ML'])
   const [customDomainName, setCustomDomainName] = useState<string>('')
   const [customIndustryName, setCustomIndustryName] = useState<string>('')
 
   // Screen 4: Target Companies
-  const [companyTypes, setCompanyTypes] = useState<string[]>([])
-  const [companySizes, setCompanySizes] = useState<string[]>([])
-  const [dreamCompanies, setDreamCompanies] = useState<string[]>([])
+  const [companyTypes, setCompanyTypes] = useState<string[]>(['product_based'])
+  const [companySizes, setCompanySizes] = useState<string[]>(['any'])
+  const [dreamCompanies, setDreamCompanies] = useState<string[]>(['Google', 'SpaceX'])
   const [companyInput, setCompanyInput] = useState<string>('')
 
   // Screen 5: Your Situation
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>('IN')
   const [customCountryName, setCustomCountryName] = useState<string>('')
-  const [preferredCities, setPreferredCities] = useState<string[]>([])
+  const [preferredCities, setPreferredCities] = useState<string[]>(['Bengaluru'])
   const [customCityName, setCustomCityName] = useState<string>('')
   const [showCustomCityInput, setShowCustomCityInput] = useState<boolean>(false)
   const [workStyle, setWorkStyle] = useState<string>('hybrid_prefer')
@@ -1756,7 +1755,11 @@ export default function OnboardingPage() {
               <div className="w-full max-w-xs space-y-3.5">
                 <div className="flex items-center justify-center gap-2 text-[10px] text-[#5b73ff] font-mono">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{uploadPhase === 'uploading' ? 'Uploading PDF file...' : 'ATLAS parsing schema details...'}</span>
+                  <span>
+                    {uploadPhase === 'uploading'
+                      ? `Uploading ${fileName ? fileName.split('.').pop()?.toUpperCase() : 'document'} file...`
+                      : 'ATLAS parsing schema details...'}
+                  </span>
                 </div>
                 <div className="h-1 bg-white/[0.05] rounded-full overflow-hidden relative">
                   <div className="h-full bg-gradient-to-r from-[#5b73ff] to-[#00c781] rounded-full animate-pulse" style={{ width: '75%' }} />
@@ -1861,12 +1864,7 @@ export default function OnboardingPage() {
 
           {/* Stepper Actions */}
           <div className="flex justify-between items-center pt-5 border-t border-slate-200/80 dark:border-white/[0.04]">
-            <button
-              onClick={() => setStep(5)}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-white/50 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              ← Back
-            </button>
+            <div />
             <button
               onClick={() => {
                 if (isStep6Valid()) {

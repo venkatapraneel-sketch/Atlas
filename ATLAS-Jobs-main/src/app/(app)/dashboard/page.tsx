@@ -1,9 +1,8 @@
 'use client'
 
 import { useState, useMemo, useRef } from 'react'
-import { useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, api } from '@/lib/supabase-client'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import {

@@ -1,10 +1,9 @@
 import asyncio
 import logging
 import time
-import httpx
 import traceback
+import httpx
 from typing import List, Dict, Any, Optional
-from app.config import settings
 from app.utils.supabase import (
     query_supabase,
     update_supabase,
@@ -63,29 +62,7 @@ def add_live_log(msg: str):
     if len(control_state.live_logs) > 100:
         control_state.live_logs.pop(0)
 
-_convex_client = None
 
-def get_convex_client():
-    global _convex_client
-    if _convex_client is None:
-        _convex_client = httpx.AsyncClient(timeout=60.0)
-    return _convex_client
-
-
-# Helper to query Convex from scheduler (kept for matching refresh only, fails gracefully)
-async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Convex {settings.CONVEX_DEPLOY_KEY}"
-    }
-    payload = {"path": path, "args": args, "format": "json"}
-    client = get_convex_client()
-    response = await client.post(url, json=payload, headers=headers)
-    res = response.json()
-    if res.get("status") == "error":
-        raise ValueError(res.get("errorMessage") or "Convex error")
-    return res.get("value")
 
 def _strip_nulls(obj: Any) -> Any:
     if isinstance(obj, dict):
@@ -595,13 +572,11 @@ async def start_scheduler():
     
     # 1. Cleanup any stuck runs on startup
     try:
-        active_run = await call_convex("query", "ingestionRuns:getActive", {})
+        active_run = await get_active_ingestion_run()
         if active_run:
-            add_live_log(f"Found stuck active run on startup: {active_run['_id']}. Resetting it.")
-            await call_convex("mutation", "ingestionRuns:fail", {
-                "id": active_run["_id"],
-                "error": "Server restarted or interrupted"
-            })
+            run_id_stuck = active_run.get('id')
+            add_live_log(f"Found stuck active run on startup: {run_id_stuck}. Resetting it.")
+            await fail_ingestion_run(run_id_stuck, "Server restarted or interrupted")
     except Exception as cleanup_err:
         logger.error(f"Failed to cleanup stuck runs on scheduler startup: {cleanup_err}")
 
@@ -614,11 +589,12 @@ async def start_scheduler():
     # 3. Check if we have a recent completed run within the last 4 hours to avoid redundant startup runs
     should_run_now = True
     try:
-        recent_runs = await call_convex("query", "ingestionRuns:listRecent", {"limit": 1})
+        recent_runs = await get_recent_ingestion_runs(limit=1)
         if recent_runs:
             last_run = recent_runs[0]
-            if last_run.get("status") == "completed" and last_run.get("completedAt"):
-                time_since_last_run = (time.time() * 1000) - last_run["completedAt"]
+            completed_at = last_run.get("completed_at") or last_run.get("completedAt")
+            if last_run.get("status") == "completed" and completed_at:
+                time_since_last_run = (time.time() * 1000) - completed_at
                 # 4 hours threshold
                 if time_since_last_run < 4 * 60 * 60 * 1000:
                     should_run_now = False

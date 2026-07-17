@@ -51,8 +51,15 @@ async def parse_resume(raw_text: str, user_id: str, version_id: str) -> ParsedRe
     llm_sections = ("experience", "skills", "projects")
     llm_failed = False
 
+    heuristic_only = False
+    try:
+        from .pipeline_config import matching_config
+        heuristic_only = getattr(matching_config, "HEURISTIC_ONLY_MODE", False)
+    except Exception:
+        pass
+
     for section_name, section_text in sections.items():
-        if section_name in llm_sections:
+        if section_name in llm_sections and not heuristic_only:
             section_bullets = await _extract_section_llm(section_name, section_text)
             # detect fallback: if confidence downgraded to heuristic_fallback, LLM failed
             if section_bullets and section_bullets[0].extraction_confidence.source == "heuristic_fallback":

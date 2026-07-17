@@ -1,13 +1,13 @@
 import logging
 import traceback
-import httpx
+
 import time
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 
 from app.utils.security import verify_token
-from app.config import settings
+
 from app.jobs.simplify import fetch_simplify_jobs
 from app.jobs.normalize import normalize_job, make_location_slug, normalize_location, JobExpiredException, normalize_title
 from app.jobs.company import canonicalize_company_name
@@ -37,46 +37,126 @@ class IngestRequest(BaseModel):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Convex HTTP helper
+# Supabase helper — replaces old Convex HTTP calls
 # ──────────────────────────────────────────────────────────────────────────────
 
-_convex_client = None
+async def call_supabase(endpoint_type: str, path: str, args: dict) -> Any:
+    """Redirect all former Convex calls to Supabase PostgREST."""
+    from app.utils.supabase import query_supabase, insert_supabase, update_supabase
+    import uuid as _uuid
 
-def get_convex_client():
-    global _convex_client
-    if _convex_client is None:
-        _convex_client = httpx.AsyncClient(timeout=60.0)
-    return _convex_client
+    if path == "companies:list":
+        rows = await query_supabase("companies")
+        return [{"_id": r.get("id"), "name": r.get("name")} for r in rows]
 
+    elif path == "companies:upsert":
+        name = args.get("name")
+        existing = await query_supabase("companies", {"name": f"eq.{name}", "limit": "1"})
+        if existing:
+            return existing[0]["id"]
+        comp_id = f"comp_{_uuid.uuid4().hex[:12]}"
+        await insert_supabase("companies", [{
+            "id": comp_id, "name": name,
+            "website": args.get("website"), "ats_platform": args.get("atsPlatform"),
+            "ats_slug": args.get("atsSlug"),
+            "created_at": int(time.time() * 1000), "creation_time": int(time.time() * 1000),
+            "updated_at": int(time.time() * 1000),
+        }])
+        return comp_id
 
-async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    """Helper to query/mutate Convex via HTTP API with connection pooling."""
-    url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Convex {settings.CONVEX_DEPLOY_KEY}"
-    }
-    payload = {
-        "path": path,
-        "args": args,
-        "format": "json"
-    }
-    client = get_convex_client()
-    response = await client.post(url, json=payload, headers=headers)
-    if response.status_code != 200:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Convex {endpoint_type} failed: {response.text}"
-        )
-    res = response.json()
-    if res.get("status") == "error":
-        error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-        logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Convex error: {error_msg}"
-        )
-    return res.get("value")
+    elif path == "jobs:dedupeCheck":
+        ext_id = args.get("externalId")
+        rows = await query_supabase("jobs", {"external_id": f"eq.{ext_id}", "limit": "1"})
+        if rows:
+            j = rows[0]
+            return {"job": {"_id": j["id"], "id": j["id"], "active": j.get("active"), "url": j.get("url"), "description": j.get("description")}}
+        return None
+
+    elif path == "jobs:create":
+        import uuid as _uuid2
+        job_id = f"job_{_uuid2.uuid4().hex[:12]}"
+        record = {
+            "id": job_id,
+            "external_id": args.get("externalId"),
+            "source": args.get("source"),
+            "title": args.get("title"),
+            "company": args.get("company"),
+            "location": args.get("location"),
+            "url": args.get("url"),
+            "active": True,
+            "description": args.get("description"),
+            "ats_platform": args.get("atsPlatform"),
+            "date_posted": args.get("datePosted", int(time.time())),
+            "remote_status": args.get("remoteStatus"),
+            "experience_level": args.get("experienceLevel"),
+            "employment_type": args.get("employmentType"),
+            "company_id": args.get("companyId"),
+            "created_at": int(time.time() * 1000),
+            "creation_time": int(time.time() * 1000),
+            "updated_at": int(time.time() * 1000),
+        }
+        await insert_supabase("jobs", [record])
+        return job_id
+
+    elif path == "jobs:update":
+        job_id = args.pop("id", None)
+        if not job_id:
+            return None
+        snake_map = {"datePosted": "date_posted", "active": "active", "url": "url", "description": "description"}
+        update_data = {}
+        for k, v in args.items():
+            update_data[snake_map.get(k, k)] = v
+        update_data["updated_at"] = int(time.time() * 1000)
+        await update_supabase("jobs", update_data, {"id": f"eq.{job_id}"})
+        return job_id
+
+    elif path == "jobs:deactivateClosedJobs":
+        active_ext_ids = args.get("activeExternalIds", [])
+        sources = args.get("sources", [])
+        if not active_ext_ids:
+            return 0
+        # Deactivate jobs from these sources that are NOT in the active set
+        all_jobs = []
+        for src in sources:
+            rows = await query_supabase("jobs", {"source": f"eq.{src}", "active": "eq.true"})
+            all_jobs.extend(rows)
+        to_deactivate = [j for j in all_jobs if j.get("external_id") not in set(active_ext_ids)]
+        count = 0
+        for j in to_deactivate:
+            await update_supabase("jobs", {
+                "active": False, "is_archived": True,
+                "archived_at": int(time.time()), "archive_reason": "stale_sync"
+            }, {"id": f"eq.{j['id']}"})
+            count += 1
+        return count
+
+    elif path == "matching:upsertJobIntelligence":
+        intel_data = args.get("jobIntelligence") or args
+        now_ms = int(time.time() * 1000)
+        record = {
+            "id": intel_data.get("id") or f"job_intel_{intel_data.get('jobId', '')[:12]}",
+            "job_id": intel_data.get("jobId"),
+            "required_skills": intel_data.get("requiredSkills") or [],
+            "preferred_skills": intel_data.get("preferredSkills") or [],
+            "education_requirements": intel_data.get("educationRequirements") or {},
+            "experience_requirements": intel_data.get("experienceRequirements") or {},
+            "legal_requirements": intel_data.get("legalRequirements") or {},
+            "remote_policy": intel_data.get("remotePolicy") or "onsite",
+            "salary_range": intel_data.get("salaryRange") or {},
+            "responsibilities": intel_data.get("responsibilities") or [],
+            "created_at": now_ms, "creation_time": now_ms,
+        }
+        existing = await query_supabase("job_intelligence", {"job_id": f"eq.{record['job_id']}"})
+        if existing:
+            await update_supabase("job_intelligence", record, {"job_id": f"eq.{record['job_id']}"})
+        else:
+            await insert_supabase("job_intelligence", [record])
+        return record["id"]
+
+    else:
+        logger.warning(f"[SupabaseRedirect] Unhandled path: {path}")
+        return None
+
 
 
 def _strip_nulls(obj: Any) -> Any:
@@ -139,7 +219,7 @@ async def _process_single_job(
                     elif raw_locations and raw_locations[0]:
                         loc_clean, _ = normalize_location(raw_locations[0])
 
-                    dedupe_result = await call_convex("query", "jobs:dedupeCheck", {
+                    dedupe_result = await call_supabase("query", "jobs:dedupeCheck", {
                         "externalId": ext_id,
                         "company": company_clean,
                         "title": title_clean,
@@ -149,7 +229,7 @@ async def _process_single_job(
                         matched = dedupe_result["job"]
                         if matched.get("active") != False:
                             logger.info(f"Deactivating closed job in Convex: {matched['_id']}")
-                            await call_convex("mutation", "jobs:update", {"id": matched["_id"], "active": False})
+                            await call_supabase("mutation", "jobs:update", {"id": matched["_id"], "active": False})
                 except Exception as db_err:
                     logger.debug(f"Could not check/deactivate expired job in database: {db_err}")
                 return "skipped"
@@ -170,7 +250,7 @@ async def _process_single_job(
             active_external_ids.add(normalized["externalId"])
 
             # 4. Upsert company entity
-            company_id = await call_convex("mutation", "companies:upsert", _strip_nulls({
+            company_id = await call_supabase("mutation", "companies:upsert", _strip_nulls({
                 "name": normalized["company"],
                 "website": raw_job.get("company_url"),
                 "atsPlatform": normalized.get("atsPlatform"),
@@ -182,7 +262,7 @@ async def _process_single_job(
             asyncio.create_task(company_intel_service.enrich_company(company_id))
 
             # 5. Deduplicate
-            dedupe_result = await call_convex("query", "jobs:dedupeCheck", {
+            dedupe_result = await call_supabase("query", "jobs:dedupeCheck", {
                 "externalId": normalized["externalId"],
                 "company": normalized["company"],
                 "title": normalized["title"],
@@ -247,16 +327,16 @@ async def _process_single_job(
                 elif is_existing_placeholder and is_new_real:
                     update_payload["description"] = new_desc[:8000]
                     
-                await call_convex("mutation", "jobs:update", _strip_nulls(update_payload))
+                await call_supabase("mutation", "jobs:update", _strip_nulls(update_payload))
                 any_upserted = True
 
             elif status == "repost":
-                await call_convex("mutation", "jobs:update", {"id": match["_id"], "active": False})
-                job_id = await call_convex("mutation", "jobs:create", _strip_nulls(normalized))
+                await call_supabase("mutation", "jobs:update", {"id": match["_id"], "active": False})
+                job_id = await call_supabase("mutation", "jobs:create", _strip_nulls(normalized))
                 any_upserted = True
 
             else:  # "new"
-                job_id = await call_convex("mutation", "jobs:create", _strip_nulls(normalized))
+                job_id = await call_supabase("mutation", "jobs:create", _strip_nulls(normalized))
                 any_upserted = True
 
             if job_id:
@@ -276,7 +356,7 @@ async def _process_single_job(
                         description=job_desc
                     )
                     from app.matching.router import _format_job_intel
-                    await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
+                    await call_supabase("mutation", "matching:upsertJobIntelligence", _strip_nulls(_format_job_intel(job_intel)))
                 except Exception as intel_err:
                     logger.error(f"Failed to generate and save JobIntelligence for {job_id}: {intel_err}")
 
@@ -561,7 +641,7 @@ async def process_jobs_batch(
             "terms": norm.get("terms", []),
             "ats_platform": norm.get("atsPlatform"),
             "ats_slug": norm.get("atsSlug"),
-            "ats_confidence": norm.get("atsConfidence", 1.0),
+            "ats_confidence": norm.get("atsConfidence") if norm.get("atsConfidence") is not None else 1.0,
             "date_posted": norm.get("datePosted", int(time.time())),
             "remote_status": norm.get("remoteStatus"),
             "experience_level": norm.get("experienceLevel"),
@@ -646,7 +726,7 @@ async def process_jobs_batch(
                     from app.matching.router import _format_job_intel
                     formatted = _format_job_intel(intel)
                     try:
-                        await call_convex("mutation", "matching:upsertJobIntelligence", _strip_nulls(formatted))
+                        await call_supabase("mutation", "matching:upsertJobIntelligence", _strip_nulls(formatted))
                     except Exception:
                         pass
                 except Exception:
@@ -684,7 +764,7 @@ async def _process_raw_listings(
     """Process a batch of raw job listings and update counters in-place."""
     company_cache = {}
     try:
-        existing_companies = await call_convex("query", "companies:list", {})
+        existing_companies = await call_supabase("query", "companies:list", {})
         for c in existing_companies:
             company_cache[c["name"]] = c["_id"]
     except Exception as cache_err:
@@ -787,7 +867,7 @@ async def run_ingestion_workflow(
                 sync_sources.append(f"JobSpy/{s}")
         
         try:
-            deactivated_count = await call_convex("mutation", "jobs:deactivateClosedJobs", {
+            deactivated_count = await call_supabase("mutation", "jobs:deactivateClosedJobs", {
                 "sources": sync_sources,
                 "activeExternalIds": list(active_external_ids)
             })

@@ -13,9 +13,8 @@ import {
   SortableContext, useSortable, verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import type { Application, AppStatus } from '@/lib/types'
 import { GripVertical, ExternalLink, Calendar, Layers, Activity, Star } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
@@ -146,23 +145,6 @@ export default function TrackerPage() {
   const draftProfile = useQuery(api.profiles.getDraft, userId ? { clerkId: userId } : "skip")
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search)
-      if (urlParams.get('skipOnboarding') === 'true' || urlParams.get('skip') === 'true') {
-        localStorage.setItem('skipOnboarding', 'true')
-        sessionStorage.setItem('skipOnboarding', 'true')
-      }
-    }
-
-    const isBypassed =
-      (typeof window !== 'undefined') &&
-      (localStorage.getItem('skipOnboarding') === 'true' ||
-       sessionStorage.getItem('skipOnboarding') === 'true')
-
-    if (isBypassed) {
-      return
-    }
-
     if (profile === null && draftProfile === null && userId) {
       router.push('/onboarding')
     }

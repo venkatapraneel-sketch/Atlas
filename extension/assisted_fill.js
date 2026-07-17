@@ -14,9 +14,13 @@
  * to the employer's ATS is always triggered by the human clicking Submit.
  */
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Platform & Field Detection
-// ─────────────────────────────────────────────────────────────────────────────
+// Sanitize helper to prevent XSS
+function sanitize(str) {
+  if (!str) return '';
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
 
 const PLATFORM_SELECTORS = {
   greenhouse: {
@@ -54,6 +58,28 @@ const PLATFORM_SELECTORS = {
       phone:        'input[type="tel"]',
       resume_text:  'textarea[placeholder*="cover"], textarea[name*="letter"]',
       linkedin:     'input[placeholder*="LinkedIn"]',
+    },
+  },
+  linkedin: {
+    detect: () => window.location.hostname.includes("linkedin.com"),
+    fields: {
+      first_name:   'input[id*="firstName"], input[name*="firstName"], input[id*="first-name"]',
+      last_name:    'input[id*="lastName"], input[name*="lastName"], input[id*="last-name"]',
+      email:        'input[id*="email"], input[name*="email"]',
+      phone:        'input[id*="phone"], input[name*="phone"]',
+      linkedin:     'input[id*="linkedin"], input[name*="linkedin"]',
+      website:      'input[id*="website"], input[name*="website"], input[id*="portfolio"]',
+    },
+  },
+  workday: {
+    detect: () => window.location.hostname.includes("myworkdayjobs.com") || window.location.hostname.includes("workday.com"),
+    fields: {
+      first_name:   'input[data-automation-id="legalNameSection_firstName"]',
+      last_name:    'input[data-automation-id="legalNameSection_lastName"]',
+      email:        'input[data-automation-id="email"]',
+      phone:        'input[data-automation-id="phone-number"], input[data-automation-id="phone"]',
+      linkedin:     'input[data-automation-id*="linkedin"], input[data-automation-id*="LinkedIn"]',
+      website:      'input[data-automation-id*="website"], input[data-automation-id*="portfolio"]',
     },
   },
 };
@@ -119,9 +145,13 @@ function showFallbackOverlay(profile) {
   const existing = document.getElementById("atlas-fallback-overlay");
   if (existing) existing.remove();
 
-  const bullets = (profile.tailoredBullets || []).slice(0, 5)
+  const rawBullets = (profile.tailoredBullets || []).slice(0, 5)
     .map(b => `• ${b.tailored_text || b.original_text}`)
     .join("\n");
+
+  const sanitizedBullets = sanitize(rawBullets);
+  const sanitizedName = sanitize(profile.name);
+  const sanitizedEmail = sanitize(profile.email);
 
   const overlay = document.createElement("div");
   overlay.id = "atlas-fallback-overlay";
@@ -140,12 +170,12 @@ function showFallbackOverlay(profile) {
     <p style="color:rgba(255,255,255,.5);font-size:11px;margin-bottom:14px">
       This form wasn't auto-detected. Copy your tailored content below.
     </p>
-    ${profile.name ? `<div style="margin-bottom:8px"><span style="color:rgba(255,255,255,.3);font-size:10px;text-transform:uppercase;letter-spacing:.1em">Name</span><p style="margin:2px 0;font-weight:600">${profile.name}</p></div>` : ""}
-    ${profile.email ? `<div style="margin-bottom:8px"><span style="color:rgba(255,255,255,.3);font-size:10px;text-transform:uppercase;letter-spacing:.1em">Email</span><p style="margin:2px 0">${profile.email}</p></div>` : ""}
-    ${bullets ? `
+    ${profile.name ? `<div style="margin-bottom:8px"><span style="color:rgba(255,255,255,.3);font-size:10px;text-transform:uppercase;letter-spacing:.1em">Name</span><p style="margin:2px 0;font-weight:600">${sanitizedName}</p></div>` : ""}
+    ${profile.email ? `<div style="margin-bottom:8px"><span style="color:rgba(255,255,255,.3);font-size:10px;text-transform:uppercase;letter-spacing:.1em">Email</span><p style="margin:2px 0">${sanitizedEmail}</p></div>` : ""}
+    ${rawBullets ? `
     <div style="margin-top:12px">
       <span style="color:rgba(255,255,255,.3);font-size:10px;text-transform:uppercase;letter-spacing:.1em">Tailored Resume Bullets</span>
-      <pre id="atlas-bullet-text" style="margin:6px 0;white-space:pre-wrap;color:rgba(255,255,255,.8);font-size:11.5px;background:rgba(255,255,255,.04);border-radius:8px;padding:10px;max-height:160px;overflow-y:auto">${bullets}</pre>
+      <pre id="atlas-bullet-text" style="margin:6px 0;white-space:pre-wrap;color:rgba(255,255,255,.8);font-size:11.5px;background:rgba(255,255,255,.04);border-radius:8px;padding:10px;max-height:160px;overflow-y:auto">${sanitizedBullets}</pre>
       <button id="atlas-copy-bullets" style="margin-top:6px;padding:6px 14px;background:rgba(91,115,255,.9);border:none;border-radius:8px;color:#fff;font-size:11px;font-weight:600;cursor:pointer;width:100%">Copy Bullets</button>
     </div>` : ""}
   `;
@@ -153,7 +183,7 @@ function showFallbackOverlay(profile) {
   document.body.appendChild(overlay);
   document.getElementById("atlas-fallback-close")?.addEventListener("click", () => overlay.remove());
   document.getElementById("atlas-copy-bullets")?.addEventListener("click", () => {
-    navigator.clipboard.writeText(bullets).then(() => {
+    navigator.clipboard.writeText(rawBullets).then(() => {
       const btn = document.getElementById("atlas-copy-bullets");
       if (btn) { btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy Bullets"; }, 2000); }
     });

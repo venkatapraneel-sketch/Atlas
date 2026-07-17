@@ -85,10 +85,19 @@ class EmbeddingModel:
 
             def load_model():
                 from sentence_transformers import SentenceTransformer
-                model = SentenceTransformer(
-                    "all-MiniLM-L6-v2",
-                    device="cpu",  # Force CPU — GPU not available on Render
-                )
+                try:
+                    # Try loading cached model instantly without network DNS lookups
+                    model = SentenceTransformer(
+                        "all-MiniLM-L6-v2",
+                        device="cpu",
+                        local_files_only=True
+                    )
+                except Exception:
+                    # Fallback if local cache is not populated
+                    model = SentenceTransformer(
+                        "all-MiniLM-L6-v2",
+                        device="cpu"
+                    )
                 return model
 
             self._model = await loop.run_in_executor(None, load_model)

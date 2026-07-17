@@ -169,12 +169,42 @@ class MatchingCoordinator:
         _, gap_details = gap_engine.evaluate(candidate, job)
 
         # 4. Count penalties
+        # Detect technical-to-non-technical mismatch
+        tech_domains = {"backend", "frontend", "fullstack", "ml", "devops", "data", "security", "mobile", "software", "engineering"}
+        candidate_domains = {d.lower().strip() for d in candidate.careerDomains}
+        has_tech_domains = bool(candidate_domains.intersection(tech_domains))
+        
+        tech_keywords = {"python", "javascript", "react", "java", "c++", "c#", "golang", "rust", "typescript", "sql", "git", "aws", "docker", "kubernetes", "machine learning", "software"}
+        candidate_skills = {s.name.lower().strip() for s in candidate.canonicalSkills}
+        has_tech_skills = bool(candidate_skills.intersection(tech_keywords))
+        
+        is_tech_candidate = has_tech_domains or has_tech_skills
+
+        non_tech_titles = {
+            "receptionist", "clerk", "cashier", "attendant", "driver", "operator", "secretary", 
+            "assistant", "sales associate", "customer service", "front desk", "retail", "barista", 
+            "waiter", "waitress", "janitor", "packer", "assembler", "caregiver", "host", "hostess", 
+            "cook", "nurse", "teller", "coordinator", "administrative", "admin", "office manager"
+        }
+        job_title_lower = job.title.lower().strip()
+        is_non_tech_title = any(term in job_title_lower for term in non_tech_titles)
+        is_tech_support_or_engineer = any(term in job_title_lower for term in ["software", "engineer", "developer", "programmer", "technician", "support", "helpdesk", "administrator"])
+        
+        is_non_tech_job = is_non_tech_title and not is_tech_support_or_engineer
+
+        domain_mismatch = 0
+        if is_tech_candidate and is_non_tech_job:
+            domain_mismatch = 1
+            if "domainMismatch" not in self.config.penalties:
+                self.config.penalties["domainMismatch"] = 35.0
+
         penalties_count = {
             "criticalMissingSkill": len(skill_details.get("criticalMissing", [])),
             "seniorityMismatch": 1 if exp_details.get("seniorityMismatch") else 0,
             "locationMismatch": 1 if not loc_details.get("compatible") else 0,
             "employmentMismatch": 1 if not emp_details.get("compatible") else 0,
-            "degreeMismatch": 1 if not edu_details.get("matched") else 0
+            "degreeMismatch": 1 if not edu_details.get("matched") else 0,
+            "domainMismatch": domain_mismatch
         }
 
         # 5. Ranking Engine (Aggregation)

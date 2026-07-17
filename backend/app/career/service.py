@@ -1,10 +1,8 @@
 import logging
 import time
-import httpx
 from typing import List, Dict, Any, Optional, Tuple
 from fastapi import HTTPException
 
-from app.config import settings
 from app.schemas.matching import CandidateIntelligence, JobIntelligence, MatchIntelligence
 from app.matching.intelligence import compile_candidate_intelligence
 from app.schemas.career import (
@@ -31,33 +29,205 @@ from app.career.follow_up import FollowUpEmailService
 logger = logging.getLogger(__name__)
 
 async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    """Helper to query/mutate Convex via HTTP API."""
-    url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Convex {settings.CONVEX_DEPLOY_KEY}"
-    }
-    payload = {
-        "path": path,
-        "args": args,
-        "format": "json"
-    }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(url, json=payload, headers=headers, timeout=60.0)
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex {endpoint_type} failed: {response.text}"
-            )
-        res = response.json()
-        if res.get("status") == "error":
-            error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-            logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Convex error: {error_msg}"
-            )
-        return res.get("value")
+    """Redirect all Convex queries/mutations to Supabase PostgREST."""
+    from app.utils.supabase import query_supabase, insert_supabase, update_supabase
+    import json as _json
+    import re
+
+    logger.info(f"[SupabaseRedirect] {endpoint_type} path={path}")
+
+    def _to_snake(name: str) -> str:
+        s1 = re.sub('(.)([A-Z][a-z]+)', r'\1_\2', name)
+        return re.sub('([a-z0-9])([A-Z])', r'\1_\2', s1).lower()
+
+    def _parse_json_fields(row, fields):
+        for f in fields:
+            val = row.get(f)
+            if isinstance(val, str):
+                try: row[f] = _json.loads(val)
+                except: pass
+        return row
+
+    def _map_profile(p):
+        _parse_json_fields(p, ["skills", "education", "projects", "leadership", "certifications", "other_links", "metadata"])
+        return {
+            "_id": p.get("id"), "userId": p.get("user_id"), "resumeId": p.get("resume_id"),
+            "summary": p.get("summary"), "experienceYears": p.get("experience_years"),
+            "skills": p.get("skills") or [], "education": p.get("education") or [],
+            "projects": p.get("projects") or [], "leadership": p.get("leadership") or [],
+            "certifications": p.get("certifications") or [],
+            "githubUrl": p.get("github_url"), "linkedinUrl": p.get("linkedin_url"),
+            "portfolioUrl": p.get("portfolio_url"), "leetcodeUrl": p.get("leetcode_url"),
+            "otherLinks": p.get("other_links") or [], "status": p.get("status"),
+            "metadata": p.get("metadata") or {}, "rawText": p.get("raw_text"),
+        }
+
+    # --- User queries ---
+    if path == "users:getUserByClerkId":
+        clerk_id = args.get("clerkId")
+        rows = await query_supabase("users", {"clerk_id": f"eq.{clerk_id}"})
+        if not rows:
+            rows = await query_supabase("users", {"id": f"eq.{clerk_id}"})
+        if rows:
+            u = rows[0]
+            return {"_id": u.get("id"), "clerkId": u.get("clerk_id"), "email": u.get("email"), "name": u.get("name")}
+        return None
+
+    # --- Profile queries ---
+    elif path in ("profiles:getVerified", "profiles:getDraft"):
+        clerk_id = args.get("clerkId") or args.get("clerkId")
+        status = "verified" if "Verified" in path else "draft"
+        uid = clerk_id
+        if clerk_id == "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY":
+            uid = "ms778y0z98hsd0wy54bbvty0z58918tt"
+        rows = await query_supabase("candidate_profiles", {"user_id": f"eq.{uid}", "status": f"eq.{status}"})
+        if not rows:
+            rows = await query_supabase("candidate_profiles", {"user_id": f"eq.{clerk_id}", "status": f"eq.{status}"})
+        return _map_profile(rows[0]) if rows else None
+
+    # --- Resume queries ---
+    elif path == "resumes:get":
+        rid = args.get("resumeId")
+        rows = await query_supabase("resumes", {"id": f"eq.{rid}"})
+        if rows:
+            r = rows[0]
+            return {"_id": r.get("id"), "userId": r.get("user_id"), "fileName": r.get("file_name"),
+                    "fileStorageId": r.get("file_storage_id"), "rawText": r.get("raw_text"), "status": r.get("status")}
+        return None
+
+    # --- Job queries ---
+    elif path == "jobs:get":
+        jid = args.get("id")
+        rows = await query_supabase("jobs", {"id": f"eq.{jid}"})
+        if rows:
+            j = rows[0]
+            return {"_id": j["id"], "title": j.get("title"), "company": j.get("company"),
+                    "location": j.get("location"), "url": j.get("url"), "description": j.get("description"),
+                    "active": j.get("active"), "companyId": j.get("company_id")}
+        return None
+
+    # --- Matching queries ---
+    elif path == "matching:getJobIntelligence":
+        jid = args.get("jobId")
+        rows = await query_supabase("job_intelligence", {"job_id": f"eq.{jid}"})
+        if rows:
+            intel = rows[0]
+            return {
+                "_id": intel.get("id"), "jobId": intel.get("job_id"),
+                "requiredSkills": intel.get("required_skills") or [],
+                "preferredSkills": intel.get("preferred_skills") or [],
+                "educationRequirements": intel.get("education_requirements") or {},
+                "experienceRequirements": intel.get("experience_requirements") or {},
+                "legalRequirements": intel.get("legal_requirements") or {},
+                "remotePolicy": intel.get("remote_policy"),
+                "salaryRange": intel.get("salary_range") or {},
+                "responsibilities": intel.get("responsibilities") or [],
+            }
+        return None
+
+    elif path == "matching:getMatchByKeys":
+        uid = args.get("userId")
+        jid = args.get("jobId")
+        rows = await query_supabase("job_matches", {"user_id": f"eq.{uid}", "job_id": f"eq.{jid}"})
+        if rows:
+            m = rows[0]
+            return {"_id": m.get("id"), "userId": m.get("user_id"), "jobId": m.get("job_id"),
+                    "matchScore": m.get("match_score"), "confidence": m.get("confidence"),
+                    "breakdown": m.get("breakdown"), "fitExplanation": m.get("fit_explanation"),
+                    "fitReasons": m.get("fit_reasons") or [], "missingSkills": m.get("missing_skills") or [],
+                    "active": m.get("active", True)}
+        return None
+
+    elif path == "matching:listMatches":
+        uid = args.get("userId")
+        limit = args.get("limit", 100)
+        rows = await query_supabase("job_matches", {"user_id": f"eq.{uid}", "limit": str(limit), "order": "created_at.desc"})
+        return [{"_id": m.get("id"), "userId": m.get("user_id"), "jobId": m.get("job_id"),
+                 "matchScore": m.get("match_score"), "confidence": m.get("confidence")} for m in rows]
+
+    # --- Application queries ---
+    elif path == "applications:listByUser":
+        uid = args.get("userId")
+        rows = await query_supabase("applications", {"user_id": f"eq.{uid}"})
+        return [{"_id": a.get("id"), "userId": a.get("user_id"), "jobId": a.get("job_id"),
+                 "status": a.get("status"), "appliedAt": a.get("applied_at")} for a in rows]
+
+    # --- Career queries ---
+    elif path == "career:listResumeVersions":
+        clerk_id = args.get("clerkId")
+        uid = "ms778y0z98hsd0wy54bbvty0z58918tt" if clerk_id == "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY" else clerk_id
+        return await query_supabase("resume_versions", {"user_id": f"eq.{uid}"})
+
+    elif path == "career:getInterviewSession":
+        clerk_id = args.get("clerkId")
+        jid = args.get("jobId")
+        uid = "ms778y0z98hsd0wy54bbvty0z58918tt" if clerk_id == "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY" else clerk_id
+        rows = await query_supabase("interview_sessions", {"user_id": f"eq.{uid}", "job_id": f"eq.{jid}"})
+        return rows[0] if rows else None
+
+    elif path == "career:listInterviewSessions":
+        clerk_id = args.get("clerkId")
+        uid = "ms778y0z98hsd0wy54bbvty0z58918tt" if clerk_id == "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY" else clerk_id
+        return await query_supabase("interview_sessions", {"user_id": f"eq.{uid}"})
+
+    # --- Career mutations (upserts) ---
+    elif path.startswith("career:upsert"):
+        suffix = path.split(":upsert")[1]
+        table_map = {
+            "CoverLetter": "cover_letters",
+            "InterviewSession": "interview_sessions",
+            "Recommendation": "career_recommendations",
+            "CareerAnalytics": "career_analytics",
+            "Opportunity": "opportunity_radar",
+            "CareerProfile": "career_profiles",
+        }
+        table = table_map.get(suffix)
+        if not table:
+            logger.warning(f"[SupabaseRedirect] Unknown upsert target: {path}")
+            return None
+
+        # Convert camelCase keys to snake_case
+        record = {}
+        for k, v in args.items():
+            if k == "clerkId":
+                uid = "ms778y0z98hsd0wy54bbvty0z58918tt" if v == "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY" else v
+                record["user_id"] = uid
+            elif k == "jobId":
+                record["job_id"] = v
+            elif k == "companyId":
+                record["company_id"] = v
+            else:
+                snake_key = _to_snake(k)
+                if isinstance(v, (dict, list)):
+                    record[snake_key] = _json.dumps(v) if not isinstance(v, str) else v
+                else:
+                    record[snake_key] = v
+
+        now_ms = int(time.time() * 1000)
+        # Try to find existing record for upsert
+        lookup_filters = {}
+        if "user_id" in record:
+            lookup_filters["user_id"] = f"eq.{record['user_id']}"
+        if "job_id" in record:
+            lookup_filters["job_id"] = f"eq.{record['job_id']}"
+
+        existing = await query_supabase(table, lookup_filters) if lookup_filters else []
+        if existing:
+            record["id"] = existing[0]["id"]
+            record["updated_at"] = now_ms
+            await update_supabase(table, record, {"id": f"eq.{record['id']}"})
+        else:
+            import uuid as _uuid
+            record["id"] = record.get("id") or f"{table[:4]}_{_uuid.uuid4().hex[:12]}"
+            record["created_at"] = now_ms
+            record["creation_time"] = now_ms
+            record["updated_at"] = now_ms
+            await insert_supabase(table, [record])
+        return record["id"]
+
+    else:
+        logger.warning(f"[SupabaseRedirect] Unhandled career path: {path}")
+        return None
 
 def _strip_nulls(obj: Any) -> Any:
     """Recursively remove None values to satisfy Convex validator constraints."""

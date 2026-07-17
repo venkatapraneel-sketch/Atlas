@@ -3,8 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth, useUser } from '@clerk/nextjs'
-import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { 
   Sparkles, FileText, Layers, Activity, TrendingUp, Compass, 
   Trash2, Play, CheckCircle2, AlertCircle, XCircle, Plus, 

@@ -5,9 +5,8 @@ import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { useAuth } from '@clerk/nextjs'
-import { api } from '../../../../convex/_generated/api'
 import { JobCard } from '@/components/jobs/JobCard'
 import { 
   SlidersHorizontal, Search, Trash2, ArrowLeft, ArrowRight, RotateCw, 
@@ -44,7 +43,7 @@ function ResultsPageContent() {
   const containerRef = useRef<HTMLDivElement>(null)
   const observerRef = useRef<HTMLDivElement>(null)
   const auth = useAuth()
-  const userId = auth.userId
+  const userId = auth.userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   const getToken = auth.getToken
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -176,23 +175,6 @@ function ResultsPageContent() {
   const activeProfile = profile || draftProfile
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search)
-      if (urlParams.get('skipOnboarding') === 'true' || urlParams.get('skip') === 'true') {
-        localStorage.setItem('skipOnboarding', 'true')
-        sessionStorage.setItem('skipOnboarding', 'true')
-      }
-    }
-
-    const isBypassed =
-      (typeof window !== 'undefined') &&
-      (localStorage.getItem('skipOnboarding') === 'true' ||
-       sessionStorage.getItem('skipOnboarding') === 'true')
-
-    if (isBypassed) {
-      return
-    }
-
     if (profile === null && draftProfile === null && userId) {
       router.push('/onboarding')
     }

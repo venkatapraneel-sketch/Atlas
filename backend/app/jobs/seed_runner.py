@@ -78,6 +78,17 @@ SCAM_PATTERN_FLAGS = [
     (r"\bwire\s+transfer\b.*\bequipment\b", 4.0, "reshipping/wire-transfer scam pattern"),
 ]
 
+def clean_company_name(raw_company) -> str | None:
+    """Handles pandas NaN (which stringifies to the literal text 'nan'),
+    None, and empty-string cases uniformly — a listing with no real
+    company name should be rejected or flagged, never displayed as 'nan'."""
+    if raw_company is None:
+        return None
+    company_str = str(raw_company).strip()
+    if not company_str or company_str.lower() == "nan":
+        return None
+    return company_str
+
 def compute_trust_score(listing: dict) -> float:
     """
     Returns 0-10. Starts from a baseline quality score, then subtracts
@@ -86,6 +97,10 @@ def compute_trust_score(listing: dict) -> float:
     score = 5.0  # neutral baseline
 
     # Quality signals
+    company = clean_company_name(listing.get("company_name"))
+    if not company:
+        # Heavily penalize missing/invalid company names to force manual review
+        score -= 5.0
     desc = listing.get("description", "")
     if len(desc) > 200:
         score += 1.5
@@ -219,7 +234,7 @@ async def check_supply_health() -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
-    results = {"inserted": 0, "duplicates_skipped": 0, "rejected_low_trust": 0, "errors": []}
+    results = {"inserted": 0, "duplicates_skipped": 0, "rejected_low_trust": 0, "total_processed": 0, "errors": []}
     seen_in_run = []
     
     health_before = await check_supply_health()
@@ -262,6 +277,7 @@ async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
                     for job in jobs:
                         if results["inserted"] >= needed:
                             break
+                        results["total_processed"] += 1
 
                         # Trust score check
                         trust_score = compute_trust_score(job)
@@ -298,7 +314,7 @@ async def run_seed_pass(target_count: int, dry_run: bool = True) -> dict:
                             "external_id": job_id,
                             "source": f"seed_{source.name}",
                             "title": job["title"],
-                            "company": job["company_name"],
+                            "company": clean_company_name(job["company_name"]) or "Unknown Company",
                             "url": job["url"],
                             "location": job["locations"][0] if job.get("locations") else "Unknown",
                             "active": True if trust_score >= TRUST_AUTO_APPROVE_THRESHOLD else False,

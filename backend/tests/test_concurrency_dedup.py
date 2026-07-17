@@ -12,7 +12,7 @@ async def test_concurrent_identical_requests_only_call_llm_once():
 
     call_count = 0
 
-    async def fake_extract(raw_text, job_id, title="", location=""):
+    async def fake_extract(raw_text, job_id, title="", location="", company_name=""):
         nonlocal call_count
         call_count += 1
         await asyncio.sleep(0.2)  # simulate real LLM latency, forcing overlap

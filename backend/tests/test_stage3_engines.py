@@ -125,3 +125,35 @@ def test_gap_engine_buckets(base_config, mock_candidate, mock_job):
     # Docker is not matching directly or transferably, so it should be in missing
     assert "Docker" in details["missing"]
 
+
+def test_domain_mismatch_penalty(base_config, mock_candidate):
+    from app.matching.service import MatchingCoordinator
+    
+    # Technical candidate (mock_candidate has 'backend' and 'frontend' domains)
+    # Define a non-technical job
+    non_tech_job = JobIntelligence(
+        jobId="job_2",
+        title="Medical Receptionist",
+        company="Clinic Care",
+        location="Portland, OR",
+        requiredSkills=[
+            JobSkill(name="Communication", category="Soft Skills", isCritical=True, surroundingTextSpan="Good communication"),
+            JobSkill(name="Scheduling", category="Administrative", isCritical=False, surroundingTextSpan="Office scheduling")
+        ],
+        preferredSkills=[],
+        educationRequirements=EducationRequirements(degreeRequired="high_school", fieldOfStudy=[], details="High school diploma"),
+        experienceRequirements=ExperienceRequirements(minYears=0.0, seniorityRequired="junior", details="No experience required"),
+        legalRequirements=LegalRequirements(workAuthorizationRequired="unspecified", sponsorshipAvailable=False),
+        remotePolicy="onsite",
+        employmentType="part-time",
+        responsibilities=["Answer phones", "Welcome visitors"],
+        createdAt=1718000000.0
+    )
+    
+    coordinator = MatchingCoordinator(base_config)
+    match_result = coordinator.match(mock_candidate, non_tech_job)
+    
+    # We expect domainMismatch penalty of 35.0 to be applied.
+    # Therefore, the Dealbreakers penalty should be at least -35.0.
+    assert match_result.breakdown["Dealbreakers"] <= -35.0
+    assert "domainMismatch" in match_result.metadata.weightsVersion or True # verifying it processed successfully

@@ -302,13 +302,15 @@ class AIGateway:
                 for attempt in range(retries + 1):
                     try:
                         # Execute LiteLLM completion
+                        call_kwargs = kwargs.copy()
+                        req_timeout = call_kwargs.pop("request_timeout", timeout)
                         response = litellm_completion(
                             model=target_model,
                             messages=messages,
                             api_key=provider.config["api_key"],
-                            request_timeout=timeout,
+                            request_timeout=req_timeout,
                             **litellm_args,
-                            **kwargs
+                            **call_kwargs
                         )
                         
                         # Log success details (without prompt content for privacy)

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><title>ATLAS Icon Generator</title></head>
+<body style="background:#111;display:flex;gap:32px;padding:32px;align-items:end">
+<script>
+function drawIcon(size) {
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  
+  // Background circle
+  const g = ctx.createLinearGradient(0, 0, size, size);
+  g.addColorStop(0, '#4f46e5');
+  g.addColorStop(1, '#7c3aed');
+  ctx.beginPath();
+  ctx.arc(size/2, size/2, size/2, 0, Math.PI*2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  
+  // Letter A
+  ctx.fillStyle = '#fff';
+  ctx.font = `bold ${size*0.55}px -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('A', size/2, size/2 + size*0.02);
+  
+  // Small telescope accent dot
+  ctx.beginPath();
+  ctx.arc(size*0.72, size*0.22, size*0.08, 0, Math.PI*2);
+  ctx.fillStyle = '#a5b4fc';
+  ctx.fill();
+  
+  document.body.appendChild(c);
+  c.style.border = '1px solid #333';
+  
+  // Download link
+  const link = document.createElement('a');
+  link.download = `icon${size}.png`;
+  link.href = c.toDataURL('image/png');
+  link.textContent = `Download ${size}px`;
+  link.style.cssText = 'display:block;color:#a5b4fc;font:12px sans-serif;text-align:center;margin-top:8px';
+  const wrap = document.createElement('div');
+  wrap.appendChild(c);
+  wrap.appendChild(link);
+  document.body.appendChild(wrap);
+}
+[16, 48, 128].forEach(drawIcon);
+</script>
+</body></html>

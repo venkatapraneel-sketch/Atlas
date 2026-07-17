@@ -44,7 +44,9 @@ class Settings(BaseSettings):
             )
 
         if not self.CONVEX_AUTH_TOKEN:
-            self.CONVEX_AUTH_TOKEN = self.CONVEX_DEPLOY_KEY or "bypass-token"
+            if environment != "development":
+                raise ValueError("CONVEX_AUTH_TOKEN is not set — refusing to substitute a placeholder for a value this significant.")
+            self.CONVEX_AUTH_TOKEN = self.CONVEX_DEPLOY_KEY if self.CONVEX_DEPLOY_KEY else "bypass-token"
 
         if not self.CONVEX_SITE_URL:
             if ".convex.cloud" in self.CONVEX_URL:

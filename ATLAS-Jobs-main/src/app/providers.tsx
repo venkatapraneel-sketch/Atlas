@@ -1,12 +1,8 @@
 'use client';
 
 import { ReactNode, useEffect } from "react";
-import { ClerkProvider, useAuth } from "@clerk/nextjs";
-import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { ConvexReactClient } from "convex/react";
+import { ClerkProvider } from "@clerk/nextjs";
 import { initViewportHeightFix } from "@/lib/viewportHeightFix";
-
-const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
 
 export default function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {
@@ -20,9 +16,7 @@ export default function Providers({ children }: { children: ReactNode }) {
 
   return (
     <ClerkProvider publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY!}>
-      <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-        {children}
-      </ConvexProviderWithClerk>
+      {children}
     </ClerkProvider>
   );
 }

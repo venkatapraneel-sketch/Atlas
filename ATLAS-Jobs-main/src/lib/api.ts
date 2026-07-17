@@ -1,51 +1,61 @@
 import type { ParsedProfile, ApplicationQuestion } from './types'
+import { fetchWithAuth } from './api/client'
 
-// Mock processing delay helper
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
 export async function uploadResume(file: File, token: string): Promise<{ raw_text?: string; profile: ParsedProfile }> {
-  await delay(2500) // Simulate upload & parse time
+  // Upload to Convex storage first, then trigger backend processing
+  // For now, use the backend's resume processing endpoint directly
+  const formData = new FormData()
+  formData.append('file', file)
 
-  const mockProfile: ParsedProfile = {
-    summary: "Experienced Software Engineer with a passion for crafting premium, performance-optimized user interfaces. Expert in React, Next.js, and TypeScript, with a proven track record of implementing high-fidelity designs, micro-animations (GSAP, Framer Motion), and local-first data systems. Experienced in collaborating with cross-functional product teams to deliver state-of-the-art developer tools and scalable Web applications.",
-    experienceYears: 5,
-    skills: {
-      programmingLanguages: ["TypeScript", "JavaScript", "Python", "Rust", "HTML/CSS"],
-      frameworks: ["React", "Next.js", "Vue.js", "Node.js", "Express"],
-      tools: ["Git", "Webpack", "Vite", "ESLint", "Figma"],
-      cloud: ["AWS", "Vercel", "Convex", "Supabase", "Docker"]
+  const response = await fetch(`${BACKEND_URL}/api/resume/upload`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`
     },
-    projects: [
-      {
-        name: "Interactive Data Visualizer",
-        description: "Created a real-time WebGL particle connection scene displaying telemetry logs with 60fps animations.",
-        technologies: ["React", "Three.js", "GSAP"]
+    body: formData
+  })
+
+  if (!response.ok) {
+    // Fallback: try the legacy process endpoint
+    const fallbackResponse = await fetch(`/api/resume/process`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
       },
-      {
-        name: "Collaborative Kanban Planner",
-        description: "Built a local-first workspace manager featuring offline caching, Clerk authentication, and custom drag-and-drop mechanics.",
-        technologies: ["Next.js", "TailwindCSS", "Convex"]
-      }
-    ],
-    education: [
-      {
-        degree: "Bachelor of Science",
-        field: "Computer Science",
-        institution: "University of Technology",
-        endYear: 2024
-      }
-    ]
+      body: JSON.stringify({ fileStorageId: 'pending', userId: 'current' })
+    })
+
+    if (!fallbackResponse.ok) {
+      throw new Error('Resume upload failed')
+    }
+
+    return fallbackResponse.json()
   }
 
-  return {
-    raw_text: "Resume text content extracted from PDF file...",
-    profile: mockProfile
-  }
+  return response.json()
 }
 
 export async function runMatching(token: string): Promise<any> {
-  await delay(1500)
-  return { success: true }
+  const response = await fetch(`/api/matching/run`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      resumeId: 'active',
+      jobIds: []
+    })
+  })
+
+  if (!response.ok) {
+    throw new Error('Matching failed')
+  }
+
+  return response.json()
 }
 
 export async function prepareApplication(args: {
@@ -58,45 +68,37 @@ export async function prepareApplication(args: {
   companyName: string
   token: string
 }): Promise<{ questions: ApplicationQuestion[]; coverLetter: string }> {
-  await delay(1800) // Simulate AI tailoring cover letter
-
-  const customizedCoverLetter = `Dear Hiring Team at ${args.companyName},
-
-I am writing to express my enthusiastic interest in the ${args.jobTitle} role. Having reviewed the job description, I am highly impressed by the scope of technical challenges your team is addressing, particularly in optimizing modern frontend systems.
-
-With 5 years of professional software engineering experience specializing in React, Next.js, and TypeScript, I have consistently focused on building sleek, accessible interfaces and highly responsive dashboards. In my previous work, I implemented fluid micro-interactions and complex component layouts that significantly elevated user retention. 
-
-I am particularly excited about ${args.companyName}'s culture of technical excellence. I am confident that my experience with state-of-the-art developer utilities, combined with my attention to visual polish and design fidelity, aligns perfectly with the standards of your engineering organization.
-
-Thank you for your time and consideration. I look forward to the opportunity to discuss how my skill set can support your team.
-
-Warm regards,
-Alex Mercer`
-
-  const mockQuestions: ApplicationQuestion[] = [
-    {
-      id: "q-1",
-      question: `Why do you want to work at ${args.companyName}?`,
-      answer: "",
-      required: true
+  const response = await fetch(`${BACKEND_URL}/api/applications/prepare`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${args.token}`,
+      'Content-Type': 'application/json'
     },
-    {
-      id: "q-2",
-      question: "How many years of professional React experience do you have?",
-      answer: "5 years",
-      required: true
-    },
-    {
-      id: "q-3",
-      question: "Please provide a link to your portfolio or GitHub profile.",
-      answer: "https://github.com/alexmercer",
-      required: false
-    }
-  ]
+    body: JSON.stringify({
+      jobId: args.jobId,
+      jobTitle: args.jobTitle,
+      jobDescription: args.jobDescription,
+      companyName: args.companyName,
+      companySlug: args.companySlug,
+      atsPlatform: args.atsPlatform
+    })
+  })
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to prepare application')
+  }
+
+  const data = await response.json()
 
   return {
-    questions: mockQuestions,
-    coverLetter: customizedCoverLetter
+    coverLetter: data.coverLetter || '',
+    questions: (data.questions || []).map((q: any, i: number) => ({
+      id: q.id || `q-${i}`,
+      question: q.question || q.text || '',
+      answer: q.answer || '',
+      required: q.required ?? false
+    }))
   }
 }
 
@@ -109,6 +111,30 @@ export async function submitApplication(args: {
   questionAnswers: { questionId: string; answer: string }[]
   token: string
 }): Promise<any> {
-  await delay(2000) // Simulate ATS submission network call
-  return { success: true }
+  // Track the application in ATLAS (the actual ATS submission happens
+  // via the browser extension auto-fill + human Submit click)
+  const response = await fetch(`${BACKEND_URL}/api/applications/track`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${args.token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      jobId: args.jobId,
+      jobTitle: args.companySlug, // Will be overwritten with actual title in the component
+      companyName: args.companySlug,
+      jobUrl: '',
+      status: 'opened',
+      coverLetter: args.coverLetter,
+      atsPlatform: args.atsPlatform,
+      appliedVia: 'dashboard'
+    })
+  })
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error(err.detail || 'Application tracking failed')
+  }
+
+  return response.json()
 }

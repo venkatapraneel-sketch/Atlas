@@ -153,30 +153,8 @@ async def fallback_call_supabase(endpoint_type: str, path: str, args: dict) -> A
     return None
 
 async def call_convex(endpoint_type: str, path: str, args: dict) -> Any:
-    url = f"{settings.CONVEX_URL}/api/{endpoint_type}"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Convex {settings.CONVEX_DEPLOY_KEY}"
-    }
-    payload = {
-        "path": path,
-        "args": args,
-        "format": "json"
-    }
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(url, json=payload, headers=headers, timeout=5.0)
-            if response.status_code != 200:
-                raise Exception(f"Convex {endpoint_type} failed: {response.text}")
-            res = response.json()
-            if res.get("status") == "error":
-                error_msg = res.get("errorMessage") or res.get("error") or "Unknown Convex error"
-                logger.error(f"Convex {endpoint_type} {path} failed: {error_msg}")
-                raise Exception(f"Convex error: {error_msg}")
-            return res.get("value")
-    except Exception as e:
-        logger.warning(f"Convex call to {path} failed: {e}. Falling back to Supabase.")
-        return await fallback_call_supabase(endpoint_type, path, args)
+    """Redirect all queries/mutations to Supabase (Convex removed)."""
+    return await fallback_call_supabase(endpoint_type, path, args)
 
 def _strip_nulls(obj: Any) -> Any:
     """Recursively remove None values to satisfy Convex validator constraints."""

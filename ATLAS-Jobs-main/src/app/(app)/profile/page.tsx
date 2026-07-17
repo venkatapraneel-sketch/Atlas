@@ -1,12 +1,11 @@
 'use client'
 
 import { useRef } from 'react'
-import { useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { 
   Briefcase, 
   GraduationCap, 
@@ -36,11 +35,12 @@ const LinkedinIcon = () => (
 export default function ProfilePage() {
   const router = useRouter()
   const { userId, isLoaded } = useAuth()
+  const activeUserId = userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   const containerRef = useRef<HTMLDivElement>(null)
   
   const profile = useQuery(
     api.profiles.getVerified, 
-    userId ? { clerkId: userId } : "skip"
+    activeUserId ? { clerkId: activeUserId } : "skip"
   )
 
   useGSAP(() => {

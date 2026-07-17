@@ -1,11 +1,10 @@
 'use client'
 
 import { useRef, useState, useEffect } from 'react'
-import { useQuery } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { api } from '../../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { fetchWithAuth } from '@/lib/api/client'
 import { 
   Play, Pause, Square, RotateCcw, Download, FileText,

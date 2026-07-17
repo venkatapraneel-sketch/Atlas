@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Mock Greenhouse Job Application Form</title>
+  <style>
+    body {
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      background-color: #f7f9fa;
+      color: #333333;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 650px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 40px;
+      border: 1px solid #e1e4e6;
+      border-radius: 6px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+    }
+    h1 {
+      font-size: 24px;
+      margin-bottom: 8px;
+      color: #111;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: #666;
+      margin-bottom: 30px;
+      border-bottom: 1px solid #eee;
+      padding-bottom: 15px;
+    }
+    .form-group {
+      margin-bottom: 20px;
+    }
+    label {
+      display: block;
+      font-weight: bold;
+      font-size: 13px;
+      margin-bottom: 6px;
+      color: #222;
+    }
+    .required::after {
+      content: " *";
+      color: #d93f3f;
+    }
+    input[type="text"], input[type="email"], textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 14px;
+      background-color: #fafbfc;
+      transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+    }
+    input:focus, textarea:focus {
+      border-color: #00b2a9;
+      outline: none;
+      background-color: #fff;
+    }
+    .file-upload-box {
+      border: 2px dashed #ccc;
+      padding: 20px;
+      text-align: center;
+      background-color: #fafbfc;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .file-upload-box p {
+      margin: 0;
+      font-size: 13px;
+      color: #666;
+    }
+    button.submit-btn {
+      background-color: #00b2a9;
+      color: #ffffff;
+      padding: 12px 24px;
+      border: none;
+      border-radius: 4px;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 20px;
+    }
+    button.submit-btn:hover {
+      background-color: #00938c;
+    }
+    .custom-question-badge {
+      font-size: 11px;
+      color: #f59e0b;
+      margin-top: 4px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Apply for Software Engineer (ATLAS Team)</h1>
+    <div class="subtitle">Mock Greenhouse Application Board (Autofill Verification Page)</div>
+
+    <form id="application_form">
+      <div class="form-group">
+        <label class="required" for="first_name">First Name</label>
+        <input type="text" id="first_name" name="first_name" required>
+      </div>
+
+      <div class="form-group">
+        <label class="required" for="last_name">Last Name</label>
+        <input type="text" id="last_name" name="last_name" required>
+      </div>
+
+      <div class="form-group">
+        <label class="required" for="email">Email</label>
+        <input type="email" id="email" name="email" required>
+      </div>
+
+      <div class="form-group">
+        <label class="required" for="phone">Phone</label>
+        <input type="text" id="phone" name="phone" required>
+      </div>
+
+      <div class="form-group">
+        <label for="resume">Resume / CV</label>
+        <input type="file" id="resume" name="resume">
+      </div>
+
+      <div class="form-group">
+        <label for="linkedin">LinkedIn Profile URL</label>
+        <input type="text" id="linkedin" name="linkedin">
+      </div>
+
+      <div class="form-group">
+        <label for="website">Website / Portfolio URL</label>
+        <input type="text" id="website" name="website">
+      </div>
+
+      <div class="form-group">
+        <label for="location">Current Location (City, State, Country)</label>
+        <input type="text" id="location" name="location">
+      </div>
+
+      <div class="form-group">
+        <label for="custom_question_unmapped">What is your favorite design pattern?</label>
+        <input type="text" id="custom_question_unmapped" name="custom_question_unmapped" placeholder="Autofill should highlight this field in orange as unmapped">
+      </div>
+
+      <button type="button" class="submit-btn">Submit Application</button>
+    </form>
+  </div>
+</body>
+</html>

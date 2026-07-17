@@ -114,7 +114,9 @@ async def test_extract_job_requirements_llm_assist(mock_llm):
     
     # This description contains an ambiguous skill requirement that defaults to low confidence
     job_desc = "We need an engineer.\nFastAPI skill."
-    requirements = await extract_job_requirements(job_desc, job_id="job_123", title="")
+    from app.matching_engine.pipeline_config import matching_config
+    with patch.object(matching_config, "HEURISTIC_ONLY_MODE", False):
+        requirements = await extract_job_requirements(job_desc, job_id="job_123", title="")
     
     assert requirements.title == "Senior Software Engineer"
     assert requirements.seniority == "senior"

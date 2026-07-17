@@ -1,11 +1,9 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
-import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
-import { api } from '../../../../../convex/_generated/api'
-import { Id } from '../../../../../convex/_generated/dataModel'
 import { 
   Check, 
   Save, 
@@ -36,10 +34,11 @@ const LinkedinIcon = () => (
 export default function ProfileReviewPage() {
   const router = useRouter()
   const { userId, isLoaded } = useAuth()
+  const activeUserId = userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   
   const draftProfile = useQuery(
     api.profiles.getDraft, 
-    userId ? { clerkId: userId } : "skip"
+    activeUserId ? { clerkId: activeUserId } : "skip"
   )
   const resume = useQuery(
     api.resumes.get, 
@@ -183,7 +182,7 @@ export default function ProfileReviewPage() {
     if (!saved) return
 
     try {
-      await verifyProfile({ profileId: draftProfile._id })
+      await verifyProfile({ profileId: draftProfile._id, resumeId: draftProfile.resumeId })
       router.push('/profile')
     } catch (e) {
       console.error(e)

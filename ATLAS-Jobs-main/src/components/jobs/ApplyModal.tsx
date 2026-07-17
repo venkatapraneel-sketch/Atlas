@@ -7,8 +7,7 @@ import { useAuth } from '@clerk/nextjs'
 import { X, Zap, CheckCircle, AlertCircle, ChevronRight, Loader2 } from 'lucide-react'
 import { prepareApplication, submitApplication } from '@/lib/api'
 import type { MatchResult, ApplicationQuestion } from '@/lib/types'
-import { useMutation } from '@/lib/convex-supabase-mock'
-import { api } from '../../../convex/_generated/api'
+import { useMutation, api } from '@/lib/supabase-client'
 
 interface ApplyModalProps {
   match: MatchResult
@@ -158,7 +157,7 @@ export function ApplyModal({ match, onClose, onSuccess }: ApplyModalProps) {
       await saveApplication({
         userId:     userId ?? '',
         jobId:      match.jobId as any,
-        status:     "applied",
+        status:     "opened",
         coverLetter,
         appliedAt:  Date.now(),
       })

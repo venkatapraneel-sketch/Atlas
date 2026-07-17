@@ -170,21 +170,173 @@ def _classify_necessity_tier(text: str) -> tuple[NecessityTier, ConfidenceScore]
     )
 
 
-def _match_canonical_skill(line_lower: str, synonym_to_canonical: Dict[str, str], config: AlgorithmConfig) -> Optional[str]:
+def _contains_any_other_canonical_skill(text: str, synonym_to_canonical: Dict[str, str], config: AlgorithmConfig, exclude_skill: str) -> bool:
+    """Checks if the text contains any canonical skill other than the excluded one."""
+    text_lower = text.lower()
+    exclude_lower = exclude_skill.lower()
+    
+    for category, skills in config.taxonomy.items():
+        for skill in skills:
+            skill_lower = skill.lower()
+            if skill_lower == exclude_lower:
+                continue
+            escaped = re.escape(skill)
+            pattern = r'\b' + escaped + r'\b' if skill.replace('.', '').replace('+', '').replace('#', '').isalnum() else re.escape(skill)
+            if re.search(pattern, text_lower):
+                return True
+
+    for alias, canonical in synonym_to_canonical.items():
+        canonical_lower = canonical.lower()
+        if canonical_lower == exclude_lower:
+            continue
+        pattern = r'\b' + re.escape(alias) + r'\b'
+        if re.search(pattern, text_lower):
+            return True
+            
+    return False
+
+
+COMPANY_NARRATIVE_PATTERNS = [
+    r"\bthis is what we do\b",
+    r"\bhere at\b",
+    r"\bday in the life\b",
+    r"\bour mission\b",
+    r"\bwe believe\b",
+    r"\bjoin our team\b",
+    r"\blife at\b",
+    r"\bwho we are\b",
+    r"\bheadquartered in\b",
+    r"\bheadquarters in\b",
+    r"\bwas founded\b",
+    r"\bfounded by\b",
+    r"\bcreators of\b",
+    r"\boriginal creators\b",
+    r"\baround the globe\b",
+    r"\bwith offices\b",
+    r"\bgo the extra mile\b",
+    r"\bvery best at what they do\b",
+    r"\blooking for owners\b",
+    r"\bwho will go\b",
+]
+
+
+def _is_sentence_company_narrative(text: str, company_name: str) -> bool:
+    """Detects if a sentence is purely company narrative prose based on
+    matching the company name and any narrative patterns."""
+    if not company_name:
+        return False
+    lower_text = text.lower()
+    normalized_company = re.sub(r'[^a-z0-9]', '', company_name.lower())
+    normalized_text = re.sub(r'[^a-z0-9]', '', lower_text)
+    if normalized_company in normalized_text:
+        if any(re.search(p, lower_text) for p in COMPANY_NARRATIVE_PATTERNS):
+            return True
+    return False
+
+
+def _is_valid_short_skill(skill: str, original_line: str, line_lower: str, synonym_to_canonical: Dict[str, str], config: AlgorithmConfig) -> bool:
+    """Validates that short, potentially ambiguous skill matches (like go, r, c)
+    are indeed references to programming languages/skills rather than common words,
+    by verifying capitalization case-sensitivity or surrounding technical context."""
+    skill_lower = skill.lower()
+    if skill_lower not in ("go", "r", "c"):
+        return True
+        
+    # Check if there is other technical context in the same line/sentence.
+    # If so, we are much more confident it's a technical skill.
+    if _contains_any_other_canonical_skill(original_line, synonym_to_canonical, config, exclude_skill=skill_lower):
+        return True
+        
+    # Check specific syntax rules per skill if there is no other context
+    if skill_lower == "go":
+        if "golang" in line_lower or "go lang" in line_lower:
+            return True
+        # Must be written case-sensitively as "Go"
+        if re.search(r'\bGo\b', original_line):
+            # Exclude common verb phrases
+            if not any(re.search(p, line_lower) for p in [
+                r"\bgo\s+above\s+and\s+beyond\b",
+                r"\bgo\s+the\s+extra\s+mile\b",
+                r"\bgo\s+to\b",
+                r"\bgo\s+deep\b",
+                r"\bwill\s+go\b",
+                r"\bto\s+go\b",
+            ]):
+                return True
+    elif skill_lower == "r":
+        # Must be matched case-sensitively as "R" and not part of R&D
+        if re.search(r'\bR\b(?!\s*&\s*d)', line_lower):
+            if re.search(r'\bR\b', original_line):
+                return True
+    elif skill_lower == "c":
+        # Must be matched case-sensitively as "C" and not part of C-level/C-suite
+        if not re.search(r'\bc\s*-\s*(?:level|suite)\b', line_lower):
+            if re.search(r'\bC\b', original_line):
+                return True
+                
+    return False
+
+
+def _is_company_narrative_not_requirement(text: str, company_name: str, matched_skill_id: str, synonym_to_canonical: Dict[str, str], config: AlgorithmConfig) -> bool:
+    """Guards against narrative prose sentences matching a canonical skill purely
+    because they contain the company's own name."""
+    if not company_name:
+        return False
+        
+    normalized_company = re.sub(r'[^a-z0-9]', '', company_name.lower())
+    normalized_matched_skill = re.sub(r'[^a-z0-9]', '', matched_skill_id.lower())
+
+    if normalized_matched_skill != normalized_company:
+        return False  # Matched skill is not the company name
+
+    lower_text = text.lower()
+    has_narrative_pattern = any(re.search(p, lower_text) for p in COMPANY_NARRATIVE_PATTERNS)
+
+    has_other_technical_context = _contains_any_other_canonical_skill(text, synonym_to_canonical, config, exclude_skill=matched_skill_id)
+
+    return has_narrative_pattern or not has_other_technical_context
+
+
+def _match_canonical_skill(line: str, synonym_to_canonical: Dict[str, str], config: AlgorithmConfig, company_name: str = "") -> Optional[str]:
+    line_lower = line.lower()
+    matched_skills = []
+    
     # Primary: direct taxonomy match
     for category, skills in config.taxonomy.items():
         for skill in skills:
             escaped = re.escape(skill)
             pattern = r'\b' + escaped + r'\b' if skill.replace('.', '').replace('+', '').replace('#', '').isalnum() else re.escape(skill)
             if re.search(pattern, line_lower):
-                return skill
+                if _is_valid_short_skill(skill, line, line_lower, synonym_to_canonical, config):
+                    matched_skills.append(skill)
 
     # Secondary: synonym alias match (e.g. "postgres" -> "postgresql")
     for alias, canonical in synonym_to_canonical.items():
         pattern = r'\b' + re.escape(alias) + r'\b'
         if re.search(pattern, line_lower):
-            return canonical
-    return None
+            if _is_valid_short_skill(canonical, line, line_lower, synonym_to_canonical, config):
+                matched_skills.append(canonical)
+
+    if not matched_skills:
+        return None
+
+    # Filter out skills that are company narrative
+    valid_skills = []
+    for skill in matched_skills:
+        if not _is_company_narrative_not_requirement(line, company_name, skill, synonym_to_canonical, config):
+            valid_skills.append(skill)
+
+    if not valid_skills:
+        return None
+
+    # Prioritize matching the company name if it's one of the valid skills
+    if company_name:
+        normalized_company = re.sub(r'[^a-z0-9]', '', company_name.lower())
+        for skill in valid_skills:
+            if re.sub(r'[^a-z0-9]', '', skill.lower()) == normalized_company:
+                return skill
+
+    return valid_skills[0]
 
 
 def _extract_title_heuristic(raw_text: str, title: str = "") -> tuple[str, ConfidenceScore]:
@@ -228,7 +380,7 @@ def _extract_seniority_heuristic(raw_text: str, title: str) -> tuple[str | None,
     return None, ConfidenceScore(level=ConfidenceLevel.LOW, source="heuristic", reason="no seniority signal found")
 
 
-def _extract_heuristic(raw_text: str, job_id: str, title: str = "", location: str = "") -> JobRequirements:
+def _extract_heuristic(raw_text: str, job_id: str, title: str = "", location: str = "", company_name: str = "") -> JobRequirements:
     cleaned_text = _strip_boilerplate(raw_text)
     candidates = _split_into_requirement_candidates(cleaned_text)
 
@@ -245,8 +397,9 @@ def _extract_heuristic(raw_text: str, job_id: str, title: str = "", location: st
     for candidate_text in candidates:
         if len(candidate_text) > 300:
             continue
-        line_lower = candidate_text.lower()
-        matched_skill = _match_canonical_skill(line_lower, synonym_to_canonical, config)
+        if _is_sentence_company_narrative(candidate_text, company_name):
+            continue
+        matched_skill = _match_canonical_skill(candidate_text, synonym_to_canonical, config, company_name)
 
         if matched_skill:
             tier, tier_confidence = _classify_necessity_tier(candidate_text)
@@ -373,9 +526,9 @@ _in_flight_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _extraction_cache: dict[str, JobRequirements] = {}
 
 
-async def _run_extract_job_requirements(raw_text: str, job_id: str, title: str = "", location: str = "") -> JobRequirements:
+async def _run_extract_job_requirements(raw_text: str, job_id: str, title: str = "", location: str = "", company_name: str = "") -> JobRequirements:
     t0 = time.monotonic()
-    heuristic_result = _extract_heuristic(raw_text, job_id, title, location)
+    heuristic_result = _extract_heuristic(raw_text, job_id, title, location, company_name)
     escalated, reason = _should_escalate(heuristic_result, raw_text)
     llm_failed = False
 
@@ -406,7 +559,7 @@ async def _run_extract_job_requirements(raw_text: str, job_id: str, title: str =
     return heuristic_result
 
 
-async def extract_job_requirements(raw_text: str, job_id: str, title: str = "", location: str = "") -> JobRequirements:
+async def extract_job_requirements(raw_text: str, job_id: str, title: str = "", location: str = "", company_name: str = "") -> JobRequirements:
     """
     Entry point. Runs heuristic extraction first;
     escalates to LLM only for low-confidence aggregate or ambiguous necessity tiering.
@@ -422,7 +575,7 @@ async def extract_job_requirements(raw_text: str, job_id: str, title: str = "", 
         if text_hash in _extraction_cache:
             return _extraction_cache[text_hash].model_copy(update={"job_id": job_id})
 
-        result = await _run_extract_job_requirements(raw_text, job_id, title, location)
+        result = await _run_extract_job_requirements(raw_text, job_id, title, location, company_name)
         _extraction_cache[text_hash] = result
         return result.model_copy(update={"job_id": job_id})
 

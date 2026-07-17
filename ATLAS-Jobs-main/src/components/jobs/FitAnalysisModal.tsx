@@ -16,11 +16,12 @@ import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCave
 // MatchScoreRing Component
 // ──────────────────────────────────────────────────────────────────────────────
 
-export function MatchScoreRing({ score }: { score: number }) {
+export function MatchScoreRing({ score, size = 56, animate = true }: { score: number; size?: number; animate?: boolean }) {
   const ringRef = useRef<SVGCircleElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   
-  const radius = 24
+  const strokeWidth = 3.5
+  const radius = (size - strokeWidth - 4) / 2
   const circumference = 2 * Math.PI * radius
   const strokeDashoffset = circumference - (score / 100) * circumference
   
@@ -44,7 +45,7 @@ export function MatchScoreRing({ score }: { score: number }) {
   const handleMouseEnter = () => {
     if (ringRef.current) {
       gsap.to(ringRef.current, {
-        strokeWidth: 5,
+        strokeWidth: strokeWidth + 1.5,
         scale: 1.1,
         transformOrigin: '50% 50%',
         duration: 0.4,
@@ -59,7 +60,7 @@ export function MatchScoreRing({ score }: { score: number }) {
   const handleMouseLeave = () => {
     if (ringRef.current) {
       gsap.to(ringRef.current, {
-        strokeWidth: 3.5,
+        strokeWidth: strokeWidth,
         scale: 1.0,
         duration: 0.3,
         ease: 'power2.out'
@@ -72,7 +73,8 @@ export function MatchScoreRing({ score }: { score: number }) {
   
   return (
     <div 
-      className="relative w-14 h-14 flex items-center justify-center cursor-pointer select-none"
+      className="relative flex items-center justify-center cursor-pointer select-none"
+      style={{ width: size, height: size }}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
@@ -92,27 +94,27 @@ export function MatchScoreRing({ score }: { score: number }) {
           </linearGradient>
         </defs>
         <circle
-          cx="28"
-          cy="28"
+          cx={size / 2}
+          cy={size / 2}
           r={radius}
           className="stroke-white/[0.05]"
-          strokeWidth="3.5"
+          strokeWidth={strokeWidth}
           fill="transparent"
         />
         <circle
           ref={ringRef}
-          cx="28"
-          cy="28"
+          cx={size / 2}
+          cy={size / 2}
           r={radius}
           className={`${colorClass} transition-all duration-500`}
-          strokeWidth="3.5"
+          strokeWidth={strokeWidth}
           fill="transparent"
           strokeDasharray={circumference}
           strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
         />
       </svg>
-      <div ref={textRef} className={`absolute text-xs font-mono ${textClass}`}>
+      <div ref={textRef} className={`absolute font-mono ${textClass}`} style={{ fontSize: size < 50 ? '9px' : '11px' }}>
         {Math.round(score)}%
       </div>
     </div>
@@ -353,11 +355,11 @@ export default function FitAnalysisModal({
               </div>
               <div className="w-1.5 h-1.5 rounded-full bg-white/10" />
               <div>
-                Processing Time: <span className="text-white/60">{(match as any).processingTimeMs || 120}ms</span>
+                Processing Time: <span className="text-white/60">{(match as any).processingTimeMs != null ? `${(match as any).processingTimeMs}ms` : 'N/A'}</span>
               </div>
               <div className="w-1.5 h-1.5 rounded-full bg-white/10" />
               <div>
-                Cache Status: <span className="text-[#5b73ff] capitalize">{(match as any).cacheStatus || 'miss'}</span>
+                Cache Status: <span className="text-[#5b73ff] capitalize">{(match as any).cacheStatus || 'N/A'}</span>
               </div>
             </div>
             

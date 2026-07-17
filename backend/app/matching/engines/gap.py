@@ -9,6 +9,17 @@ from app.embeddings.model import EmbeddingModel
 logger = logging.getLogger(__name__)
 
 class GapEngine(BaseEngine):
+    _embedding_cache = {}
+
+    def _get_embedding(self, text: str, local_model: Any) -> np.ndarray:
+        if text not in self._embedding_cache:
+            self._embedding_cache[text] = local_model.encode(
+                text,
+                normalize_embeddings=True,
+                show_progress_bar=False
+            )
+        return self._embedding_cache[text]
+
     def normalize_skill(self, name: str) -> str:
         cleaned = name.strip().lower()
         return self.config.synonyms.get(cleaned, cleaned)
@@ -60,7 +71,7 @@ class GapEngine(BaseEngine):
                             is_transferable = True
                             break
                     if is_transferable:
-                        break
+                         break
             if is_transferable:
                 continue
 
@@ -68,11 +79,11 @@ class GapEngine(BaseEngine):
             is_semantic = False
             if local_model is not None:
                 try:
-                    req_emb = local_model.encode(js.name, normalize_embeddings=True, show_progress_bar=False)
+                    req_emb = self._get_embedding(js.name, local_model)
                     
                     # Compare to candidate skills
                     for cs in cand_skill_names:
-                        cs_emb = local_model.encode(cs, normalize_embeddings=True, show_progress_bar=False)
+                        cs_emb = self._get_embedding(cs, local_model)
                         sim = float(np.dot(req_emb, cs_emb))
                         if sim > 0.65:
                             partially_met.append(f"{js.name} (Related to {cs})")
@@ -83,7 +94,7 @@ class GapEngine(BaseEngine):
                     if not is_semantic:
                         for proj in candidate.projects:
                             for tech in proj.technologies:
-                                tech_emb = local_model.encode(tech, normalize_embeddings=True, show_progress_bar=False)
+                                tech_emb = self._get_embedding(tech, local_model)
                                 sim = float(np.dot(req_emb, tech_emb))
                                 if sim > 0.65:
                                     partially_met.append(f"{js.name} (Related to project tech {tech})")

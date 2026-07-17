@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>ATLAS Job Contributor</title>
+  <title>ATLAS Career Copilot</title>
   <style>
     :root {
       --bg-gradient: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
@@ -13,24 +13,25 @@
       --text: #f8fafc;
       --text-muted: #94a3b8;
       --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
     }
 
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
     body {
-      width: 320px;
-      margin: 0;
+      width: 360px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background: var(--bg-gradient);
       color: var(--text);
       overflow-x: hidden;
       padding: 16px;
-      box-sizing: border-box;
     }
 
     h3 {
-      margin-top: 0;
       margin-bottom: 4px;
       font-size: 16px;
-      font-weight: 600;
+      font-weight: 700;
       letter-spacing: 0.5px;
       background: linear-gradient(to right, #a5b4fc, #818cf8);
       -webkit-background-clip: text;
@@ -40,7 +41,7 @@
     .subtitle {
       font-size: 11px;
       color: var(--text-muted);
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
 
     .card {
@@ -48,13 +49,11 @@
       border: 1px solid var(--card-border);
       border-radius: 12px;
       padding: 12px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       backdrop-filter: blur(10px);
     }
 
-    .form-group {
-      margin-bottom: 10px;
-    }
+    .form-group { margin-bottom: 10px; }
 
     label {
       display: block;
@@ -74,14 +73,11 @@
       padding: 8px;
       color: var(--text);
       font-size: 12px;
-      box-sizing: border-box;
       outline: none;
       transition: border-color 0.2s;
     }
 
-    input:focus {
-      border-color: var(--accent);
-    }
+    input:focus { border-color: var(--accent); }
 
     button {
       width: 100%;
@@ -93,17 +89,17 @@
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: background 0.2s;
+      transition: background 0.2s, transform 0.1s;
     }
 
-    button:hover {
-      background: var(--accent-hover);
-    }
+    button:hover { background: var(--accent-hover); }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
 
     .stats-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
       margin-top: 8px;
     }
 
@@ -133,34 +129,147 @@
       text-align: center;
       margin-top: 8px;
       min-height: 16px;
+      transition: color 0.2s;
     }
 
-    .status-ok {
-      color: var(--success);
+    .status-ok { color: var(--success); }
+    .status-err { color: var(--danger); }
+
+    /* Page context card */
+    .page-context {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(99, 102, 241, 0.08);
+      border: 1px solid rgba(99, 102, 241, 0.2);
+      border-radius: 8px;
+      margin-bottom: 10px;
     }
 
-    .status-err {
-      color: #ef4444;
+    .page-context .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
     }
+
+    .page-context .dot.active { background: var(--success); animation: pulse 2s infinite; }
+    .page-context .dot.inactive { background: var(--text-muted); }
+
+    .page-context .info {
+      font-size: 11px;
+      color: var(--text);
+      line-height: 1.4;
+      overflow: hidden;
+    }
+
+    .page-context .info .platform {
+      font-weight: 700;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--accent);
+    }
+
+    .page-context .info .job-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text-muted);
+      font-size: 10px;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* Contribution history */
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      font-size: 10px;
+    }
+
+    .history-item:last-child { border-bottom: none; }
+
+    .history-item .title {
+      color: var(--text);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 200px;
+    }
+
+    .history-item .status-badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 600;
+    }
+
+    .history-item .status-badge.queued { background: rgba(245,158,11,0.15); color: #f59e0b; }
+    .history-item .status-badge.processed { background: rgba(16,185,129,0.15); color: #10b981; }
+    .history-item .status-badge.failed { background: rgba(239,68,68,0.15); color: #ef4444; }
+
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .connection-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 4px;
+    }
+
+    .connection-dot.connected { background: var(--success); }
+    .connection-dot.disconnected { background: var(--danger); }
   </style>
 </head>
 <body>
-  <h3>ATLAS Contributor</h3>
-  <div class="subtitle">Contribute active jobs to earn profile credits</div>
+  <h3>ATLAS Career Copilot</h3>
+  <div class="subtitle">Contribute jobs, auto-fill applications, track credits</div>
 
-  <div class="card">
+  <!-- Page Context: what's detected on active tab -->
+  <div class="page-context" id="page-context">
+    <div class="dot inactive" id="page-dot"></div>
+    <div class="info">
+      <div class="platform" id="page-platform">Checking page...</div>
+      <div class="job-title" id="page-job-title"></div>
+    </div>
+  </div>
+
+  <!-- Config Card -->
+  <div class="card" id="config-card">
+    <div class="section-header">
+      <label style="margin:0">Connection</label>
+      <span style="font-size:10px;color:var(--text-muted)" id="connection-status">
+        <span class="connection-dot disconnected" id="conn-dot"></span>Not connected
+      </span>
+    </div>
     <div class="form-group">
       <label for="server-url">ATLAS API URL</label>
       <input type="text" id="server-url" value="http://localhost:8000">
     </div>
     <div class="form-group">
-      <label for="auth-token">Access Token / JWT</label>
-      <input type="password" id="auth-token" placeholder="Paste Clerk JWT or bypass-token">
+      <label for="auth-token">Access Token (Clerk JWT)</label>
+      <input type="password" id="auth-token" placeholder="Paste your Clerk JWT token">
     </div>
-    <button id="save-btn">Save Configurations</button>
+    <button id="save-btn">Save & Test Connection</button>
     <div id="status-msg"></div>
   </div>
 
+  <!-- Stats Card -->
   <div class="card">
     <label>Your Contribution Stats</label>
     <div class="stats-row">
@@ -169,12 +278,23 @@
         <div class="stat-label">Total Sent</div>
       </div>
       <div class="stat-box">
+        <div class="stat-val" id="stat-processed">0</div>
+        <div class="stat-label">Processed</div>
+      </div>
+      <div class="stat-box">
         <div class="stat-val" id="stat-credits">0</div>
-        <div class="stat-label">Credits Earned</div>
+        <div class="stat-label">Credits</div>
       </div>
     </div>
   </div>
 
+  <!-- Recent contributions -->
+  <div class="card" id="history-card" style="display:none">
+    <label>Recent Contributions</label>
+    <div id="history-list"></div>
+  </div>
+
+  <!-- Assisted Fill Card -->
   <div class="card">
     <label>Assisted Application Fill</label>
     <div class="subtitle" style="margin-bottom:10px;font-size:10px;color:#94a3b8">
@@ -184,7 +304,6 @@
       Auto-Fill Application
     </button>
   </div>
-
 
   <script src="popup.js"></script>
 </body>

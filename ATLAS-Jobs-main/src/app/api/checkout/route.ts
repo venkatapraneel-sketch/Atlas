@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 
 // Initialize Stripe with the secret key from environment variables
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "");
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "sk_test_placeholder");
 
 // Plan details configuration for automatic creation on Stripe
 const PLAN_CONFIGS: Record<string, { name: string; monthlyAmount: number; annualAmount: number }> = {
@@ -20,6 +20,9 @@ const PLAN_CONFIGS: Record<string, { name: string; monthlyAmount: number; annual
 
 export async function POST(req: NextRequest) {
   try {
+    if (!process.env.STRIPE_SECRET_KEY && process.env.NODE_ENV === "production") {
+      throw new Error("STRIPE_SECRET_KEY is not set — refusing to substitute a placeholder for a value this significant.");
+    }
     const { planId, billing } = await req.json();
 
     if (!planId || !billing) {

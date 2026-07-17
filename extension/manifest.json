@@ -5,15 +5,19 @@
   "description": "Contribute job listings to ATLAS and auto-fill applications with your tailored resume.",
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "alarms",
+    "tabs"
   ],
   "host_permissions": [
     "http://localhost:8000/*",
     "https://*.linkedin.com/*",
     "https://*.greenhouse.io/*",
     "https://*.workday.com/*",
+    "https://*.myworkdayjobs.com/*",
     "https://*.ashbyhq.com/*",
-    "https://*.lever.co/*"
+    "https://*.lever.co/*",
+    "https://*.smartrecruiters.com/*"
   ],
   "action": {
     "default_popup": "popup.html",
@@ -32,10 +36,12 @@
         "https://*.linkedin.com/*",
         "https://*.greenhouse.io/*",
         "https://*.myworkdayjobs.com/*",
+        "https://*.workday.com/*",
         "https://*.ashbyhq.com/*",
-        "https://*.lever.co/*"
+        "https://*.lever.co/*",
+        "https://*.smartrecruiters.com/*"
       ],
-      "js": ["content_script.js", "assisted_fill.js"],
+      "js": ["content_script.js", "assisted_fill.js", "match_ring.js"],
       "css": ["styles.css"],
       "run_at": "document_end",
       "all_frames": true

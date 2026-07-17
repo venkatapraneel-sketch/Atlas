@@ -3,22 +3,38 @@
 import { useRef, useState, useEffect } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { Bookmark, ExternalLink, ChevronDown, ChevronUp, Calendar, MapPin, DollarSign, Sparkles, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
+import { Bookmark, ExternalLink, ChevronDown, ChevronUp, Calendar, MapPin, DollarSign, Sparkles, Loader2, AlertCircle, CheckCircle, Zap } from 'lucide-react'
 import { LocationBadge, ATSBadge } from '@/components/ui/Badges'
 import { MatchScoreRing } from './FitAnalysisModal'
 import FitAnalysisModal from './FitAnalysisModal'
 import { MatchQualityIndicators } from './MatchQualityIndicators'
 import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCaveat'
 import { JobMatch } from '@/types/match'
-import { useQuery, useMutation } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@clerk/nextjs'
-import { api } from '../../../convex/_generated/api'
+import { useQuery, useMutation, api } from '@/lib/supabase-client'
 import { fetchWithAuth } from '@/lib/api/client'
+import { trackApplication } from '@/lib/api/applications'
+
+function stripHtml(html: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<\/(p|div|li|h[1-6]|tr|br\s*\/?)>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\\n/g, '\n')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function formatJobDescription(description: string): { summary: string; bullets: string[] } {
   if (!description) return { summary: '', bullets: [] };
   
-  let cleaned = description.replace(/\\n/g, '\n').trim();
+  const cleaned = stripHtml(description);
 
   // Split by typical bullet list indicators
   const lines = cleaned.split(/\n+|\*|•|–|—/).map(l => l.trim()).filter(Boolean);
@@ -110,6 +126,35 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
   const [editedBullets, setEditedBullets] = useState<Record<number, string>>({})
   const [appliedStatus, setAppliedStatus] = useState<Record<number, 'idle' | 'saving' | 'saved'>>({})
 
+  // Apply with ATLAS states
+  const [applyTracking, setApplyTracking] = useState<'idle' | 'tracking' | 'tracked'>('idle')
+
+  const handleApplyWithAtlas = async () => {
+    setApplyTracking('tracking')
+    try {
+      const token = await getToken()
+      // Track the application
+      await trackApplication(token, {
+        jobId: job._id,
+        jobTitle: job.title,
+        companyName: job.company,
+        jobUrl: job.url,
+        status: 'opened',
+        atsPlatform: job.atsPlatform || 'unknown',
+        appliedVia: 'dashboard'
+      })
+      setApplyTracking('tracked')
+      // Open ATS page (extension will auto-fill if installed)
+      window.open(job.url, '_blank', 'noopener,noreferrer')
+      setTimeout(() => setApplyTracking('idle'), 3000)
+    } catch (e) {
+      console.error('Apply tracking failed:', e)
+      setApplyTracking('idle')
+      // Still open the page even if tracking fails
+      window.open(job.url, '_blank', 'noopener,noreferrer')
+    }
+  }
+
   const runAtsCheck = async () => {
     if (!resumeId) {
       setAtsError('No active profile found. Please upload a resume first.')
@@ -177,6 +222,12 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
       }
     }
     
+    if (!found) {
+      setAtsError("Could not locate the original bullet point in your profile to update.")
+      setAppliedStatus(prev => ({ ...prev, [idx]: 'idle' }))
+      return
+    }
+
     try {
       await updateDraft({
         profileId: activeProfile._id,
@@ -310,12 +361,11 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
     >
       {/* ATS Match Score Hover Badge */}
       {localMatch && (
-        <div 
-          className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-95 group-hover:scale-100 bg-[#00c781]/15 text-[#00c781] px-2.5 py-1.5 rounded-xl border border-[#00c781]/30 flex items-center gap-1 shadow-lg backdrop-blur-md z-10 font-mono text-[10px] font-extrabold"
+        <div
+          className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-95 group-hover:scale-100 z-10"
           style={{ transform: 'translateZ(20px)' }}
         >
-          <Sparkles className="w-3 h-3 text-[#00c781] animate-pulse" />
-          <span>ATS Score: {Math.round(localMatch.matchScore * 0.95)}%</span>
+          <MatchScoreRing score={localMatch.matchScore} size={48} animate={true} />
         </div>
       )}
 
@@ -439,23 +489,45 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
               <p className={`text-xs mt-3.5 line-clamp-2 leading-relaxed ${
                 theme === 'light' ? 'text-slate-500' : 'text-white/45'
               }`}>
-                {job.description}
+                {stripHtml(job.description)}
               </p>
             )}
 
             {/* Main Action Links */}
             <div className={`flex items-center gap-3 pt-1 border-t mt-4 ${theme === 'light' ? 'border-slate-100' : 'border-white/[0.04]'}`}>
+              <button
+                onClick={handleApplyWithAtlas}
+                disabled={applyTracking === 'tracking'}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white transition-all hover:opacity-90 active:scale-[0.97] disabled:opacity-60"
+                style={{
+                  background: applyTracking === 'tracked'
+                    ? '#10b981'
+                    : 'linear-gradient(135deg, #5b73ff, #8b5cf6)',
+                  boxShadow: applyTracking === 'tracked'
+                    ? '0 0 16px rgba(16,185,129,0.25)'
+                    : '0 0 16px rgba(91,115,255,0.25)',
+                }}
+              >
+                {applyTracking === 'tracking' ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Tracking...</>
+                ) : applyTracking === 'tracked' ? (
+                  <><CheckCircle className="w-3.5 h-3.5" /> Tracked + Opened</>
+                ) : (
+                  <><Zap className="w-3.5 h-3.5" /> Apply with ATLAS</>
+                )}
+              </button>
+
               <a
                 href={job.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white transition-all hover:opacity-90 active:scale-[0.97]"
-                style={{
-                  background: '#5b73ff',
-                  boxShadow: '0 0 16px rgba(91,115,255,0.25)',
-                }}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
+                  theme === 'light'
+                    ? 'border-slate-200 text-slate-500 bg-white hover:text-slate-700 hover:bg-slate-50'
+                    : 'border-white/[0.07] text-white/35 hover:text-white/60 hover:border-white/15 bg-white/[0.01]'
+                }`}
               >
-                Apply Direct
+                Direct
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
 
@@ -792,34 +864,31 @@ export function JobCard({ job, index, onSave, saved, savedJobIds = [], match: in
               <div className="text-[9px] text-white/40 font-mono uppercase">Overall Match</div>
               <div className="text-lg font-bold font-mono text-[#5b73ff]">{localMatch.matchScore}%</div>
             </div>
-            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
-              <div className="text-[9px] text-white/40 font-mono uppercase">ATS Match</div>
-              <div className="text-lg font-bold font-mono text-[#00c781]">
-                {Math.round(localMatch.matchScore * 0.95)}%
-              </div>
+            <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl flex items-center justify-center">
+              <MatchScoreRing score={localMatch.matchScore} size={56} animate={true} />
             </div>
             <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
               <div className="text-[9px] text-white/40 font-mono uppercase">Skills Match</div>
               <div className="text-sm font-bold font-mono text-white">
-                {localMatch.breakdown?.Skills ?? 80}%
+                {localMatch.breakdown?.Skills != null ? `${Math.round(localMatch.breakdown.Skills)}%` : 'N/A'}
               </div>
             </div>
             <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
               <div className="text-[9px] text-white/40 font-mono uppercase">Exp Match</div>
               <div className="text-sm font-bold font-mono text-white">
-                {localMatch.breakdown?.Experience ?? 75}%
+                {localMatch.breakdown?.Experience != null ? `${Math.round(localMatch.breakdown.Experience)}%` : 'N/A'}
               </div>
             </div>
             <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
               <div className="text-[9px] text-white/40 font-mono uppercase">Edu Match</div>
               <div className="text-sm font-bold font-mono text-white">
-                {localMatch.breakdown?.Education ?? 90}%
+                {localMatch.breakdown?.Education != null ? `${Math.round(localMatch.breakdown.Education)}%` : 'N/A'}
               </div>
             </div>
             <div className="bg-white/[0.02] border border-white/[0.04] p-2.5 rounded-xl">
               <div className="text-[9px] text-white/40 font-mono uppercase">Project Match</div>
               <div className="text-sm font-bold font-mono text-white">
-                {localMatch.breakdown?.Projects ?? 85}%
+                {localMatch.breakdown?.Projects != null ? `${Math.round(localMatch.breakdown.Projects)}%` : 'N/A'}
               </div>
             </div>
           </div>

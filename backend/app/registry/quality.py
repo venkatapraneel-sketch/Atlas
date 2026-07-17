@@ -23,7 +23,8 @@ def compute_quality_score(
     breakdown["careersPagePresence"] = careers_score
 
     # 2. ATS Confidence (0-20 pts)
-    ats_conf = company_metrics.get("ats_confidence", 1.0)
+    ats_conf = company_metrics.get("ats_confidence")
+    ats_conf = 1.0 if ats_conf is None else ats_conf
     ats_score = round(ats_conf * 20.0, 2)
     breakdown["atsConfidenceScore"] = ats_score
 

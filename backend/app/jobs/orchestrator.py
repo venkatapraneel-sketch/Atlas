@@ -199,7 +199,7 @@ class IngestionOrchestrator:
                     "terms": normalized.get("terms", []),
                     "ats_platform": normalized.get("atsPlatform"),
                     "ats_slug": normalized.get("atsSlug"),
-                    "ats_confidence": normalized.get("atsConfidence", 1.0),
+                    "ats_confidence": normalized.get("atsConfidence") if normalized.get("atsConfidence") is not None else 1.0,
                     "date_posted": normalized.get("datePosted", int(time.time())),
                     "remote_status": normalized.get("remoteStatus"),
                     "experience_level": normalized.get("experienceLevel"),

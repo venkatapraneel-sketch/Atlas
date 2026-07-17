@@ -129,9 +129,21 @@ class AdzunaConnector(ATSConnector):
         quota_tracker: Optional[Any] = None,
     ):
         import os
+        environment = os.getenv("ENVIRONMENT", "production").strip().lower()
         self.connector_id = "adzuna"
-        self.app_id = app_id or os.environ.get("ADZUNA_APP_ID", "mock_id")
-        self.app_key = app_key or os.environ.get("ADZUNA_APP_KEY", "mock_key")
+        self.app_id = app_id or os.environ.get("ADZUNA_APP_ID")
+        self.app_key = app_key or os.environ.get("ADZUNA_APP_KEY")
+        
+        if environment != "development":
+            if not self.app_id:
+                raise ValueError("ADZUNA_APP_ID is not set — refusing to substitute a placeholder for a required API credential.")
+            if not self.app_key:
+                raise ValueError("ADZUNA_APP_KEY is not set — refusing to substitute a placeholder for a required API credential.")
+        else:
+            if not self.app_id:
+                self.app_id = "mock_id"
+            if not self.app_key:
+                self.app_key = "mock_key"
         self.quota_tracker = quota_tracker or SimpleQuotaTracker(self.rate_limit_per_day)
 
     async def discover_companies(self) -> List[Dict[str, Any]]:
