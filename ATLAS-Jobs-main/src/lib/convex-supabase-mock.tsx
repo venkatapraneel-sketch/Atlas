@@ -1441,3 +1441,22 @@ export function ConvexProviderWithClerk({ children, client, useAuth: useAuthHook
     </ClerkUserContext.Provider>
   );
 }
+
+export const api = {
+  users: {
+    syncClerkUser: "users:syncClerkUser"
+  },
+  profiles: {
+    getVerified: "profiles:getVerified",
+    createDraft: "profiles:createDraft"
+  },
+  career: {
+    updateOnboardingProfile: "career:updateOnboardingProfile",
+    setActiveResumeVersion: "career:setActiveResumeVersion",
+    deleteResumeVersion: "career:deleteResumeVersion",
+    deleteCoverLetter: "career:deleteCoverLetter",
+    dismissOpportunity: "career:dismissOpportunity",
+    updateRecommendationStatus: "career:updateRecommendationStatus",
+    markOpportunitySeen: "career:markOpportunitySeen"
+  }
+};

@@ -7,8 +7,7 @@ import FloatingDockDemo from '@/components/floating-dock-demo'
 import ThemeToggle from '@/components/ui/ThemeToggle'
 import GlassSurface from '@/components/ui/GlassSurface'
 import { UserButton, useUser } from "@/components/auth/custom-auth"
-import { useMutation } from '@/lib/convex-supabase-mock'
-import { api } from '../../../convex/_generated/api'
+import { useMutation, api } from '@/lib/convex-supabase-mock'
 import { useEffect, useState, useRef } from 'react'
 import gsap from 'gsap'
 
