@@ -2,6 +2,7 @@ import logging
 import httpx
 import time
 import os
+import json
 from fastapi import APIRouter, Depends, HTTPException, Security
 from pydantic import BaseModel
 from typing import Optional, Any
@@ -323,18 +324,19 @@ async def process_resume(req: ProcessRequest, payload: dict = Depends(verify_tok
                 "resume_id": req.resumeId,
                 "summary": convex_profile.get("summary") or "",
                 "experience_years": convex_profile.get("experienceYears") or 0.0,
-                "skills": convex_profile.get("skills") or [],
-                "education": convex_profile.get("education") or [],
-                "projects": convex_profile.get("projects") or [],
-                "leadership": convex_profile.get("leadership") or [],
-                "certifications": convex_profile.get("certifications") or [],
+                "skills": json.dumps(convex_profile.get("skills") or []),
+                "education": json.dumps(convex_profile.get("education") or []),
+                "projects": json.dumps(convex_profile.get("projects") or []),
+                "leadership": json.dumps(convex_profile.get("leadership") or []),
+                "certifications": json.dumps(convex_profile.get("certifications") or []),
                 "github_url": convex_profile.get("githubUrl"),
                 "linkedin_url": convex_profile.get("linkedinUrl"),
                 "portfolio_url": convex_profile.get("portfolioUrl"),
                 "leetcode_url": convex_profile.get("leetcodeUrl"),
-                "other_links": convex_profile.get("otherLinks") or [],
+                "other_links": json.dumps(convex_profile.get("otherLinks") or []),
                 "status": "draft",
-                "metadata": convex_profile.get("metadata") or {},
+                "metadata": json.dumps(convex_profile.get("metadata") or {}),
+                "raw_text": markdown_text,
                 "created_at": now_ms,
                 "creation_time": now_ms
             }
@@ -449,14 +451,15 @@ async def manual_bypass(req: BypassRequest, payload: dict = Depends(verify_token
             "resume_id": req.resumeId,
             "summary": "",
             "experience_years": 0.0,
-            "skills": [],
-            "education": [],
-            "projects": [],
-            "leadership": [],
-            "certifications": [],
-            "other_links": [],
+            "skills": json.dumps([]),
+            "education": json.dumps([]),
+            "projects": json.dumps([]),
+            "leadership": json.dumps([]),
+            "certifications": json.dumps([]),
+            "other_links": json.dumps([]),
             "status": "draft",
-            "metadata": empty_profile["metadata"],
+            "metadata": json.dumps(empty_profile["metadata"]),
+            "raw_text": "",
             "created_at": now_ms,
             "creation_time": now_ms
         }

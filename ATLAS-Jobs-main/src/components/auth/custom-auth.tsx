@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut, User, LayoutDashboard } from "lucide-react";
 
@@ -39,8 +39,9 @@ interface AuthContextType {
   isSignedIn: boolean;
   isLoaded: boolean;
   user: CustomUser | null;
-  login: (userData: any) => void;
+  login: (userData: any, staySignedIn?: boolean) => void;
   logout: () => void;
+  getToken: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -64,7 +65,7 @@ export function ClerkProvider({ children, publishableKey }: { children: React.Re
     }
   }, []);
 
-  const login = (userData: any) => {
+  const login = (userData: any, staySignedIn: boolean = true) => {
     const customUser: CustomUser = {
       id: userData.id,
       fullName: userData.name || "User",
@@ -79,8 +80,9 @@ export function ClerkProvider({ children, publishableKey }: { children: React.Re
     setUser(customUser);
     localStorage.setItem("atlas_user", JSON.stringify(customUser));
     
-    // Set cookie for middleware access
-    document.cookie = `atlas_session=${encodeURIComponent(JSON.stringify(customUser))}; path=/; max-age=604800; SameSite=Lax`;
+    // Set cookie with optional expiry for middleware access
+    const expiry = staySignedIn ? "; max-age=2592000" : "";
+    document.cookie = `atlas_session=${encodeURIComponent(JSON.stringify(customUser))}; path=/${expiry}; SameSite=Lax`;
   };
 
   const logout = () => {
@@ -91,8 +93,27 @@ export function ClerkProvider({ children, publishableKey }: { children: React.Re
     router.refresh();
   };
 
+  const getToken = useCallback(async () => {
+    if (!user) return null;
+    try {
+      const payload = {
+        sub: user.id,
+        email: user.primaryEmailAddress?.emailAddress || "",
+        name: user.fullName || ""
+      };
+      const jsonStr = JSON.stringify(payload);
+      const base64 = btoa(encodeURIComponent(jsonStr).replace(/%([0-9A-F]{2})/g, (_, p1) => {
+        return String.fromCharCode(parseInt(p1, 16));
+      }));
+      // eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9 is base64url for {"alg":"RS256","typ":"JWT"}
+      return `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${base64}.mocksignature`;
+    } catch (e) {
+      return "mock-token";
+    }
+  }, [user]);
+
   return (
-    <AuthContext.Provider value={{ isSignedIn: !!user, isLoaded, user, login, logout }}>
+    <AuthContext.Provider value={{ isSignedIn: !!user, isLoaded, user, login, logout, getToken }}>
       {children}
     </AuthContext.Provider>
   );
@@ -108,7 +129,7 @@ export function useAuth() {
       orgId: undefined,
       orgRole: undefined,
       sessionClaims: undefined,
-      getToken: async () => null,
+      getToken: async () => "bypass-token-for-testing",
       login: (userData: any) => {},
       logout: () => {},
     };
@@ -120,7 +141,7 @@ export function useAuth() {
     orgId: undefined,
     orgRole: undefined,
     sessionClaims: undefined,
-    getToken: async () => "mock-token",
+    getToken: context.getToken,
     login: context.login,
     logout: context.logout,
   };

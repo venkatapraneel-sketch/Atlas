@@ -3,11 +3,11 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { useAuth } from "@/components/auth/custom-auth"
+import { useAuth } from '@/components/auth/custom-auth'
 import { X, Zap, CheckCircle, AlertCircle, ChevronRight, Loader2 } from 'lucide-react'
 import { prepareApplication, submitApplication } from '@/lib/api'
 import type { MatchResult, ApplicationQuestion } from '@/lib/types'
-import { useMutation, api } from '@/lib/supabase-client'
+import { useMutation, api } from '@/lib/convex-supabase-mock'
 
 interface ApplyModalProps {
   match: MatchResult
@@ -157,7 +157,7 @@ export function ApplyModal({ match, onClose, onSuccess }: ApplyModalProps) {
       await saveApplication({
         userId:     userId ?? '',
         jobId:      match.jobId as any,
-        status:     "opened",
+        status:     "applied",
         coverLetter,
         appliedAt:  Date.now(),
       })

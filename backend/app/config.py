@@ -4,6 +4,7 @@ from pydantic import model_validator
 
 class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
+    ENVIRONMENT: str = "production"
     CLERK_JWKS_URL: str = "https://clerk.yourdomain.com/.well-known/jwks.json"
     CLERK_ISSUER: Optional[str] = None
     CLERK_JWT_ISSUER: Optional[str] = None
@@ -33,8 +34,7 @@ class Settings(BaseSettings):
             self.CLERK_ISSUER = "https://clerk.yourdomain.com"
             self.CLERK_JWT_ISSUER = "https://clerk.yourdomain.com"
 
-        import os
-        environment = os.getenv("ENVIRONMENT", "production").strip().lower()
+        environment = self.ENVIRONMENT.strip().lower()
         if environment != "development" and not self.CONVEX_DEPLOY_KEY:
             raise ValueError(
                 "CONVEX_DEPLOY_KEY is not set. Refusing to fall back to a "

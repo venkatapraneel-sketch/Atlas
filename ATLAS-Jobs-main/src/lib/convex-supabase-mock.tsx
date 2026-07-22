@@ -1,8 +1,6 @@
 'use client';
 
 import React, { ReactNode, createContext, useContext, useState, useEffect } from 'react';
-import { SEED_COMPANIES, buildSeedIntelligence } from './company-seed-data';
-
 
 // Proxy all Supabase requests through our server-side API endpoint to prevent secret key leakage and browser blockages.
 const SUPABASE_URL = "/api/supabase";
@@ -39,14 +37,14 @@ async function getInternalUserId(clerkId: string | null): Promise<string | null>
   return null;
 }
 
-const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL || "http://127.0.0.1:3210";
-
-let isConvexDevServerOffline = true;
+const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL || "";
 
 async function callConvexDevServer(type: 'query' | 'mutation', path: string, args: any) {
-  if (isConvexDevServerOffline) {
+  // If no external Convex URL is configured, return null immediately to bypass port 3210 and prevent ERR_CONNECTION_REFUSED console noise
+  if (!CONVEX_URL || CONVEX_URL.includes("3210")) {
     return null;
   }
+
   try {
     const res = await fetch(`${CONVEX_URL}/api/${type}`, {
       method: 'POST',
@@ -59,19 +57,11 @@ async function callConvexDevServer(type: 'query' | 'mutation', path: string, arg
         format: 'json'
       })
     });
-    if (!res.ok) {
-      console.warn(`Convex HTTP ${type} failed for ${path}:`, await res.text());
-      return null;
-    }
+    if (!res.ok) return null;
     const data = await res.json();
-    if (data.status === 'error') {
-      console.warn(`Convex HTTP ${type} returned error for ${path}:`, data.errorMessage);
-      return null;
-    }
+    if (data.status === 'error') return null;
     return data.value;
   } catch (err) {
-    isConvexDevServerOffline = true;
-    console.warn(`Convex Dev Server is offline (${CONVEX_URL}). Falling back to Supabase mock for all subsequent operations.`);
     return null;
   }
 }
@@ -96,48 +86,6 @@ async function fetchLocalExtensions(cid?: string) {
   }
 }
 
-function getCreativeDescription(name: string, industry: string, desc: string | null): string {
-  const cleanName = name.trim().toLowerCase();
-  
-  if (cleanName.includes('spacex')) {
-    return "SpaceX is an aerospace pioneer developing reusable orbital rockets (Falcon 9, Starship) and satellite internet (Starlink) to enable multi-planetary life.";
-  }
-  if (cleanName.includes('databricks')) {
-    return "Databricks is the data intelligence platform pioneer, unified under the lakehouse architecture and driving open-source AI, Apache Spark, and Delta Lake.";
-  }
-  if (cleanName.includes('elastic')) {
-    return "Elastic is the search analytics leader, creator of the Elastic Search platform, Kibana, and enterprise search, observability, and security solutions.";
-  }
-  if (cleanName.includes('microsoft')) {
-    return "Microsoft is a global technology leader developing enterprise cloud services (Azure), professional networks (LinkedIn), and generative AI innovations.";
-  }
-  if (cleanName.includes('google')) {
-    return "Google is a world leader in search engineering, digital ads, mobile platforms (Android), and state-of-the-art AI infrastructure (Gemini, GCP).";
-  }
-  if (cleanName.includes('amazon')) {
-    return "Amazon is a global ecommerce leader and cloud computing pioneer (AWS), managing global logistics networks and enterprise cloud solutions.";
-  }
-  if (cleanName.includes('meta')) {
-    return "Meta is a social technology company building global connection systems, open-source LLMs (Llama), and advanced virtual/augmented reality platforms.";
-  }
-  if (cleanName.includes('apple')) {
-    return "Apple is a premium hardware and software innovator, developing custom Silicon (M-series), personal electronics (iPhone, Mac), and ecosystem services.";
-  }
-  if (cleanName.includes('netflix')) {
-    return "Netflix is the world's leading streaming entertainment service, pioneering cloud streaming engineering, high-throughput delivery, and personalization systems.";
-  }
-  if (cleanName.includes('uber')) {
-    return "Uber is a global mobility and logistics platform, pioneering real-time dispatch matching, mapping, and food delivery systems.";
-  }
-
-  if (!desc || desc.includes("leading organization in the technology sector")) {
-    const ind = industry || "technology";
-    return `${name} is an innovative organization pioneering solutions and high-scale engineering systems within the ${ind.toLowerCase()} sector.`;
-  }
-  
-  return desc;
-}
-
 function mapIntelligence(c: any, intel: any, ext: any) {
   const baseIntel = intel ? {
     canonicalName: intel.canonical_name || c.canonical_name || c.display_name,
@@ -155,7 +103,7 @@ function mapIntelligence(c: any, intel: any, ext: any) {
     stockTicker: intel.stock_ticker || c.stock_ticker,
     fundingStage: intel.funding_stage || c.funding_stage,
     parentCompany: intel.parent_company || c.parent_company,
-    description: getCreativeDescription(intel.canonical_name || c.canonical_name || c.display_name || "Unknown Company", intel.industry || c.industry || "Technology", intel.description || c.description),
+    description: intel.description || c.description,
     productsServices: intel.products_services || [],
     businessDomains: intel.business_domains || [],
     hiringActivity: intel.hiring_activity || 'medium',
@@ -259,7 +207,7 @@ function mapIntelligence(c: any, intel: any, ext: any) {
     stockTicker: null,
     fundingStage: null,
     parentCompany: null,
-    description: getCreativeDescription(c.display_name || c.canonical_name || "Unknown Company", c.industry || "Technology", c.description),
+    description: c.description || `${c.display_name || c.canonical_name} is a leading organization in the ${c.industry || 'technology'} sector.`,
     productsServices: [],
     businessDomains: [],
     hiringActivity: c.active_jobs_count > 0 ? "high" : "medium",
@@ -463,34 +411,43 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       const profile = await callConvexDevServer("query", path, args);
       if (profile) return profile;
 
-      if (!clerkId) return null;
-      const internalId = await getInternalUserId(clerkId);
-      if (!internalId) return null;
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?user_id=eq.${internalId}&limit=1`, { headers });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (!data.length) return null;
-      const p = data[0];
-      return {
-        _id: p.id,
-        userId: p.user_id,
-        resumeId: p.resume_id,
-        summary: p.summary,
-        experienceYears: p.experience_years,
-        skills: typeof p.skills === 'string' ? JSON.parse(p.skills) : p.skills,
-        education: typeof p.education === 'string' ? JSON.parse(p.education) : p.education,
-        projects: typeof p.projects === 'string' ? JSON.parse(p.projects) : p.projects,
-        leadership: typeof p.leadership === 'string' ? JSON.parse(p.leadership) : p.leadership,
-        certifications: typeof p.certifications === 'string' ? JSON.parse(p.certifications) : p.certifications,
-        githubUrl: p.github_url,
-        linkedinUrl: p.linkedin_url,
-        portfolioUrl: p.portfolio_url,
-        leetcodeUrl: p.leetcode_url,
-        otherLinks: typeof p.other_links === 'string' ? JSON.parse(p.other_links) : p.other_links,
-        status: p.status,
-        metadata: typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata,
-        createdAt: p.created_at
-      };
+      if (!clerkId && !args?.clerkId) return null;
+      try {
+        const targetClerkId = args?.clerkId || clerkId;
+        const internalId = await getInternalUserId(targetClerkId);
+        if (!internalId) return null;
+
+        const isVerifiedOnly = path.includes("profiles:getVerified");
+        const statusFilter = isVerifiedOnly ? "&status=eq.verified" : "";
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?user_id=eq.${internalId}${statusFilter}&order=created_at.desc&limit=1`, { headers });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.length) return null;
+        const p = data[0];
+        return {
+          _id: p.id,
+          userId: p.user_id,
+          resumeId: p.resume_id,
+          summary: p.summary || "",
+          experienceYears: p.experience_years || 0,
+          skills: typeof p.skills === 'string' ? JSON.parse(p.skills) : p.skills || [],
+          education: typeof p.education === 'string' ? JSON.parse(p.education) : p.education || [],
+          projects: typeof p.projects === 'string' ? JSON.parse(p.projects) : p.projects || [],
+          leadership: typeof p.leadership === 'string' ? JSON.parse(p.leadership) : p.leadership || [],
+          certifications: typeof p.certifications === 'string' ? JSON.parse(p.certifications) : p.certifications || [],
+          githubUrl: p.github_url || undefined,
+          linkedinUrl: p.linkedin_url || undefined,
+          portfolioUrl: p.portfolio_url || undefined,
+          leetcodeUrl: p.leetcode_url || undefined,
+          otherLinks: typeof p.other_links === 'string' ? JSON.parse(p.other_links) : p.other_links || [],
+          status: p.status,
+          metadata: typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata,
+          createdAt: p.created_at
+        };
+      } catch (err) {
+        console.warn("Failed to fetch profile in executeSupabaseQuery:", err);
+        return null;
+      }
     }
 
     // 4. Applications Tracker
@@ -520,39 +477,11 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       const cid = args?.companyId;
       if (!cid) return null;
 
-      // ── Seed company fast-path ──────────────────────────────
-      if (cid.startsWith('seed-')) {
-        const seedEntry = SEED_COMPANIES.find(s => s.id === cid);
-        if (!seedEntry) return null;
-
-        const intelligence = buildSeedIntelligence(seedEntry);
-
-        return {
-          company: {
-            _id: seedEntry.id,
-            name: seedEntry.display_name,
-            logoUrl: seedEntry.logo_url,
-            industry: seedEntry.industry,
-            description: seedEntry.description,
-            atsPlatform: seedEntry.ats_platform,
-            atsSlug: null,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          },
-          intelligence,
-          openJobs: [],
-          candidateInsights: undefined,
-          applicationHistory: undefined,
-        };
-      }
-      // ── End seed fast-path ──────────────────────────────────
-
       const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?id=eq.${cid}&limit=1`, { headers });
       if (!res.ok) return null;
       const data = await res.json();
       const companyRegistry = data[0] || null;
       if (!companyRegistry) return null;
-
 
       const ext = await fetchLocalExtensions(cid);
 
@@ -574,7 +503,7 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
 
       const mappedIntel = mapIntelligence(companyRegistry, intelRecord, ext);
 
-      const jobsRes = await fetch(`${SUPABASE_URL}/rest/v1/jobs?company=ilike.${companyRegistry.display_name || companyRegistry.canonical_name}&active=eq.true&limit=2000`, { headers });
+      const jobsRes = await fetch(`${SUPABASE_URL}/rest/v1/jobs?company=eq.${companyRegistry.display_name || companyRegistry.canonical_name}&active=eq.true`, { headers });
       const openJobsList = jobsRes.ok ? await jobsRes.json() : [];
       const openJobs = openJobsList.map((j: any) => ({
         _id: j.id,
@@ -743,98 +672,9 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
     if (path.includes("company_intelligence:search") || path.includes("company_intelligence:listAll")) {
       const isSearch = path.includes("company_intelligence:search");
       
-      // Try to load from Supabase; fall back to seed data if empty or unavailable
-      let companies: any[] = [];
-      try {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?order=active_jobs_count.desc.nullslast&limit=500`, { headers });
-        if (res.ok) {
-          const raw = await res.json();
-          if (Array.isArray(raw)) companies = raw;
-        }
-      } catch (_) {
-        // Network error — fall through to seed data
-      }
-
-      // ── SEED FALLBACK ──────────────────────────────────────
-      // If Supabase returned nothing (table empty, not set up, etc.)
-      // use the built-in company seed dataset so the page is never blank.
-      const usingSeedData = companies.length === 0;
-      if (usingSeedData) {
-        const seedMapped = SEED_COMPANIES.map(s => ({
-          company: {
-            _id: s.id,
-            name: s.display_name,
-            logoUrl: s.logo_url,
-            industry: s.industry,
-            description: s.description,
-          },
-          intelligence: buildSeedIntelligence(s),
-        }));
-
-        // Apply search/filter on seed data identically to Supabase path
-        let filtered = seedMapped;
-
-        if (isSearch) {
-          if (args?.queryText) {
-            const q = args.queryText.toLowerCase();
-            filtered = filtered.filter((item: any) => {
-              return item.company.name.toLowerCase().includes(q) ||
-                (item.intelligence.description || '').toLowerCase().includes(q) ||
-                item.intelligence.aliases.some((a: string) => a.toLowerCase().includes(q));
-            });
-          }
-          if (args?.industry) {
-            const ind = args.industry.toLowerCase();
-            filtered = filtered.filter((item: any) =>
-              (item.intelligence.industry || '').toLowerCase().includes(ind)
-            );
-          }
-          if (args?.location) {
-            const loc = args.location.toLowerCase();
-            filtered = filtered.filter((item: any) =>
-              (item.intelligence.headquarters || '').toLowerCase().includes(loc)
-            );
-          }
-          if (args?.companySize) {
-            filtered = filtered.filter((item: any) => item.intelligence.companySize === args.companySize);
-          }
-          if (args?.publicPrivateStatus) {
-            filtered = filtered.filter((item: any) => item.intelligence.publicPrivateStatus === args.publicPrivateStatus);
-          }
-          if (args?.remoteHiring) {
-            filtered = filtered.filter((item: any) => item.intelligence.remoteHiring === true);
-          }
-          if (args?.internshipHiring) {
-            filtered = filtered.filter((item: any) => item.intelligence.internshipHiring === true);
-          }
-          if (args?.newGradHiring) {
-            filtered = filtered.filter((item: any) => item.intelligence.newGradHiring === true);
-          }
-          if (args?.engineeringHiring) {
-            filtered = filtered.filter((item: any) => (item.intelligence.rolesDistribution?.engineeringRolesCount ?? 0) > 0);
-          }
-          if (args?.technology) {
-            const tech = args.technology.toLowerCase();
-            filtered = filtered.filter((item: any) => {
-              const stack = item.intelligence.technologyStack;
-              if (!stack) return false;
-              return (
-                stack.languages.some((t: string) => t.toLowerCase() === tech) ||
-                stack.frameworks.some((t: string) => t.toLowerCase() === tech) ||
-                stack.cloudPlatforms.some((t: string) => t.toLowerCase() === tech) ||
-                stack.databases.some((t: string) => t.toLowerCase() === tech) ||
-                stack.aiTechnologies.some((t: string) => t.toLowerCase() === tech) ||
-                stack.developerTools.some((t: string) => t.toLowerCase() === tech) ||
-                stack.infrastructureTools.some((t: string) => t.toLowerCase() === tech)
-              );
-            });
-          }
-        }
-
-        return filtered;
-      }
-      // ── END SEED FALLBACK ───────────────────────────────────
-
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/company_registry?limit=100`, { headers });
+      if (!res.ok) return [];
+      const companies = await res.json();
 
       let intelMap: Record<string, any> = {};
       if (companies.length > 0) {
@@ -977,12 +817,9 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       if (args?.employmentType?.length > 0 && !args.employmentType.includes("All")) {
         params.set("employmentType", args.employmentType.join(","));
       }
-      if (args?.disciplines?.length > 0) {
-        params.set("disciplines", args.disciplines.join(","));
-      }
       if (internalUserId) params.set("userId", internalUserId);
 
-      const res = await fetch(`/api/jobs/list?${params.toString()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/jobs/list?${params.toString()}`);
       if (!res.ok) {
         return { page: [], isDone: true, continueCursor: "", totalActiveJobs: 0, totalMatchedJobs: 0, totalCount: 0 };
       }
@@ -1078,6 +915,84 @@ async function executeSupabaseQuery(path: string, args: any, clerkId: string | n
       ];
     }
 
+    if (path.includes("profiles:getDraft")) {
+      const convexResult = await callConvexDevServer("query", "profiles:getDraft", args);
+      if (convexResult) return convexResult;
+
+      const targetClerkId = args?.clerkId || clerkId;
+      if (targetClerkId) {
+        const internalUserId = await getInternalUserId(targetClerkId);
+        if (internalUserId) {
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?user_id=eq.${internalUserId}&order=created_at.desc&limit=1`, { headers });
+          if (res.ok) {
+            const list = await res.json();
+            if (list && list.length > 0) {
+              const p = list[0];
+              return {
+                _id: p.id,
+                userId: p.user_id,
+                resumeId: p.resume_id,
+                summary: p.summary || "",
+                experienceYears: p.experience_years || 0,
+                skills: typeof p.skills === "string" ? JSON.parse(p.skills) : p.skills || [],
+                education: typeof p.education === "string" ? JSON.parse(p.education) : p.education || [],
+                projects: typeof p.projects === "string" ? JSON.parse(p.projects) : p.projects || [],
+                leadership: typeof p.leadership === "string" ? JSON.parse(p.leadership) : p.leadership || [],
+                certifications: typeof p.certifications === "string" ? JSON.parse(p.certifications) : p.certifications || [],
+                githubUrl: p.github_url || undefined,
+                linkedinUrl: p.linkedin_url || undefined,
+                portfolioUrl: p.portfolio_url || undefined,
+                leetcodeUrl: p.leetcode_url || undefined,
+                otherLinks: typeof p.other_links === "string" ? JSON.parse(p.other_links) : p.other_links || [],
+                status: p.status,
+                createdAt: p.created_at
+              };
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    if (path.includes("profiles:getVerified")) {
+      const convexResult = await callConvexDevServer("query", "profiles:getVerified", args);
+      if (convexResult) return convexResult;
+
+      const targetClerkId = args?.clerkId || clerkId;
+      if (targetClerkId) {
+        const internalUserId = await getInternalUserId(targetClerkId);
+        if (internalUserId) {
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?user_id=eq.${internalUserId}&status=eq.verified&order=created_at.desc&limit=1`, { headers });
+          if (res.ok) {
+            const list = await res.json();
+            if (list && list.length > 0) {
+              const p = list[0];
+              return {
+                _id: p.id,
+                userId: p.user_id,
+                resumeId: p.resume_id,
+                summary: p.summary || "",
+                experienceYears: p.experience_years || 0,
+                skills: typeof p.skills === "string" ? JSON.parse(p.skills) : p.skills || [],
+                education: typeof p.education === "string" ? JSON.parse(p.education) : p.education || [],
+                projects: typeof p.projects === "string" ? JSON.parse(p.projects) : p.projects || [],
+                leadership: typeof p.leadership === "string" ? JSON.parse(p.leadership) : p.leadership || [],
+                certifications: typeof p.certifications === "string" ? JSON.parse(p.certifications) : p.certifications || [],
+                githubUrl: p.github_url || undefined,
+                linkedinUrl: p.linkedin_url || undefined,
+                portfolioUrl: p.portfolio_url || undefined,
+                leetcodeUrl: p.leetcode_url || undefined,
+                otherLinks: typeof p.other_links === "string" ? JSON.parse(p.other_links) : p.other_links || [],
+                status: p.status,
+                createdAt: p.created_at
+              };
+            }
+          }
+        }
+      }
+      return null;
+    }
+
     if (path.includes("processingJobs:status")) {
       const statusRes = await callConvexDevServer("query", "processingJobs:status", args);
       if (statusRes) return statusRes;
@@ -1120,7 +1035,7 @@ async function executeSupabaseMutation(path: string, args: any, clerkId: string 
         body: JSON.stringify([userRecord])
       });
       if (!res.ok) {
-        console.error("Failed to sync user to Supabase:", await res.text());
+        console.warn("Failed to sync user to Supabase (will retry):", res.status);
         return null;
       }
       return args.clerkId || clerkId;
@@ -1210,46 +1125,61 @@ async function executeSupabaseMutation(path: string, args: any, clerkId: string 
     }
 
     if (path.includes("profiles:updateDraft")) {
-      return await callConvexDevServer("mutation", "profiles:updateDraft", args);
+      const result = await callConvexDevServer("mutation", "profiles:updateDraft", args);
+
+      const targetClerkId = args?.clerkId || clerkId;
+      if (targetClerkId) {
+        const internalUserId = await getInternalUserId(targetClerkId);
+        if (internalUserId) {
+          const patchData: any = {};
+          if (args.summary !== undefined) patchData.summary = args.summary;
+          if (args.experienceYears !== undefined) patchData.experience_years = Number(args.experienceYears);
+          if (args.skills !== undefined) patchData.skills = typeof args.skills === 'string' ? args.skills : JSON.stringify(args.skills);
+          if (args.education !== undefined) patchData.education = typeof args.education === 'string' ? args.education : JSON.stringify(args.education);
+          if (args.projects !== undefined) patchData.projects = typeof args.projects === 'string' ? args.projects : JSON.stringify(args.projects);
+          if (args.leadership !== undefined) patchData.leadership = typeof args.leadership === 'string' ? args.leadership : JSON.stringify(args.leadership);
+          if (args.certifications !== undefined) patchData.certifications = typeof args.certifications === 'string' ? args.certifications : JSON.stringify(args.certifications);
+          if (args.githubUrl !== undefined) patchData.github_url = args.githubUrl || null;
+          if (args.linkedinUrl !== undefined) patchData.linkedin_url = args.linkedinUrl || null;
+          if (args.portfolioUrl !== undefined) patchData.portfolio_url = args.portfolioUrl || null;
+          if (args.leetcodeUrl !== undefined) patchData.leetcode_url = args.leetcodeUrl || null;
+          if (args.otherLinks !== undefined) patchData.other_links = typeof args.otherLinks === 'string' ? args.otherLinks : JSON.stringify(args.otherLinks);
+          if (args.metadata !== undefined) patchData.metadata = typeof args.metadata === 'string' ? args.metadata : JSON.stringify(args.metadata);
+
+          await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?id=eq.${args.profileId}`, {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify(patchData)
+          });
+        }
+      }
+      return result || true;
     }
 
     if (path.includes("profiles:verify")) {
       const result = await callConvexDevServer("mutation", "profiles:verify", args);
-      
-      const profile = await callConvexDevServer("query", "profiles:getDraft", { clerkId: args.clerkId || clerkId });
-      
-      if (profile) {
-        const internalUserId = await getInternalUserId(args.clerkId || clerkId);
+
+      if (args.profileId) {
+        await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?id=eq.${args.profileId}`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ status: "verified" })
+        });
+      }
+
+      const targetClerkId = args?.clerkId || clerkId;
+      if (targetClerkId) {
+        const internalUserId = await getInternalUserId(targetClerkId);
         if (internalUserId) {
-          const supabaseRecord = {
-            id: profile._id,
-            user_id: internalUserId,
-            resume_id: profile.resumeId,
-            summary: profile.summary,
-            experience_years: profile.experienceYears,
-            skills: typeof profile.skills === 'string' ? profile.skills : JSON.stringify(profile.skills),
-            education: typeof profile.education === 'string' ? profile.education : JSON.stringify(profile.education),
-            projects: typeof profile.projects === 'string' ? profile.projects : JSON.stringify(profile.projects),
-            leadership: typeof profile.leadership === 'string' ? profile.leadership : JSON.stringify(profile.leadership),
-            certifications: typeof profile.certifications === 'string' ? profile.certifications : JSON.stringify(profile.certifications),
-            github_url: profile.githubUrl || null,
-            linkedin_url: profile.linkedinUrl || null,
-            portfolio_url: profile.portfolioUrl || null,
-            leetcode_url: profile.leetcodeUrl || null,
-            other_links: typeof profile.otherLinks === 'string' ? profile.otherLinks : JSON.stringify(profile.otherLinks),
-            status: "verified",
-            metadata: typeof profile.metadata === 'string' ? profile.metadata : JSON.stringify(profile.metadata),
-            created_at: profile.createdAt || Date.now(),
-            creation_time: profile.createdAt || Date.now()
-          };
-          await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles`, {
-            method: "POST",
-            headers: { ...headers, "Prefer": "resolution=merge-duplicates" },
-            body: JSON.stringify([supabaseRecord])
+          await fetch(`${SUPABASE_URL}/rest/v1/candidate_profiles?user_id=eq.${internalUserId}`, {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify({ status: "verified" })
           });
         }
       }
-      return result;
+
+      return result || true;
     }
 
     if (path.includes("profiles:createDraft")) {
@@ -1411,7 +1341,7 @@ export function useMutation(apiPathObj: any) {
   const path = getConvexPath(apiPathObj);
   const clerkId = useContext(ClerkUserContext);
 
-  return async (args?: any) => {
+  return async (args: any) => {
     console.log(`[Mock useMutation] executing: "${path}"`, args);
     return await executeSupabaseMutation(path, args, clerkId);
   };
@@ -1442,21 +1372,9 @@ export function ConvexProviderWithClerk({ children, client, useAuth: useAuthHook
   );
 }
 
-export const api = {
-  users: {
-    syncClerkUser: "users:syncClerkUser"
-  },
-  profiles: {
-    getVerified: "profiles:getVerified",
-    createDraft: "profiles:createDraft"
-  },
-  career: {
-    updateOnboardingProfile: "career:updateOnboardingProfile",
-    setActiveResumeVersion: "career:setActiveResumeVersion",
-    deleteResumeVersion: "career:deleteResumeVersion",
-    deleteCoverLetter: "career:deleteCoverLetter",
-    dismissOpportunity: "career:dismissOpportunity",
-    updateRecommendationStatus: "career:updateRecommendationStatus",
-    markOpportunitySeen: "career:markOpportunitySeen"
-  }
-};
+// Universal Mock API reference for Supabase migration
+export const api: any = new Proxy({}, {
+  get: (_, prop) => new Proxy({}, {
+    get: (__, method) => `${String(prop)}:${String(method)}`
+  })
+});

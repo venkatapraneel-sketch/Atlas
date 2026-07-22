@@ -198,6 +198,19 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
 
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const hoveredIndexRef = useRef<number | null>(null)
+  const [isMobile, setIsMobile] = useState(false)
+
+  useEffect(() => {
+    const checkMobile = () => {
+      setIsMobile(window.innerWidth < 768)
+    }
+    checkMobile()
+    window.addEventListener('resize', checkMobile)
+    return () => window.removeEventListener('resize', checkMobile)
+  }, [])
+
+  // Job rotation counter — cycles through different jobs each time a city activates
+  const jobRotationRef = useRef(0)
 
   const setHovered = (idx: number | null) => {
     setHoveredIndex(idx)
@@ -214,6 +227,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     setActiveIndex(idx)
     activeIndexRef.current = idx
     userInteractedRef.current = Date.now()
+    jobRotationRef.current++
   }
 
   useEffect(() => {
@@ -223,6 +237,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         const nextIdx = (activeIndexRef.current + 1) % locations.length
         setActiveIndex(nextIdx)
         activeIndexRef.current = nextIdx
+        jobRotationRef.current++
       }
     }, 4000)
     return () => clearInterval(cycleInterval)
@@ -279,20 +294,41 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
 
 
 
-  // ── Helper: programmatically create sharp circular texture ──
+  // ── Helper: programmatically create sharp ATLAS logo texture for particles ──
   const createGlowTexture = () => {
     const canvas = document.createElement('canvas')
-    canvas.width = 64
-    canvas.height = 64
+    canvas.width = 128
+    canvas.height = 128
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
-    grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
-    grad.addColorStop(0.7, 'rgba(255, 255, 255, 1)')
-    grad.addColorStop(0.9, 'rgba(255, 255, 255, 0.35)')
+
+    ctx.clearRect(0, 0, 128, 128)
+
+    // Soft ambient glow background for high vibrant intensity
+    const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 58)
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.45)')
+    grad.addColorStop(0.6, 'rgba(255, 255, 255, 0.15)')
     grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
     ctx.fillStyle = grad
-    ctx.fillRect(0, 0, 64, 64)
+    ctx.fillRect(0, 0, 128, 128)
+
+    // Draw bright solid white ATLAS delta logo
+    ctx.save()
+    ctx.translate(14, 14)
+    ctx.fillStyle = '#ffffff'
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.9)'
+    ctx.shadowBlur = 6
+
+    const p1 = new Path2D('M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z')
+    const p2 = new Path2D('M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z')
+    const p3 = new Path2D('M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z')
+
+    ctx.fill(p1)
+    ctx.fill(p2)
+    ctx.fill(p3)
+
+    ctx.restore()
+
     return new THREE.CanvasTexture(canvas)
   }
 
@@ -1299,12 +1335,13 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     geometry.setAttribute('position', new THREE.BufferAttribute(currentPositions.current, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(currentColors.current, 3))
 
-    // Soft circle glow texture
+    // ATLAS logo particle material
     const glowTexture = createGlowTexture()
     const pointsMaterial = new THREE.PointsMaterial({
-      size: 0.046,
+      size: 0.11,
       vertexColors: true,
       transparent: true,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       map: glowTexture || undefined,
@@ -1384,6 +1421,8 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
       canvas.width = internalWidth
       canvas.height = internalHeight
 
+
+
       cobeGlobe = createGlobe(canvas, {
         devicePixelRatio: devicePixelRatio,
         width: internalWidth,
@@ -1398,11 +1437,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         baseColor: [0.4, 0.6509, 1], // sky blue landmasses for visible continents
         markerColor: [1, 1, 1],
         glowColor: [0.2745, 0.5765, 0.898], // glowing blue atmosphere
-        markers: locations.map((loc, idx) => ({
-          location: loc.coords,
-          size: idx === activeIndexRef.current ? 0.095 : 0.04,
-          color: idx === activeIndexRef.current ? [0.0, 0.98, 0.6] : [0.6, 0.7, 0.85] as [number, number, number],
-        })),
+        markers: [],
       } as any)
     }
 
@@ -1530,6 +1565,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         if (tagsWrapperRef.current) {
           tagsWrapperRef.current.style.transform = transformStr
         }
+
       }
 
       // 🌌 Rotate and twinkle three-layer starry nebula background opposite to the globe
@@ -1588,16 +1624,9 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         }
       }
 
-      // Check if active index changed, and update Cobe globe markers
+      // Check if active index changed
       const currentActiveIdx = activeIndexRef.current
-      if (currentActiveIdx !== lastActiveIdx && cobeGlobe) {
-        cobeGlobe.update({
-          markers: locations.map((loc, idx) => ({
-            location: loc.coords,
-            size: idx === currentActiveIdx ? 0.095 : 0.04,
-            color: idx === currentActiveIdx ? [0.0, 0.98, 0.6] : [0.6, 0.7, 0.85] as [number, number, number],
-          }))
-        })
+      if (currentActiveIdx !== lastActiveIdx) {
         lastActiveIdx = currentActiveIdx
       }
 
@@ -1639,13 +1668,13 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         const y2 = y1 * cosT - z1 * sinT
         const z2 = y1 * sinT + z1 * cosT
 
-        const isFacing = z2 > 0.08
+        // Only show dots on the front hemisphere — threshold 0.2 hides edge/back markers cleanly
+        const isFacing = z2 > 0.2
 
         if (isFacing) {
           const w = cobeCanvasRef.current.clientWidth
           const h = cobeCanvasRef.current.clientHeight
           
-          // In the local wrapper coordinates, the center is exactly w/2 and h/2
           const centerX = w / 2
           const centerY = h / 2
           const radius = (w / 2) * 0.94
@@ -1653,19 +1682,20 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
           const pinX = centerX + x2 * radius
           const pinY = centerY - y2 * radius
 
-          // Position the tag slightly centered on the marker pin
           tagEl.style.transform = `translate3d(${pinX}px, ${pinY}px, 0) translate(-50%, -50%)`
 
-          const edgeFade = Math.min(1, (z2 - 0.08) * 5)
+          // Smooth depth-based fade: fully visible at z2=0.6+, fading to 0 at z2=0.2
+          const depthFade = Math.min(1, Math.max(0, (z2 - 0.2) / 0.4))
           const scrollFade = Math.max(0, 1 - currentProgress * 1.5)
-          const opacity = edgeFade * scrollFade
+          const opacity = depthFade * scrollFade
 
           tagEl.style.opacity = `${opacity}`
-          tagEl.style.display = opacity > 0 ? 'block' : 'none'
+          tagEl.style.display = opacity > 0.01 ? 'block' : 'none'
         } else {
           tagEl.style.display = 'none'
         }
       })
+
 
       // Smooth mouse coordinate tracking (increased to 0.2 for fast responsiveness)
       mouse.current.x += (mouse.current.targetX - mouse.current.x) * 0.2
@@ -1826,7 +1856,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
     <div className="fixed inset-0 w-full h-full -z-10 pointer-events-none bg-transparent transition-colors duration-300">
       <canvas
         ref={cobeCanvasRef}
-        className="absolute transition-opacity duration-500"
+        className="absolute transition-all duration-500"
         style={{
           width: '59.4vh',
           height: '59.4vh',
@@ -1834,7 +1864,7 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
           top: '50%',
           transform: 'translateY(-50%)',
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          display: 'block',
+          display: isMobile ? 'none' : 'block',
           pointerEvents: scrollProgress >= 0.67 ? 'none' : 'auto',
           cursor: 'grab',
         }}
@@ -1844,7 +1874,21 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
         className="absolute inset-0 w-full h-full"
       />
       
-      {/* ── Sleek Pinned Tags Local Wrapper ── */}
+      {/* Scoped keyframes for notification pop animation */}
+      <style>{`
+        @keyframes notifPopIn {
+          0%   { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.9); filter: blur(4px); }
+          15%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); filter: blur(0); }
+          80%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); filter: blur(0); }
+          100% { opacity: 0; transform: translateX(-50%) translateY(-10px) scale(0.97); filter: blur(2px); }
+        }
+        @keyframes dotPulse {
+          0%, 100% { box-shadow: 0 0 6px 2px rgba(52,211,153,0.4); }
+          50%      { box-shadow: 0 0 14px 4px rgba(52,211,153,0.7); }
+        }
+      `}</style>
+
+      {/* ── Pinned Tags with Ephemeral Notification Toasts ── */}
       <div
         ref={tagsWrapperRef}
         className="absolute transition-all duration-300 pointer-events-none z-30"
@@ -1854,13 +1898,14 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
           left: 'calc(50vw - 2.5vh)',
           top: '50%',
           opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          display: 'block',
+          display: isMobile ? 'none' : 'block',
           transform: 'translate(-50%, -50%)',
         }}
       >
         {locations.map((loc, idx) => {
           const isActive = idx === activeIndex
           const isHovered = idx === hoveredIndex
+          const currentJob = loc.jobs[jobRotationRef.current % loc.jobs.length]
 
           return (
             <div
@@ -1874,118 +1919,56 @@ export function AICoreCanvas({ scrollProgress }: AICoreCanvasProps) {
               className="absolute pointer-events-auto cursor-pointer select-none"
               style={{ display: 'none', left: 0, top: 0 }}
             >
-              {/* Detailed Popover Card (visible when hovered or active) */}
-              <div 
-                className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-3 bg-neutral-950/90 border border-white/[0.08] backdrop-blur-md rounded-xl p-3.5 shadow-2xl w-[220px] transition-all duration-300 pointer-events-none flex flex-col gap-1.5 text-left z-50 ${
-                  isActive || isHovered
-                    ? 'opacity-100 translate-y-0 scale-100'
-                    : 'opacity-0 translate-y-2 scale-95'
-                }`}
-              >
-                <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                  <span className="text-[10px] font-mono font-bold text-emerald-400 tracking-wider uppercase">
-                    {loc.name}
-                  </span>
-                  <span className="text-[8px] font-mono text-white/35">
-                    {loc.country}
-                  </span>
+              {/* ── Ephemeral Notification Toast ── */}
+              {isActive && (
+                <div
+                  key={`notif-${activeIndex}-${jobRotationRef.current}`}
+                  className="absolute left-1/2 pointer-events-none z-50"
+                  style={{
+                    bottom: 'calc(100% + 14px)',
+                    animation: 'notifPopIn 3.8s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                    willChange: 'transform, opacity, filter',
+                  }}
+                >
+                  {/* Connecting line from toast to dot */}
+                  <div className="absolute left-1/2 -translate-x-1/2 top-full w-px h-3" style={{ background: 'linear-gradient(to bottom, rgba(52,211,153,0.5), transparent)' }} />
+                  
+                  <div className="whitespace-nowrap flex items-center gap-2.5 bg-[#0a0a0a]/85 backdrop-blur-2xl rounded-lg px-3.5 py-2 border border-emerald-500/15 shadow-[0_4px_24px_rgba(0,0,0,0.6),0_0_0_1px_rgba(52,211,153,0.05)]">
+                    <span className="relative flex h-[5px] w-[5px] shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50" style={{ animationDuration: '2s' }}></span>
+                      <span className="relative inline-flex rounded-full h-[5px] w-[5px] bg-emerald-400"></span>
+                    </span>
+                    <span className="text-[11px] font-medium text-white tracking-tight">
+                      {currentJob}
+                    </span>
+                    <span className="text-[9px] font-mono text-emerald-400/60 font-semibold">
+                      {loc.shortName}
+                    </span>
+                  </div>
                 </div>
-                <div className="space-y-1.5 mt-1">
-                  {loc.jobs.map((job, jIdx) => (
-                    <div key={jIdx} className="text-[10px] text-white/90 font-mono tracking-tight leading-normal">
-                      ⚡ {job}
-                    </div>
-                  ))}
-                </div>
-                {/* Pointer arrow pointing down to the dot */}
-                <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-l-transparent border-r-4 border-r-transparent border-t-4 border-t-neutral-950/90" />
-              </div>
+              )}
 
-              {/* Glowing hot spot dot itself */}
-              <div className="relative w-4 h-4 flex items-center justify-center">
-                {/* Pulsing ring */}
-                <span className={`absolute inset-0 rounded-full border transition-all duration-300 ${
-                  isActive || isHovered
-                    ? 'border-emerald-400/60 animate-ping'
-                    : 'border-white/10 hover:border-white/35'
-                }`} />
-                {/* Core dot */}
-                <span className={`w-2.5 h-2.5 rounded-full border border-white/40 shadow-lg transition-all duration-300 ${
-                  isActive || isHovered
-                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                    : 'bg-white/80 dark:bg-neutral-200'
-                }`} />
+              {/* ── Clean Hotspot Dot ── */}
+              <div className="relative flex items-center justify-center" style={{ width: '10px', height: '10px' }}>
+                {isActive && (
+                  <span 
+                    className="absolute rounded-full bg-emerald-400/25" 
+                    style={{ width: '18px', height: '18px', animation: 'dotPulse 2s ease-in-out infinite' }}
+                  />
+                )}
+                <span 
+                  className="rounded-full transition-all duration-300"
+                  style={{
+                    width: isActive ? '7px' : isHovered ? '5px' : '4px',
+                    height: isActive ? '7px' : isHovered ? '5px' : '4px',
+                    backgroundColor: isActive ? '#34d399' : isHovered ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.35)',
+                    boxShadow: isActive ? '0 0 10px 2px rgba(52,211,153,0.5)' : 'none',
+                  }}
+                />
               </div>
             </div>
           )
         })}
-      </div>
-
-      {/* ── Compact Live Telemetry Notification ── */}
-      <div 
-        className="absolute left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 right-auto md:right-12 bottom-8 z-30 w-[calc(100vw-32px)] sm:w-[300px] select-none pointer-events-auto transition-all duration-500"
-        style={{
-          opacity: Math.max(0, 1 - scrollProgress * 1.5),
-          pointerEvents: scrollProgress >= 0.67 ? 'none' : 'auto',
-        }}
-      >
-        <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] dark:border-white/[0.05] bg-black/60 backdrop-blur-xl p-4 shadow-[0_16px_48px_rgba(0,0,0,0.4)]">
-          {/* Ambient pulse */}
-          <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-xl pointer-events-none -z-10 animate-pulse" />
-          
-          <div className="flex items-center justify-between border-b border-white/[0.06] pb-2 mb-3">
-            <span className="text-[9px] font-mono font-bold tracking-[0.15em] text-emerald-400 flex items-center gap-1.5 uppercase">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping" />
-              Live Telemetry
-            </span>
-            <span className="text-[8px] font-mono text-white/30 uppercase tracking-wider">
-              {locations[activeIndex].coordsText}
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded">
-                {locations[activeIndex].shortName}
-              </span>
-              <span className="text-xs font-semibold text-white tracking-tight">
-                {locations[activeIndex].name}
-              </span>
-            </div>
-            
-            <div className="bg-white/[0.02] border border-white/[0.04] rounded-lg p-2.5 space-y-1">
-              {locations[activeIndex].jobs.slice(0, 2).map((job, jIdx) => (
-                <div key={jIdx} className="flex items-center gap-2 text-[11px] text-white/80 font-medium">
-                  <span className="w-1 h-1 rounded-full bg-emerald-400/70" />
-                  <span className="font-mono tracking-tight">{job}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Quick Nav bar */}
-          <div className="mt-3 pt-2 border-t border-white/[0.06] flex items-center justify-between">
-            <span className="text-[8px] font-mono text-white/20 uppercase tracking-widest font-bold">
-              Cluster Node
-            </span>
-            <div className="flex flex-wrap items-center gap-1 max-w-[180px] justify-end">
-              {locations.map((loc, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setActiveNode(idx)}
-                  className={`w-5 h-5 rounded flex items-center justify-center text-[9px] font-mono font-bold transition-all duration-200 cursor-pointer active:scale-90 ${
-                    idx === activeIndex
-                      ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-400'
-                      : 'bg-white/[0.02] border border-white/[0.04] text-white/40 hover:text-white/70 hover:bg-white/[0.04]'
-                  }`}
-                  title={loc.name}
-                >
-                  {loc.shortName[0]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   )

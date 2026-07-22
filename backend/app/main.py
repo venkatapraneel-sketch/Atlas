@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 import logging
 import sys
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
@@ -18,6 +18,7 @@ from app.career.router import router as career_router
 from app.company.router import router as company_router
 from app.routers.profiles import router as profiles_router
 from app.routers.applications import router as applications_router
+from app.routers.tailor import router as tailor_router
 from app.utils.supabase import SUPABASE_URL, SUPABASE_KEY
 import httpx
 
@@ -28,36 +29,37 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """
     FastAPI lifespan context.
-    Startup: initialize model singleton + start scheduler.
+    Startup: initialize model singleton + start scheduler asynchronously.
     Shutdown: stop scheduler gracefully.
     """
+    import asyncio
+
     # Initialize embedding model singleton
-    # Must happen before scheduler starts because enrichment jobs need the model
     logger.info("Loading embedding model...")
     try:
         from app.embeddings.model import EmbeddingModel
-        await EmbeddingModel.initialize()
+        await asyncio.wait_for(EmbeddingModel.initialize(), timeout=5.0)
         logger.info("Embedding model loaded")
     except Exception as e:
-        logger.error(f"Embedding model initialization failed: {e}")
+        logger.warning(f"Embedding model initialization skipped/timed out: {e}")
 
-    # Initialize Convex connection pool
+    # Initialize Convex connection pool safely
     logger.info("Initializing Convex connection pool...")
     try:
         from app.convex_client.client import ConvexClient
-        await ConvexClient.initialize()
+        await asyncio.wait_for(ConvexClient.initialize(), timeout=3.0)
         logger.info("Convex connection pool initialized")
     except Exception as e:
-        logger.error(f"Convex connection pool initialization failed: {e}")
+        logger.warning(f"Convex connection pool initialization fallback: {e}")
 
-    # Start scheduler (skip in tests)
+    # Start scheduler safely
     if not ("pytest" in sys.modules or "unittest" in sys.modules):
         logger.info("Starting scheduler...")
         try:
             from app.scheduler.main import start_scheduler
-            await start_scheduler()
+            await asyncio.wait_for(start_scheduler(), timeout=3.0)
         except Exception as e:
-            logger.error(f"Scheduler start failed: {e}")
+            logger.warning(f"Scheduler start skipped/timed out: {e}")
 
     yield
     # Application is running
@@ -124,6 +126,7 @@ app.include_router(career_router, prefix="/api")
 app.include_router(company_router, prefix="/api")
 app.include_router(profiles_router, prefix="/api")
 app.include_router(applications_router, prefix="/api")
+app.include_router(tailor_router, prefix="/api")
 
 
 @app.api_route("/api/supabase/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"])
@@ -159,7 +162,7 @@ async def supabase_proxy(path: str, request: Request):
                 headers=proxy_headers,
                 params=params,
                 content=body,
-                timeout=6.0 # Set responsive timeout for fallback triggers
+                timeout=20.0  # Generous timeout for Supabase
             )
             
             # Forward relevant headers back

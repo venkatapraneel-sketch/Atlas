@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
-import { useAuth } from "@/components/auth/custom-auth"
+import { useAuth } from '@/components/auth/custom-auth'
 import { fetchWithAuth } from '@/lib/api/client'
 import { Sparkles, Send, Loader2, ArrowRight } from 'lucide-react'
 
@@ -137,16 +137,15 @@ export default function OraclePage() {
 
       {/* Browser Mockup Container */}
       <div className="flex-1 max-w-4xl w-full mx-auto bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl shadow-lg dark:shadow-2xl overflow-hidden flex flex-col min-h-[500px]">
-        {/* Browser Top Bar */}
-        <div className="bg-slate-50 dark:bg-white/[0.02] border-b border-slate-200 dark:border-white/[0.06] px-4 py-3 flex items-center gap-3 shrink-0">
-          <div className="flex gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
+        {/* Clean Header Bar */}
+        <div className="bg-slate-50/80 dark:bg-white/[0.02] border-b border-slate-200 dark:border-white/[0.06] px-4 py-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-xs font-mono font-bold text-slate-700 dark:text-white/80 tracking-wide">ATLAS Oracle Intelligence</span>
           </div>
-          <div className="flex-1 max-w-md mx-auto bg-slate-100 dark:bg-white/[0.03] rounded-lg py-1 px-4 text-center text-[10px] font-mono text-slate-400 dark:text-white/35 font-semibold tracking-wide">
-            🌍 interndock.com/oracle
-          </div>
+          <span className="text-[10px] font-mono text-slate-400 dark:text-white/40 uppercase tracking-widest bg-slate-200/60 dark:bg-white/[0.05] px-2.5 py-0.5 rounded-full">
+            AI Assistant Active
+          </span>
         </div>
 
         {/* Conversation Chat Board */}

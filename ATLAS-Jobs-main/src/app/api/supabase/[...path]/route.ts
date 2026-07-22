@@ -32,11 +32,15 @@ async function proxyToSupabase(req: NextRequest, path: string[]): Promise<NextRe
       body = await req.text();
     }
 
-    const supabaseRes = await fetch(targetUrl, {
+    const fetchOptions: RequestInit = {
       method: req.method,
       headers: forwardHeaders,
-      body,
-    });
+    };
+    if (body !== undefined) {
+      fetchOptions.body = body;
+    }
+
+    const supabaseRes = await fetch(targetUrl, fetchOptions);
 
     // Forward response headers, excluding hop-by-hop and content encoding/length headers
     const responseHeaders: Record<string, string> = {};
@@ -61,36 +65,56 @@ async function proxyToSupabase(req: NextRequest, path: string[]): Promise<NextRe
     });
   } catch (err: any) {
     console.error('Supabase proxy error:', err);
-    return NextResponse.json({ error: 'Supabase proxy failed', message: err.message }, { status: 500 });
+    return new NextResponse(`Supabase proxy failed: ${err.message}\n${err.stack}`, { status: 500 });
   }
 }
 
 export async function GET(req: NextRequest, context: any) {
-  const resolvedParams = await (context?.params || {});
-  const path = resolvedParams.path || [];
-  return proxyToSupabase(req, path);
+  try {
+    const resolvedParams = await (context?.params || {});
+    const path = resolvedParams.path || [];
+    return await proxyToSupabase(req, path);
+  } catch (e: any) {
+    return new NextResponse(`GET handler crashed: ${e.message}\n${e.stack}`, { status: 500 });
+  }
 }
 
 export async function POST(req: NextRequest, context: any) {
-  const resolvedParams = await (context?.params || {});
-  const path = resolvedParams.path || [];
-  return proxyToSupabase(req, path);
+  try {
+    const resolvedParams = await (context?.params || {});
+    const path = resolvedParams.path || [];
+    return await proxyToSupabase(req, path);
+  } catch (e: any) {
+    return new NextResponse(`POST handler crashed: ${e.message}\n${e.stack}`, { status: 500 });
+  }
 }
 
 export async function PATCH(req: NextRequest, context: any) {
-  const resolvedParams = await (context?.params || {});
-  const path = resolvedParams.path || [];
-  return proxyToSupabase(req, path);
+  try {
+    const resolvedParams = await (context?.params || {});
+    const path = resolvedParams.path || [];
+    return await proxyToSupabase(req, path);
+  } catch (e: any) {
+    return new NextResponse(`PATCH handler crashed: ${e.message}\n${e.stack}`, { status: 500 });
+  }
 }
 
 export async function DELETE(req: NextRequest, context: any) {
-  const resolvedParams = await (context?.params || {});
-  const path = resolvedParams.path || [];
-  return proxyToSupabase(req, path);
+  try {
+    const resolvedParams = await (context?.params || {});
+    const path = resolvedParams.path || [];
+    return await proxyToSupabase(req, path);
+  } catch (e: any) {
+    return new NextResponse(`DELETE handler crashed: ${e.message}\n${e.stack}`, { status: 500 });
+  }
 }
 
 export async function PUT(req: NextRequest, context: any) {
-  const resolvedParams = await (context?.params || {});
-  const path = resolvedParams.path || [];
-  return proxyToSupabase(req, path);
+  try {
+    const resolvedParams = await (context?.params || {});
+    const path = resolvedParams.path || [];
+    return await proxyToSupabase(req, path);
+  } catch (e: any) {
+    return new NextResponse(`PUT handler crashed: ${e.message}\n${e.stack}`, { status: 500 });
+  }
 }

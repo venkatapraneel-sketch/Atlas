@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useAuth, useUser } from "@/components/auth/custom-auth"
-import { useQuery, useMutation, api } from '@/lib/supabase-client'
+import { useAuth, useUser } from '@/components/auth/custom-auth'
+import { useQuery, useMutation, api } from '@/lib/convex-supabase-mock'
 import { 
   Sparkles, FileText, Layers, Activity, TrendingUp, Compass, 
   Trash2, Play, CheckCircle2, AlertCircle, XCircle, Plus, 

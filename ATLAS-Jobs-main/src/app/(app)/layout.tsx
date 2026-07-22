@@ -1,15 +1,16 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { Upload, Sparkles, LayoutDashboard } from 'lucide-react'
+import { usePathname, useRouter } from 'next/navigation'
+import { Upload, Sparkles, LayoutDashboard, ArrowRight } from 'lucide-react'
 import FloatingDockDemo from '@/components/floating-dock-demo'
 import ThemeToggle from '@/components/ui/ThemeToggle'
 import GlassSurface from '@/components/ui/GlassSurface'
 import { UserButton, useUser } from "@/components/auth/custom-auth"
-import { useMutation, api } from '@/lib/convex-supabase-mock'
+import { useMutation, api } from '@/lib/supabase-client'
 import { useEffect, useState, useRef } from 'react'
 import gsap from 'gsap'
+import { NoiseBackground } from '@/components/ui/noise-background'
 
 export default function DashboardLayout({
   children,
@@ -17,6 +18,7 @@ export default function DashboardLayout({
   children: React.ReactNode
 }) {
   const pathname = usePathname()
+  const router = useRouter()
   const { user } = useUser()
 
   const syncClerkUser = useMutation(api.users.syncClerkUser)
@@ -115,69 +117,199 @@ export default function DashboardLayout({
         </div>
       </div>
 
-      {/* Premium Apple-style Glassmorphism Ambient Blobs */}
-      <div className="absolute top-[-100px] left-[15%] w-[600px] h-[400px] rounded-full bg-gradient-to-tr from-[#5b73ff]/15 to-[#00c781]/15 blur-[120px] pointer-events-none -z-10 animate-pulse" style={{ animationDuration: '10s' }} />
-      <div className="absolute top-[-50px] right-[15%] w-[500px] h-[350px] rounded-full bg-gradient-to-br from-[#00c781]/15 to-purple-500/15 blur-[100px] pointer-events-none -z-10 animate-pulse" style={{ animationDuration: '15s' }} />
+      {/* ── Premium Ambient Background System ── */}
+      {/* Grain noise overlay — breaks digital flatness */}
+      <div 
+        className="fixed inset-0 pointer-events-none -z-10 opacity-[0.025] dark:opacity-[0.035]"
+        style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E")`,
+          backgroundRepeat: 'repeat',
+          backgroundSize: '128px 128px',
+        }}
+      />
 
-      {/* Top Navbar in Apple-style Glassmorphism */}
-      <div className="sticky top-4 z-40 w-[calc(100%-2rem)] max-w-7xl mx-auto px-2">
-        <GlassSurface
-          width="100%"
-          height="auto"
-          borderRadius={16}
-          borderWidth={0.05}
-          brightness={60}
-          opacity={0.85}
-          blur={10}
-          backgroundOpacity={0.06}
-          saturation={1.25}
-          className="w-full shadow-[2px_2px_8px_rgba(0,0,0,0.05)] dark:shadow-[2px_2px_16px_rgba(0,0,0,0.4)] transition-all duration-300 hover:bg-white/20 dark:hover:bg-white/[0.08]"
-        >
-          <header className="w-full flex items-center justify-between px-6 h-16 relative">
-            {/* Logo */}
-            <Link href="/results" className="flex items-center gap-2 group">
-              <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                  <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#5b73ff" />
-                    <stop offset="100%" stopColor="#00c781" />
-                  </linearGradient>
-                </defs>
-                <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad)" />
-                <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
-                <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
-              </svg>
-              <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight group-hover:opacity-90 transition-colors">
-                ATLAS
-              </span>
-            </Link>
+      {/* Dynamic page-specific background glows config */}
+      {(() => {
+        const getPageColors = (path: string) => {
+          if (path.includes('/results')) {
+            return {
+              glow1: 'rgba(16,185,129,0.06)', // Emerald
+              glow2: 'rgba(6,182,212,0.05)',  // Cyan
+              glow3: 'rgba(59,130,246,0.04)',  // Blue
+              topGlow: 'radial-gradient(ellipse_at_top, rgba(16,185,129,0.09) 0%, transparent 60%)',
+              topGlowDark: 'radial-gradient(ellipse_at_top, rgba(16,185,129,0.05) 0%, transparent 55%)'
+            }
+          }
+          if (path.includes('/tracker')) {
+            return {
+              glow1: 'rgba(56,189,248,0.07)',  // Sky
+              glow2: 'rgba(99,102,241,0.05)',  // Indigo
+              glow3: 'rgba(167,139,250,0.04)', // Purple
+              topGlow: 'radial-gradient(ellipse_at_top, rgba(56,189,248,0.09) 0%, transparent 60%)',
+              topGlowDark: 'radial-gradient(ellipse_at_top, rgba(56,189,248,0.05) 0%, transparent 55%)'
+            }
+          }
+          if (path.includes('/profile') || path.includes('/resume-builder')) {
+            return {
+              glow1: 'rgba(167,139,250,0.07)', // Purple
+              glow2: 'rgba(244,63,94,0.04)',   // Rose
+              glow3: 'rgba(99,102,241,0.04)',  // Indigo
+              topGlow: 'radial-gradient(ellipse_at_top, rgba(167,139,250,0.09) 0%, transparent 60%)',
+              topGlowDark: 'radial-gradient(ellipse_at_top, rgba(167,139,250,0.05) 0%, transparent 55%)'
+            }
+          }
+          if (path.includes('/onboarding') || path.includes('/upload')) {
+            return {
+              glow1: 'rgba(249,115,22,0.06)',  // Orange
+              glow2: 'rgba(167,139,250,0.05)', // Purple
+              glow3: 'rgba(59,130,246,0.04)',  // Blue
+              topGlow: 'radial-gradient(ellipse_at_top, rgba(249,115,22,0.08) 0%, transparent 60%)',
+              topGlowDark: 'radial-gradient(ellipse_at_top, rgba(249,115,22,0.04) 0%, transparent 55%)'
+            }
+          }
+          // Default Dashboard / fallback
+          return {
+            glow1: 'rgba(91,115,255,0.06)',  // Brand blue
+            glow2: 'rgba(0,199,129,0.04)',  // Brand green
+            glow3: 'rgba(56,189,248,0.03)',  // Sky
+            topGlow: 'radial-gradient(ellipse_at_top, rgba(91,115,255,0.09) 0%, transparent 60%)',
+            topGlowDark: 'radial-gradient(ellipse_at_top, rgba(91,115,255,0.05) 0%, transparent 55%)'
+          }
+        }
 
-            {/* Center Floating Dock */}
-            <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
-              <FloatingDockDemo />
+        const colors = getPageColors(pathname)
+
+        return (
+          <>
+            {/* Animated mesh gradient blobs — slow-drifting ambient color */}
+            <div className="fixed inset-0 pointer-events-none -z-10 overflow-hidden">
+              <div 
+                className="absolute rounded-full blur-[120px] animate-pulse"
+                style={{
+                  width: '500px',
+                  height: '500px',
+                  top: '-5%',
+                  left: '15%',
+                  background: `radial-gradient(circle, ${colors.glow1} 0%, transparent 70%)`,
+                  animation: 'meshDrift1 25s ease-in-out infinite',
+                }}
+              />
+              <div 
+                className="absolute rounded-full blur-[140px]"
+                style={{
+                  width: '450px',
+                  height: '450px',
+                  bottom: '10%',
+                  right: '10%',
+                  background: `radial-gradient(circle, ${colors.glow2} 0%, transparent 70%)`,
+                  animation: 'meshDrift2 30s ease-in-out infinite',
+                }}
+              />
+              <div 
+                className="absolute rounded-full blur-[100px]"
+                style={{
+                  width: '350px',
+                  height: '350px',
+                  top: '40%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  background: `radial-gradient(circle, ${colors.glow3} 0%, transparent 70%)`,
+                  animation: 'meshDrift3 20s ease-in-out infinite',
+                }}
+              />
             </div>
 
-            {/* User Profile avatar & Theme Toggle */}
-            <div className="flex items-center gap-4">
-              <ThemeToggle />
-              <div className="flex items-center gap-2">
-                <UserButton />
-                <div className="hidden sm:block text-left">
-                  <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none transition-colors">
-                    {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "User"}
-                  </p>
-                  <p className="text-[10px] text-neutral-400 dark:text-white/35 font-mono leading-none mt-1 transition-colors">
-                    Premium Member
-                  </p>
-                </div>
+            {/* Enhanced top-edge gradient fade */}
+            <div 
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[450px] pointer-events-none -z-10 transition-all duration-500" 
+              style={{
+                background: `var(--theme-is-dark, true) ? ${colors.topGlowDark} : ${colors.topGlow}`
+              }}
+            />
+          </>
+        )
+      })()}
+
+      {/* Mesh drift keyframes */}
+      <style>{`
+        @keyframes meshDrift1 {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          33% { transform: translate(30px, 20px) scale(1.05); }
+          66% { transform: translate(-20px, -10px) scale(0.95); }
+        }
+        @keyframes meshDrift2 {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          33% { transform: translate(-25px, -15px) scale(1.08); }
+          66% { transform: translate(15px, 25px) scale(0.92); }
+        }
+        @keyframes meshDrift3 {
+          0%, 100% { transform: translateX(-50%) translate(0, 0) scale(1); }
+          50% { transform: translateX(-50%) translate(10px, -20px) scale(1.1); }
+        }
+      `}</style>
+
+      {/* Top Navbar */}
+      <header className="sticky top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/60 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
+          <Link href="/" className="flex items-center gap-2 group">
+            <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="logo-grad-app-layout" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#5b73ff" />
+                  <stop offset="100%" stopColor="#00c781" />
+                </linearGradient>
+              </defs>
+              <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad-app-layout)" />
+              <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad-app-layout)" />
+              <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad-app-layout)" />
+            </svg>
+            <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight">
+              ATLAS
+            </span>
+          </Link>
+
+          {/* Center Desktop Floating Dock */}
+          <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
+            <FloatingDockDemo />
+          </div>
+
+          {/* Theme Toggle, How It Works button & User Profile */}
+          <div className="flex items-center gap-2 sm:gap-4">
+            <ThemeToggle />
+            <NoiseBackground
+              containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
+              gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
+            >
+              <button
+                onClick={() => router.push("/how-it-works")}
+                className="group flex items-center gap-2 px-4 py-2 rounded-[10px] text-xs font-semibold
+                           text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+              >
+                How It Works <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+              </button>
+            </NoiseBackground>
+            <div className="flex items-center gap-2 border-l border-neutral-200 dark:border-white/10 pl-2 sm:pl-3">
+              <UserButton />
+              <div className="hidden lg:block text-left">
+                <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none transition-colors">
+                  {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "Active User"}
+                </p>
+                <p className="text-[10px] text-neutral-400 dark:text-white/35 font-mono leading-none mt-1 transition-colors">
+                  Premium Member
+                </p>
               </div>
             </div>
-          </header>
-        </GlassSurface>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Floating Dock Navigation - Fixed Bottom Right */}
+      <div className="md:hidden fixed bottom-6 right-6 z-50">
+        <FloatingDockDemo />
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 relative">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 pb-24 md:pb-10 relative">
         {children}
       </main>
 

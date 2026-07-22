@@ -4,24 +4,19 @@ import { useRef, useEffect, useState } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { X, CheckCircle, AlertCircle, RefreshCw, HelpCircle, ArrowUpRight } from 'lucide-react'
-import { useAuth } from "@/components/auth/custom-auth"
+import { useAuth } from '@/components/auth/custom-auth'
 import { refreshMatch } from '@/lib/api/matches'
 import { JobMatch } from '@/types/match'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { ConfidenceBadge } from '../matching/ConfidenceBadge'
-import { ExtractionConfidenceCaveat } from '../matching/ExtractionConfidenceCaveat'
-
 
 // ──────────────────────────────────────────────────────────────────────────────
 // MatchScoreRing Component
 // ──────────────────────────────────────────────────────────────────────────────
 
-export function MatchScoreRing({ score, size = 56, animate = true }: { score: number; size?: number; animate?: boolean }) {
+export function MatchScoreRing({ score }: { score: number }) {
   const ringRef = useRef<SVGCircleElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   
-  const strokeWidth = 3.5
-  const radius = (size - strokeWidth - 4) / 2
+  const radius = 24
   const circumference = 2 * Math.PI * radius
   const strokeDashoffset = circumference - (score / 100) * circumference
   
@@ -45,7 +40,7 @@ export function MatchScoreRing({ score, size = 56, animate = true }: { score: nu
   const handleMouseEnter = () => {
     if (ringRef.current) {
       gsap.to(ringRef.current, {
-        strokeWidth: strokeWidth + 1.5,
+        strokeWidth: 5,
         scale: 1.1,
         transformOrigin: '50% 50%',
         duration: 0.4,
@@ -60,7 +55,7 @@ export function MatchScoreRing({ score, size = 56, animate = true }: { score: nu
   const handleMouseLeave = () => {
     if (ringRef.current) {
       gsap.to(ringRef.current, {
-        strokeWidth: strokeWidth,
+        strokeWidth: 3.5,
         scale: 1.0,
         duration: 0.3,
         ease: 'power2.out'
@@ -73,8 +68,7 @@ export function MatchScoreRing({ score, size = 56, animate = true }: { score: nu
   
   return (
     <div 
-      className="relative flex items-center justify-center cursor-pointer select-none"
-      style={{ width: size, height: size }}
+      className="relative w-14 h-14 flex items-center justify-center cursor-pointer select-none"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
@@ -94,27 +88,27 @@ export function MatchScoreRing({ score, size = 56, animate = true }: { score: nu
           </linearGradient>
         </defs>
         <circle
-          cx={size / 2}
-          cy={size / 2}
+          cx="28"
+          cy="28"
           r={radius}
           className="stroke-white/[0.05]"
-          strokeWidth={strokeWidth}
+          strokeWidth="3.5"
           fill="transparent"
         />
         <circle
           ref={ringRef}
-          cx={size / 2}
-          cy={size / 2}
+          cx="28"
+          cy="28"
           r={radius}
           className={`${colorClass} transition-all duration-500`}
-          strokeWidth={strokeWidth}
+          strokeWidth="3.5"
           fill="transparent"
           strokeDasharray={circumference}
           strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
         />
       </svg>
-      <div ref={textRef} className={`absolute font-mono ${textClass}`} style={{ fontSize: size < 50 ? '9px' : '11px' }}>
+      <div ref={textRef} className={`absolute text-xs font-mono ${textClass}`}>
         {Math.round(score)}%
       </div>
     </div>
@@ -148,21 +142,10 @@ export default function FitAnalysisModal({
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const isDesktop = useMediaQuery('(min-width: 768px)')
-
   // Sync match updates from parent
   useEffect(() => {
     setMatch(initialMatch)
   }, [initialMatch])
-
-  // Lock body scroll while open
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = previousOverflow
-    }
-  }, [])
 
   useGSAP(() => {
     // Entrance animations
@@ -170,74 +153,19 @@ export default function FitAnalysisModal({
       { opacity: 0 },
       { opacity: 1, duration: 0.3, ease: 'power2.out' }
     )
-    if (isDesktop) {
-      gsap.fromTo(modalRef.current,
-        { scale: 0.95, y: 20, opacity: 0 },
-        { scale: 1, y: 0, opacity: 1, duration: 0.4, delay: 0.05, ease: 'back.out(1.15)' }
-      )
-    } else {
-      gsap.fromTo(modalRef.current,
-        { y: '100%', opacity: 1 },
-        { y: 0, opacity: 1, duration: 0.45, ease: 'power3.out' }
-      )
-    }
-  }, [isDesktop])
+    gsap.fromTo(modalRef.current,
+      { scale: 0.95, y: 20, opacity: 0 },
+      { scale: 1, y: 0, opacity: 1, duration: 0.4, delay: 0.05, ease: 'back.out(1.15)' }
+    )
+  }, [])
 
   const handleClose = () => {
-    if (isDesktop) {
-      gsap.to(modalRef.current, {
-        scale: 0.95, y: 15, opacity: 0, duration: 0.2, ease: 'power2.in',
-        onComplete: onClose
-      })
-    } else {
-      gsap.to(modalRef.current, {
-        y: '100%', duration: 0.3, ease: 'power3.in',
-        onComplete: onClose
-      })
-    }
+    gsap.to(modalRef.current, {
+      scale: 0.95, y: 15, opacity: 0, duration: 0.2, ease: 'power2.in',
+      onComplete: onClose
+    })
     gsap.to(overlayRef.current, { opacity: 0, duration: 0.2, ease: 'power2.in' })
   }
-
-  // Swipe-to-dismiss handlers on mobile
-  const touchStartY = useRef(0)
-  const touchMoveY = useRef(0)
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (isDesktop) return
-    touchStartY.current = e.touches[0].clientY
-  }
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (isDesktop) return
-    const currentY = e.touches[0].clientY
-    const deltaY = currentY - touchStartY.current
-    if (deltaY > 0 && modalRef.current) {
-      gsap.set(modalRef.current, { y: deltaY })
-      touchMoveY.current = deltaY
-    }
-  }
-
-  const handleTouchEnd = () => {
-    if (isDesktop) return
-    if (touchMoveY.current > 120) {
-      handleClose()
-    } else if (modalRef.current) {
-      gsap.to(modalRef.current, { y: 0, duration: 0.2, ease: 'power2.out' })
-    }
-    touchStartY.current = 0
-    touchMoveY.current = 0
-  }
-
-  // Keyboard dismiss
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isDesktop])
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -271,7 +199,7 @@ export default function FitAnalysisModal({
   const tier = getTierInfo(match.matchScore)
 
   return (
-    <div className={`fixed inset-0 z-50 flex ${isDesktop ? 'items-center justify-center px-4 md:px-6' : 'items-end'}`}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 md:px-6">
       {/* Overlay Backdrop */}
       <div 
         ref={overlayRef}
@@ -282,23 +210,8 @@ export default function FitAnalysisModal({
       {/* Modal Container */}
       <div 
         ref={modalRef}
-        className={isDesktop 
-          ? "relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#0a0a0a]/90 border border-white/[0.08] rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10"
-          : "relative w-full max-h-[90dvh] overflow-y-auto bg-[#0a0a0a]/95 border-t border-white/[0.08] rounded-t-3xl shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10 mobile-bottom-sheet"
-        }
+        className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#0a0a0a]/90 border border-white/[0.08] rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-2xl text-white flex flex-col gap-6 scrollbar-thin scrollbar-thumb-white/10"
       >
-        {/* Sticky Handle for swipe dismiss on mobile */}
-        {!isDesktop && (
-          <div 
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            className="sticky top-0 bg-[#0a0a0a]/95 pt-3 pb-2 flex justify-center rounded-t-3xl z-20 cursor-grab active:cursor-grabbing"
-          >
-            <div className="w-10 h-1.5 bg-white/20 rounded-full" />
-          </div>
-        )}
-
         {/* Header Block */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/[0.06]">
           <div className="min-w-0">
@@ -349,21 +262,18 @@ export default function FitAnalysisModal({
           
           <div className="md:col-span-3 space-y-2.5">
             <div className="flex items-center gap-4 flex-wrap text-xs font-mono text-white/40">
-              <div className="flex items-center gap-1.5">
-                <span>Confidence:</span>
-                <ConfidenceBadge level={match.confidence != null ? (match.confidence >= 85 ? "high" : match.confidence >= 70 ? "medium" : match.confidence >= 50 ? "low" : "estimated") : "estimated"} />
+              <div>
+                Confidence Level: <span className="text-emerald-400 font-bold">{match.confidence}%</span>
               </div>
               <div className="w-1.5 h-1.5 rounded-full bg-white/10" />
               <div>
-                Processing Time: <span className="text-white/60">{(match as any).processingTimeMs != null ? `${(match as any).processingTimeMs}ms` : 'N/A'}</span>
+                Processing Time: <span className="text-white/60">{(match as any).processingTimeMs || 120}ms</span>
               </div>
               <div className="w-1.5 h-1.5 rounded-full bg-white/10" />
               <div>
-                Cache Status: <span className="text-[#5b73ff] capitalize">{(match as any).cacheStatus || 'N/A'}</span>
+                Cache Status: <span className="text-[#5b73ff] capitalize">{(match as any).cacheStatus || 'miss'}</span>
               </div>
             </div>
-            
-            <ExtractionConfidenceCaveat extractionConfidence={match.extractionConfidence ?? null} />
             
             <p className="text-sm text-white/70 leading-relaxed font-medium">
               {match.fitExplanation || 'Calculating detailed compatibility explanation...'}

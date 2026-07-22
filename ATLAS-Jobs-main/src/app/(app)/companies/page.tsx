@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react'
 import Link from 'next/link'
-import { useQuery, api } from '@/lib/supabase-client'
+import { useQuery, api } from '@/lib/convex-supabase-mock'
 import {
   Search, SlidersHorizontal, Briefcase, Globe, Users,
   MapPin, Check, X, Building, Loader2, Sparkles, Award, Clock

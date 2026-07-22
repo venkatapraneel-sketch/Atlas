@@ -357,10 +357,10 @@ export default function Home() {
 
         {/* ── Premium Top Header ── */}
         {isSignedIn ? (
-          <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/40 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
-            <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
+          <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/60 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between relative">
               <Link href="/" className="flex items-center gap-2 group">
-                <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <svg className="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <defs>
                     <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
                       <stop offset="0%" stopColor="#5b73ff" />
@@ -371,7 +371,7 @@ export default function Home() {
                   <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
                   <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
                 </svg>
-                <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
+                <span className="font-display font-bold text-base sm:text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
                   ATLAS
                 </span>
               </Link>
@@ -382,15 +382,15 @@ export default function Home() {
               </div>
 
               {/* Theme Toggle & How It Works button on right */}
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2 sm:gap-4">
                 <ThemeToggle />
                 <NoiseBackground
-                  containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none"
+                  containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
                   gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
                 >
                   <button
                     onClick={() => router.push('/upgrade')}
-                    className="group flex items-center gap-2 px-5 py-2.5 rounded-[10px] text-xs font-semibold
+                    className="group flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-semibold
                                text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
                   >
                     Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -398,14 +398,14 @@ export default function Home() {
                 </NoiseBackground>
 
                 {/* Welcoming User Badge */}
-                <div className="flex items-center gap-3 border-l border-neutral-200 dark:border-white/[0.08] pl-4">
+                <div className="flex items-center gap-2 sm:gap-3 border-l border-neutral-200 dark:border-white/[0.08] pl-2 sm:pl-4">
                   <span className="hidden lg:inline-block text-xs font-mono font-bold text-neutral-500 dark:text-white/40 tracking-wider">
                     {user?.firstName || 'User'}
                   </span>
                   <UserButton
                     appearance={{
                       elements: {
-                        avatarBox: 'w-8 h-8 border border-white/[0.08] hover:scale-105 transition-transform duration-200',
+                        avatarBox: 'w-7 h-7 sm:w-8 sm:h-8 border border-white/[0.08] hover:scale-105 transition-transform duration-200',
                       },
                     }}
                   />
@@ -415,26 +415,31 @@ export default function Home() {
           </header>
         ) : (
           /* Sleek Minimal floating Sign In button when not logged in */
-          <div className="fixed top-4 right-6 z-50 flex items-center gap-4">
+          <div className="fixed top-3 sm:top-4 right-4 sm:right-6 z-50 flex items-center gap-3">
             <ThemeToggle />
             <button
               onClick={() => router.push('/sign-in')}
-              className="px-5 py-2.5 rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.03] text-neutral-900 dark:text-white text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-all cursor-pointer shadow-sm active:scale-[0.98] select-none animate-fade-in"
+              className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.03] text-neutral-900 dark:text-white text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-all cursor-pointer shadow-sm active:scale-[0.98] select-none animate-fade-in"
             >
               Sign In
             </button>
           </div>
         )}
 
+        {/* Mobile Floating Dock Navigation */}
+        <div className="md:hidden fixed bottom-6 right-6 z-50">
+          <FloatingDockDemo />
+        </div>
+
         {/* ── Storytelling Sections ── */}
 
         {/* Phase 0: Intro (Sphere) */}
-        <section className="story-section min-h-screen flex items-center px-6 md:px-24">
-          <div className="text-block max-w-xl space-y-6 pt-16">
+        <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 py-16 sm:py-0">
+          <div className="text-block max-w-xl space-y-4 sm:space-y-6 pt-10 sm:pt-16">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#38bdf8] transition-colors">
               <Sparkles className="w-3.5 h-3.5" /> Introducing ATLAS
             </div>
-            <h1 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] text-neutral-900 dark:text-white transition-colors">
+            <h1 className="font-display text-3xl sm:text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.1] sm:leading-[1.05] text-neutral-900 dark:text-white transition-colors">
               <SplitText
                 text="Meet the AI Opportunity Core."
                 className="text-neutral-900 dark:text-white"
@@ -446,12 +451,12 @@ export default function Home() {
                 tag="span"
               />
             </h1>
-            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed transition-colors">
+            <p className="text-xs sm:text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed transition-colors">
               ATLAS maps your career dynamically. Not a static portfolio. Not a dry list of keywords.{' '}
               <span className="font-accent italic text-neutral-800 dark:text-white/70">A living, interactive constellation</span>{' '}
               of your skills and target markets.
             </p>
-            <div className="flex items-center gap-6 pt-4">
+            <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-2 sm:pt-4">
               <button
                 onClick={() => router.push('/results')}
                 className="flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#5b73ff] hover:text-[#5b73ff]/80 transition-colors"
@@ -466,12 +471,12 @@ export default function Home() {
         </section>
 
         {/* Phase 1: Vortex Ingestion */}
-        <section className="story-section min-h-screen flex items-center px-6 md:px-24 justify-end">
-          <div className="text-block max-w-xl space-y-6 text-right">
+        <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 justify-start sm:justify-end py-16 sm:py-0">
+          <div className="text-block max-w-xl space-y-4 sm:space-y-6 text-left sm:text-right">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#5b73ff] transition-colors">
               01 · INGESTION
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+            <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
               <SplitText
                 text="Dissolve Your Profile."
                 className="text-neutral-900 dark:text-white"
@@ -479,11 +484,11 @@ export default function Home() {
                 duration={0.7}
                 ease="power3.out"
                 splitType="chars"
-                textAlign="right"
+                textAlign="left"
                 tag="span"
               />
             </h2>
-            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed ml-auto max-w-md transition-colors">
+            <p className="text-xs sm:text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed sm:ml-auto max-w-md transition-colors">
               <SplitText
                 text="Drop your PDF resume and watch the ATLAS Core swallow and dissolve your credentials. We extract the raw textual experience and prepare for synthesis."
                 className="text-neutral-600 dark:text-white/45"
@@ -491,7 +496,7 @@ export default function Home() {
                 duration={0.55}
                 ease="power3.out"
                 splitType="words"
-                textAlign="right"
+                textAlign="left"
                 tag="span"
               />
             </p>
@@ -499,12 +504,12 @@ export default function Home() {
         </section>
 
         {/* Phase 2: Skills Extraction */}
-        <section className="story-section min-h-screen flex items-center px-6 md:px-24">
-          <div className="text-block max-w-xl space-y-6">
+        <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 py-16 sm:py-0">
+          <div className="text-block max-w-xl space-y-4 sm:space-y-6">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#a78bfa] transition-colors">
               02 · GRAPH SYNTHESIS
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+            <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
               <SplitText
                 text="Map the Skill Genome."
                 className="text-neutral-900 dark:text-white"
@@ -516,7 +521,7 @@ export default function Home() {
                 tag="span"
               />
             </h2>
-            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
+            <p className="text-xs sm:text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
               <SplitText
                 text="Particles explode into clusters representing your specific languages, frameworks, developer tools, and cloud skills. See your professional identity mapped visually."
                 className="text-neutral-600 dark:text-white/45"
@@ -532,12 +537,12 @@ export default function Home() {
         </section>
 
         {/* Phase 3: Job Mapping */}
-        <section className="story-section min-h-screen flex items-center px-6 md:px-24 justify-end">
-          <div className="text-block max-w-xl space-y-6 text-right">
+        <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 justify-start sm:justify-end py-16 sm:py-0">
+          <div className="text-block max-w-xl space-y-4 sm:space-y-6 text-left sm:text-right">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#00c781] transition-colors">
               03 · MARKET ALIGNMENT
             </div>
-            <h2 className="font-display text-4xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
+            <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-none text-neutral-900 dark:text-white transition-colors">
               <SplitText
                 text="Connect to Targets."
                 className="text-neutral-900 dark:text-white"
@@ -545,11 +550,11 @@ export default function Home() {
                 duration={0.7}
                 ease="power3.out"
                 splitType="chars"
-                textAlign="right"
+                textAlign="left"
                 tag="span"
               />
             </h2>
-            <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed ml-auto max-w-md transition-colors">
+            <p className="text-xs sm:text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed sm:ml-auto max-w-md transition-colors">
               <SplitText
                 text="Your skill nodes link directly to active openings across FAANG, Unicorns, and startup hubs. Evaluate match ratings, difficulty ratings, and skill gaps dynamically."
                 className="text-neutral-600 dark:text-white/45"
@@ -557,7 +562,7 @@ export default function Home() {
                 duration={0.55}
                 ease="power3.out"
                 splitType="words"
-                textAlign="right"
+                textAlign="left"
                 tag="span"
               />
             </p>
@@ -565,13 +570,13 @@ export default function Home() {
         </section>
 
         {/* Phase 4: Pipeline tracker */}
-        <section className="story-section min-h-screen flex items-center px-6 md:px-24">
-          <div className="text-block max-w-xl space-y-8">
-            <div className="space-y-4">
+        <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 py-16 sm:py-0">
+          <div className="text-block max-w-xl space-y-6 sm:space-y-8">
+            <div className="space-y-3 sm:space-y-4">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-200 dark:border-white/[0.08] bg-neutral-50/50 dark:bg-white/[0.02] text-[10px] font-mono uppercase tracking-[0.08em] text-[#ff4545] transition-colors">
                 04 · PIPELINE CONTROL
               </div>
-              <h2 className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] text-neutral-900 dark:text-white transition-colors">
+              <h2 className="font-display text-3xl sm:text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.1] sm:leading-[1.05] text-neutral-900 dark:text-white transition-colors">
                 <SplitText
                   text="Propel Your Pipeline."
                   className="text-neutral-900 dark:text-white"
@@ -583,7 +588,7 @@ export default function Home() {
                   tag="span"
                 />
               </h2>
-              <p className="text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
+              <p className="text-xs sm:text-sm md:text-base text-neutral-600 dark:text-white/45 leading-relaxed max-w-md transition-colors">
                 <SplitText
                   text="One-click ATS-tailored cover letter generations, custom question answers, and an automated drag-and-drop kanban pipeline tracker."
                   className="text-neutral-600 dark:text-white/45"
@@ -603,7 +608,7 @@ export default function Home() {
               >
                 <button
                   onClick={() => router.push('/results')}
-                  className="group inline-flex items-center gap-2.5 px-6 py-3.5 rounded-[10px] text-xs font-semibold
+                  className="group inline-flex items-center gap-2.5 px-5 sm:px-6 py-3 sm:py-3.5 rounded-[10px] text-xs font-semibold
                              text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
                 >
                   Launch ATLAS Dashboard

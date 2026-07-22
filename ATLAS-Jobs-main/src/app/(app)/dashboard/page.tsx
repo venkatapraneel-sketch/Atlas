@@ -1,8 +1,8 @@
 'use client'
 
 import { useState, useMemo, useRef } from 'react'
-import { useAuth } from "@/components/auth/custom-auth"
-import { useQuery, api } from '@/lib/supabase-client'
+import { useQuery, api } from '@/lib/convex-supabase-mock'
+import { useAuth } from '@/components/auth/custom-auth'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useAuth } from '@clerk/nextjs';
+import { useAuth } from '@/components/auth/custom-auth';
 
 export const api = {
   users: {
@@ -172,9 +172,21 @@ export function useQuery(queryReference: any, args?: any) {
           return;
         }
 
-        const res = await fetch(fetchUrl, { headers });
-        if (!res.ok) {
-          throw new Error(`Fetch failed for ${queryStr}`);
+        // Retry logic: try up to 3 times with 1s delay for transient failures
+        let res: Response | null = null;
+        let lastErr: Error | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            res = await fetch(fetchUrl, { headers });
+            if (res.ok) break;
+            lastErr = new Error(`Fetch failed for ${queryStr} (status ${res.status})`);
+          } catch (e: any) {
+            lastErr = e;
+          }
+          if (attempt < 2) await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+        }
+        if (!res || !res.ok) {
+          throw lastErr || new Error(`Fetch failed for ${queryStr}`);
         }
         const json = await res.json();
         
@@ -355,23 +367,31 @@ export function useMutation(mutationReference: any) {
       return jobId;
     }
     else if (mutationStr === "profiles:updateDraft") {
-      targetUrl = `/api/supabase/rest/v1/candidate_profiles?user_id=eq.${resolvedInternalUserId}&status=eq.draft`;
-      method = 'PATCH';
       const profile = args.profile || args || {};
+      const profileId = profile.profileId || args.profileId;
+      if (profileId) {
+        targetUrl = `/api/supabase/rest/v1/candidate_profiles?id=eq.${profileId}`;
+      } else {
+        targetUrl = `/api/supabase/rest/v1/candidate_profiles?user_id=eq.${resolvedInternalUserId}&status=eq.draft`;
+      }
+      method = 'PATCH';
       body = {
         summary: profile.summary,
         experience_years: profile.experienceYears,
-        skills: JSON.stringify(profile.skills || []),
-        education: JSON.stringify(profile.education || []),
-        projects: JSON.stringify(profile.projects || []),
-        leadership: JSON.stringify(profile.leadership || []),
-        certifications: JSON.stringify(profile.certifications || []),
+        skills: typeof profile.skills === 'string' ? profile.skills : JSON.stringify(profile.skills || []),
+        education: typeof profile.education === 'string' ? profile.education : JSON.stringify(profile.education || []),
+        projects: typeof profile.projects === 'string' ? profile.projects : JSON.stringify(profile.projects || []),
+        leadership: typeof profile.leadership === 'string' ? profile.leadership : JSON.stringify(profile.leadership || []),
+        certifications: typeof profile.certifications === 'string' ? profile.certifications : JSON.stringify(profile.certifications || []),
         github_url: profile.githubUrl,
         linkedin_url: profile.linkedinUrl,
         portfolio_url: profile.portfolioUrl,
         leetcode_url: profile.leetcodeUrl,
-        other_links: JSON.stringify(profile.otherLinks || []),
+        other_links: typeof profile.otherLinks === 'string' ? profile.otherLinks : JSON.stringify(profile.otherLinks || []),
       };
+      if (profile.metadata !== undefined) {
+        body.metadata = typeof profile.metadata === 'string' ? profile.metadata : JSON.stringify(profile.metadata);
+      }
     }
     else if (mutationStr === "profiles:verify") {
       // 1. Archive any existing verified profiles so the new one becomes the single source of truth
@@ -460,6 +480,11 @@ export function useMutation(mutationReference: any) {
     const res = await fetch(targetUrl, fetchOptions);
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      // Don't throw for syncClerkUser — it's best-effort
+      if (mutationStr === "users:syncClerkUser") {
+        console.warn('[SupabaseClient] syncClerkUser failed (non-critical):', errText);
+        return { success: false };
+      }
       throw new Error(`Mutation ${mutationStr} failed: ${errText}`);
     }
 

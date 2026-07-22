@@ -37,6 +37,7 @@ export default function ProfilePage() {
   const { userId, isLoaded } = useAuth()
   const activeUserId = userId || "user_3FAJEgv1vvfNsOKQGC8DgDNeMtY"
   const containerRef = useRef<HTMLDivElement>(null)
+  const hasAnimatedRef = useRef(false)
   
   const profile = useQuery(
     api.profiles.getVerified, 
@@ -44,7 +45,8 @@ export default function ProfilePage() {
   )
 
   useGSAP(() => {
-    if (!profile) return
+    if (!profile || hasAnimatedRef.current) return
+    hasAnimatedRef.current = true
     gsap.fromTo('.profile-header',
       { y: -20, opacity: 0 },
       { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }

@@ -296,6 +296,19 @@ class ConvexClient:
             }, {"id": f"eq.{disc_id}"})
             return True
 
+        # 13. jobs:listRecent or jobs:list
+        elif path in ["jobs:listRecent", "jobs:list", "jobs:getRecent"]:
+            limit = args.get("limit", 20)
+            rows = await query_supabase("jobs", {"limit": str(limit), "order": "created_at.desc"})
+            return rows or []
+
         else:
             logger.warning(f"[ShimmedConvexClient] Unhandled path: {path}")
-            return None
+            if "list" in path.lower() or "get" in path.lower() or "all" in path.lower():
+                table = path.split(":")[0].split(".")[-1]
+                try:
+                    rows = await query_supabase(table, {"limit": str(args.get("limit", 50))})
+                    return rows or []
+                except Exception:
+                    return []
+            return []
