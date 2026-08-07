@@ -183,7 +183,7 @@ export function useQuery(queryReference: any, args?: any) {
           } catch (e: any) {
             lastErr = e;
           }
-          if (attempt < 2) await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+          if (attempt < 2) await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
         }
         if (!res || !res.ok) {
           throw lastErr || new Error(`Fetch failed for ${queryStr}`);

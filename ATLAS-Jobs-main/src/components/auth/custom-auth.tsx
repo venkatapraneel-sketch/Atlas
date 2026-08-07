@@ -51,12 +51,31 @@ export function ClerkProvider({ children, publishableKey }: { children: React.Re
   const [isLoaded, setIsLoaded] = useState(false);
   const router = useRouter();
 
-  // Load session from cookie / localStorage on mount
+  // Load session from cookie / localStorage on mount.
+  // We also write two cookies here so the Next.js middleware can read auth
+  // state server-side without waiting for a round-trip sign-in:
+  //   • atlas_session  — full user payload (existing behaviour)
+  //   • atlas_auth_ok  — lightweight presence marker for middleware fallback
+  // This fixes the "auth error on first device" bug where the middleware ran
+  // before client JS had a chance to restore the localStorage session.
   useEffect(() => {
     try {
       const stored = localStorage.getItem("atlas_user");
       if (stored) {
-        setUser(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        setUser(parsed);
+
+        // Restore the session cookie if it has been lost (e.g. cookies cleared
+        // but localStorage retained, or a new browser profile on the same device).
+        const hasSessionCookie = document.cookie
+          .split(";").some((c) => c.trim().startsWith("atlas_session="));
+        if (!hasSessionCookie) {
+          document.cookie = `atlas_session=${encodeURIComponent(JSON.stringify(parsed))}; path=/; max-age=2592000; SameSite=Lax`;
+        }
+
+        // Write the lightweight bridge cookie so the middleware accepts this
+        // request even before atlas_session is flushed by the browser.
+        document.cookie = "atlas_auth_ok=1; path=/; max-age=2592000; SameSite=Lax";
       }
     } catch (e) {
       console.error("Failed to parse stored user:", e);
@@ -80,15 +99,17 @@ export function ClerkProvider({ children, publishableKey }: { children: React.Re
     setUser(customUser);
     localStorage.setItem("atlas_user", JSON.stringify(customUser));
     
-    // Set cookie with optional expiry for middleware access
+    // Set cookies for middleware access
     const expiry = staySignedIn ? "; max-age=2592000" : "";
     document.cookie = `atlas_session=${encodeURIComponent(JSON.stringify(customUser))}; path=/${expiry}; SameSite=Lax`;
+    document.cookie = `atlas_auth_ok=1; path=/${expiry}; SameSite=Lax`;
   };
 
   const logout = () => {
     setUser(null);
     localStorage.removeItem("atlas_user");
     document.cookie = "atlas_session=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    document.cookie = "atlas_auth_ok=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     router.push("/");
     router.refresh();
   };
@@ -199,17 +220,17 @@ export function UserButton({ afterSignOutUrl, appearance }: { afterSignOutUrl?: 
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2.5 w-60 rounded-xl border border-white/[0.08] bg-[#0c0c0e] p-2 shadow-2xl z-50 animate-fade-in text-white">
+        <div className="absolute right-0 mt-2.5 w-60 rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-[#0c0c0e] p-2 shadow-2xl z-50 animate-fade-in text-neutral-800 dark:text-white">
           {/* Header user info */}
-          <div className="p-3 border-b border-white/[0.06] flex items-center gap-3">
+          <div className="p-3 border-b border-neutral-200 dark:border-white/[0.06] flex items-center gap-3">
             <img
               src={user.imageUrl}
               alt={user.fullName}
-              className="w-9 h-9 rounded-full object-cover border border-white/[0.08]"
+              className="w-9 h-9 rounded-full object-cover border border-neutral-200 dark:border-white/[0.08]"
             />
             <div className="text-left overflow-hidden">
-              <p className="text-xs font-semibold truncate leading-tight">{user.fullName}</p>
-              <p className="text-[10px] text-white/40 truncate leading-tight mt-0.5">
+              <p className="text-xs font-semibold truncate leading-tight text-neutral-900 dark:text-white">{user.fullName}</p>
+              <p className="text-[10px] text-neutral-500 dark:text-white/40 truncate leading-tight mt-0.5">
                 {user.primaryEmailAddress?.emailAddress}
               </p>
             </div>
@@ -222,9 +243,9 @@ export function UserButton({ afterSignOutUrl, appearance }: { afterSignOutUrl?: 
                 setIsOpen(false);
                 router.push("/dashboard");
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-white/70 hover:text-white hover:bg-white/[0.04] transition-all cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-neutral-700 dark:text-white/70 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/[0.04] transition-all cursor-pointer text-left"
             >
-              <LayoutDashboard className="w-4 h-4 text-white/40" />
+              <LayoutDashboard className="w-4 h-4 text-neutral-400 dark:text-white/40" />
               Dashboard
             </button>
             <button
@@ -232,9 +253,9 @@ export function UserButton({ afterSignOutUrl, appearance }: { afterSignOutUrl?: 
                 setIsOpen(false);
                 router.push("/profile");
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-white/70 hover:text-white hover:bg-white/[0.04] transition-all cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-neutral-700 dark:text-white/70 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/[0.04] transition-all cursor-pointer text-left"
             >
-              <User className="w-4 h-4 text-white/40" />
+              <User className="w-4 h-4 text-neutral-400 dark:text-white/40" />
               Manage Profile
             </button>
             <button
@@ -242,9 +263,9 @@ export function UserButton({ afterSignOutUrl, appearance }: { afterSignOutUrl?: 
                 setIsOpen(false);
                 if (logout) logout();
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-500/5 transition-all cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 hover:bg-red-500/10 dark:hover:bg-red-500/5 transition-all cursor-pointer text-left"
             >
-              <LogOut className="w-4 h-4 text-red-400/60" />
+              <LogOut className="w-4 h-4 text-red-500/70 dark:text-red-400/60" />
               Sign Out
             </button>
           </div>

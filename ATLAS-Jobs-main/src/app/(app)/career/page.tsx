@@ -425,38 +425,38 @@ function CareerPageContent() {
   ]
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-white space-y-8">
+    <div className="min-h-screen bg-neutral-50 dark:bg-[#0a0a0a] text-neutral-900 dark:text-white space-y-8 p-4 sm:p-8">
       
       {/* ── Header ── */}
-      <div className="relative p-8 rounded-3xl bg-[#0f0f0f]/60 border border-white/[0.04] backdrop-blur-xl overflow-hidden">
-        <div className="absolute -right-20 -top-20 w-96 h-96 bg-[#5b73ff]/8 rounded-full blur-[100px] pointer-events-none" />
-        <div className="absolute -left-20 -bottom-20 w-96 h-96 bg-[#00c781]/5 rounded-full blur-[100px] pointer-events-none" />
+      <div className="relative p-6 sm:p-8 rounded-2xl bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl shadow-sm dark:shadow-2xl overflow-hidden transition-all duration-300">
+        <div className="absolute -right-20 -top-20 w-96 h-96 bg-[#5b73ff]/10 rounded-full blur-[120px] pointer-events-none" />
+        <div className="absolute -left-20 -bottom-20 w-96 h-96 bg-[#00c781]/8 rounded-full blur-[120px] pointer-events-none" />
         
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 relative z-10">
           <div>
-            <div className="flex items-center gap-3 mb-2">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#5b73ff] to-[#7c3aed] flex items-center justify-center">
+            <div className="flex items-center gap-3 mb-1.5">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#5b73ff] to-[#00c781] flex items-center justify-center shadow-md shadow-[#5b73ff]/20">
                 <Sparkles className="w-4 h-4 text-white" />
               </div>
-              <h1 className="font-display text-3xl font-extrabold tracking-tight bg-gradient-to-r from-white via-white/90 to-white/60 bg-clip-text text-transparent">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-neutral-900 dark:text-white">
                 ATLAS Career Copilot
               </h1>
             </div>
-            <p className="text-white/40 text-sm max-w-2xl leading-relaxed">
+            <p className="text-neutral-500 dark:text-white/45 text-xs sm:text-sm max-w-2xl leading-relaxed">
               Resume optimization · Cover letters · Mock interviews · Follow-up emails · Real-time career insights
             </p>
           </div>
 
-          {/* Tab navigation — scrollable on mobile */}
+          {/* Smooth Pill Tab Navigation */}
           <div className="flex gap-1.5 flex-wrap">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => handleTabChange(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all duration-200 ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
                   activeTab === tab.id 
-                    ? 'bg-gradient-to-r from-[#5b73ff] to-[#475df5] text-white shadow-lg shadow-[#5b73ff]/25 scale-105'
-                    : 'bg-white/[0.02] border border-white/[0.05] text-white/50 hover:bg-white/[0.06] hover:text-white hover:border-white/10'
+                    ? 'bg-[#5b73ff] text-white shadow-md shadow-[#5b73ff]/25 scale-[1.02]'
+                    : 'bg-neutral-100 dark:bg-white/[0.04] border border-neutral-200/60 dark:border-white/[0.06] text-neutral-600 dark:text-white/60 hover:bg-neutral-200/60 dark:hover:bg-white/[0.08] hover:text-neutral-900 dark:hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -477,58 +477,58 @@ function CareerPageContent() {
               { label: 'Interview Ready', score: careerProfile?.interviewReadiness ?? 70, icon: <Sparkles className="w-4 h-4" />, desc: 'Score from graded mock sessions' },
               { label: 'Profile Complete', score: careerProfile?.profileCompleteness ?? 85, icon: <Layers className="w-4 h-4" />, desc: 'Experience, projects & skills' },
             ].map((item, i) => (
-              <div key={i} className="bg-[#0f0f0f]/80 border border-white/[0.06] rounded-3xl p-5 flex flex-col items-center text-center group hover:border-white/10 transition-all duration-300 hover:-translate-y-0.5">
-                <div className="text-white/20 mb-3 group-hover:text-white/40 transition-colors">{item.icon}</div>
-                <span className="text-white/40 text-[10px] font-semibold uppercase tracking-wider mb-3">{item.label}</span>
+              <div key={i} className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-5 flex flex-col items-center text-center group hover:border-neutral-300 dark:hover:border-white/15 transition-all duration-300 hover:-translate-y-0.5 shadow-sm dark:shadow-xl">
+                <div className="text-neutral-400 dark:text-white/30 mb-3 group-hover:text-[#5b73ff] transition-colors">{item.icon}</div>
+                <span className="text-neutral-500 dark:text-white/45 text-[10px] font-mono font-medium uppercase tracking-wider mb-3">{item.label}</span>
                 <MatchScoreRing score={item.score} />
-                <h3 className="font-display font-extrabold text-xl mt-3">{item.score}%</h3>
-                <p className="text-white/30 text-[10px] mt-1 leading-relaxed">{item.desc}</p>
+                <h3 className="font-display font-extrabold text-xl mt-3 text-neutral-900 dark:text-white">{item.score}%</h3>
+                <p className="text-neutral-400 dark:text-white/35 text-[10px] mt-1 leading-relaxed">{item.desc}</p>
               </div>
             ))}
           </div>
 
           {/* Recommendations + Radar */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-[#0f0f0f]/60 border border-white/[0.05] rounded-3xl p-6 space-y-4 hover:border-white/[0.08] transition-colors">
-              <h3 className="font-display text-lg font-bold flex items-center gap-2">
-                <Award className="w-5 h-5 text-[#5b73ff]" /> Priority Recommendations
+            <div className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-6 space-y-4 shadow-sm dark:shadow-xl">
+              <h3 className="font-display text-base font-bold flex items-center gap-2 text-neutral-900 dark:text-white">
+                <Award className="w-4 h-4 text-[#5b73ff]" /> Priority Recommendations
               </h3>
               <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1 scrollbar-thin">
                 {recommendations && recommendations.length > 0 ? (
                   recommendations.map((rec: any) => (
-                    <div key={rec._id} className="bg-white/[0.02] border border-white/[0.04] p-4 rounded-2xl space-y-2 hover:border-white/[0.07] transition-colors">
+                    <div key={rec._id} className="bg-neutral-50/50 dark:bg-white/[0.02] border border-neutral-200/60 dark:border-white/[0.04] p-4 rounded-xl space-y-2 hover:border-neutral-300 dark:hover:border-white/10 transition-colors">
                       <div className="flex items-center justify-between">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold ${
-                          rec.priority === 'high' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono uppercase font-semibold ${
+                          rec.priority === 'high' ? 'bg-red-500/15 text-red-500 dark:text-red-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                         }`}>{rec.priority} Priority</span>
-                        <span className="text-white/25 text-[10px] uppercase font-mono">{rec.recommendationType}</span>
+                        <span className="text-neutral-400 dark:text-white/30 text-[10px] uppercase font-mono">{rec.recommendationType}</span>
                       </div>
-                      <p className="text-xs text-white/70">{rec.reason}</p>
-                      <div className="flex items-center justify-between text-[10px] text-white/40 border-t border-white/[0.04] pt-2 mt-1">
+                      <p className="text-xs text-neutral-700 dark:text-white/70">{rec.reason}</p>
+                      <div className="flex items-center justify-between text-[10px] text-neutral-400 dark:text-white/40 border-t border-neutral-200/40 dark:border-white/[0.04] pt-2 mt-1">
                         <span>Confidence: {Math.round(rec.confidence * 100)}%</span>
                         <span>Impact: {rec.expectedImpact}</span>
                       </div>
                     </div>
                   ))
                 ) : (
-                  <p className="text-white/30 text-xs italic">No recommendations yet. Run a match to generate copilot suggestions.</p>
+                  <p className="text-neutral-400 dark:text-white/30 text-xs italic">No recommendations yet. Run a match to generate copilot suggestions.</p>
                 )}
               </div>
             </div>
 
-            <div className="bg-[#0f0f0f]/60 border border-white/[0.05] rounded-3xl p-6 space-y-4 hover:border-white/[0.08] transition-colors">
-              <h3 className="font-display text-lg font-bold flex items-center gap-2">
-                <Compass className="w-5 h-5 text-[#00c781]" /> Opportunity Radar
+            <div className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-6 space-y-4 shadow-sm dark:shadow-xl">
+              <h3 className="font-display text-base font-bold flex items-center gap-2 text-neutral-900 dark:text-white">
+                <Compass className="w-4 h-4 text-[#00c781]" /> Opportunity Radar
               </h3>
               <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1">
                 {opportunities && opportunities.filter((o: any) => !o.dismissed).length > 0 ? (
                   opportunities.filter((o: any) => !o.dismissed).map((alert: any) => (
-                    <div key={alert._id} className="bg-white/[0.02] border border-white/[0.04] p-4 rounded-2xl flex items-start justify-between gap-4 hover:border-[#00c781]/20 transition-colors">
+                    <div key={alert._id} className="bg-neutral-50/50 dark:bg-white/[0.02] border border-neutral-200/60 dark:border-white/[0.04] p-4 rounded-xl flex items-start justify-between gap-4 hover:border-[#00c781]/30 transition-colors">
                       <div className="space-y-2">
-                        <p className="text-xs text-white/70 leading-relaxed">{alert.reason}</p>
+                        <p className="text-xs text-neutral-700 dark:text-white/70 leading-relaxed">{alert.reason}</p>
                         <div className="flex flex-wrap gap-1">
                           {alert.newSkillsUnlocked.map((s: any, idx: number) => (
-                            <span key={idx} className="bg-[#00c781]/10 text-[#00c781] text-[9px] px-1.5 py-0.5 rounded font-mono">
+                            <span key={idx} className="bg-[#00c781]/15 text-[#00c781] text-[10px] px-2 py-0.5 rounded-full font-mono font-medium">
                               + {s}
                             </span>
                           ))}
@@ -536,14 +536,14 @@ function CareerPageContent() {
                       </div>
                       <button 
                         onClick={() => dismissOpportunity({ id: alert._id })}
-                        className="text-white/30 hover:text-red-400 p-1 hover:bg-white/[0.04] rounded-lg transition-colors shrink-0"
+                        className="text-neutral-400 dark:text-white/30 hover:text-red-500 p-1 hover:bg-neutral-200/50 dark:hover:bg-white/[0.06] rounded-lg transition-colors shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
                   ))
                 ) : (
-                  <p className="text-white/30 text-xs italic">All alerts cleared. Radar is actively scanning for new matches.</p>
+                  <p className="text-neutral-400 dark:text-white/30 text-xs italic">All alerts cleared. Radar is actively scanning for new matches.</p>
                 )}
               </div>
             </div>
@@ -554,19 +554,21 @@ function CareerPageContent() {
       {/* ── 2. ATS OPTIMIZER ── */}
       {activeTab === 'resume' && (
         <div className="space-y-8 animate-fadeIn">
-          {/* Wizard steps header */}
-          <div className="flex items-center gap-2 justify-center">
+          {/* Smooth Wizard steps header */}
+          <div className="flex items-center gap-2 justify-center flex-wrap">
             {['Select Job Target', 'Run ATS Analysis', 'Review & Apply'].map((step, i, arr) => (
               <div key={i} className="flex items-center gap-2">
-                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider ${
-                  i === 0 ? 'bg-[#5b73ff]/15 border-[#5b73ff]/30 text-[#5b73ff]' : 'bg-white/[0.02] border-white/[0.06] text-white/30'
+                <div className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-medium transition-all ${
+                  i === 0 
+                    ? 'bg-[#5b73ff]/10 border-[#5b73ff]/30 text-[#5b73ff]' 
+                    : 'bg-neutral-100/50 dark:bg-white/[0.02] border-neutral-200/60 dark:border-white/[0.06] text-neutral-400 dark:text-white/40'
                 }`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold ${
-                    i === 0 ? 'bg-[#5b73ff] text-white' : 'bg-white/10 text-white/40'
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    i === 0 ? 'bg-[#5b73ff] text-white' : 'bg-neutral-200 dark:bg-white/10 text-neutral-500 dark:text-white/40'
                   }`}>{i + 1}</span>
                   {step}
                 </div>
-                {i < arr.length - 1 && <ArrowRight className="w-3 h-3 text-white/20" />}
+                {i < arr.length - 1 && <ArrowRight className="w-3.5 h-3.5 text-neutral-300 dark:text-white/20" />}
               </div>
             ))}
           </div>
@@ -574,33 +576,33 @@ function CareerPageContent() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Left: Input panel */}
             <div className="md:col-span-1 space-y-4">
-              <div className="bg-[#0f0f0f]/80 border border-white/[0.06] rounded-3xl p-6 space-y-5">
-                <h3 className="font-display text-lg font-bold flex items-center gap-2">
+              <div className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-6 space-y-5 shadow-sm dark:shadow-xl">
+                <h3 className="font-display text-base font-bold flex items-center gap-2 text-neutral-900 dark:text-white">
                   <Zap className="w-4 h-4 text-[#5b73ff]" /> Optimize Resume
                 </h3>
-                <p className="text-xs text-white/40 leading-relaxed">
+                <p className="text-xs text-neutral-500 dark:text-white/45 leading-relaxed">
                   Select a target job ID to estimate ATS compatibility, check keyword gaps, and generate rephrase suggestions.
                 </p>
                 <div className="space-y-3">
                   <div>
-                    <label className="text-[10px] uppercase tracking-wider text-white/40 block mb-1.5">Target Job ID</label>
+                    <label className="text-[10px] font-mono uppercase tracking-wider text-neutral-400 dark:text-white/40 block mb-1.5">Target Job ID</label>
                     <input 
                       type="text" 
                       placeholder="Paste job_id here…"
                       value={selectedJobId}
                       onChange={(e) => setSelectedJobId(e.target.value)}
-                      className="w-full bg-white/[0.02] border border-white/[0.08] focus:border-[#5b73ff] focus:outline-none focus:ring-1 focus:ring-[#5b73ff]/30 rounded-xl px-4 py-2.5 text-xs text-white transition-all placeholder-white/20"
+                      className="w-full bg-neutral-50 dark:bg-white/[0.02] border border-neutral-200/80 dark:border-white/[0.08] focus:border-[#5b73ff] focus:outline-none focus:ring-1 focus:ring-[#5b73ff]/30 rounded-xl px-4 py-2.5 text-xs text-neutral-900 dark:text-white transition-all placeholder-neutral-400 dark:placeholder-white/25"
                     />
                   </div>
                   <button
                     onClick={triggerResumeOptimization}
                     disabled={optLoading}
-                    className="w-full relative overflow-hidden bg-gradient-to-r from-[#5b73ff] to-[#475df5] hover:from-[#475df5] hover:to-[#3a4de0] disabled:opacity-50 text-white py-3 rounded-xl text-xs font-bold transition-all shadow-lg shadow-[#5b73ff]/20 hover:shadow-[#5b73ff]/30 hover:-translate-y-0.5 active:translate-y-0 group"
+                    className="w-full relative overflow-hidden bg-[#5b73ff] hover:bg-[#4b63ef] disabled:opacity-50 text-white py-3 rounded-xl text-xs font-semibold transition-all shadow-md shadow-[#5b73ff]/20 active:scale-[0.98] group cursor-pointer"
                   >
                     <span className="relative z-10 flex items-center justify-center gap-2">
                       {optLoading ? (
                         <>
-                          <div className="w-3 h-3 border border-white/30 border-t-white rounded-full animate-spin" />
+                          <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                           Analyzing Resume…
                         </>
                       ) : (
@@ -613,7 +615,7 @@ function CareerPageContent() {
                   </button>
                 </div>
                 {optError && (
-                  <div className="bg-red-500/10 border border-red-500/20 p-3 rounded-xl text-xs text-red-400 flex items-start gap-2">
+                  <div className="bg-red-500/10 border border-red-500/20 p-3 rounded-xl text-xs text-red-500 dark:text-red-400 flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{optError}</span>
                   </div>
@@ -622,7 +624,7 @@ function CareerPageContent() {
 
               {/* ATS Score Gauge — shown after results */}
               {optResult && (
-                <div className="bg-[#0f0f0f]/80 border border-white/[0.06] rounded-3xl p-6 flex flex-col items-center">
+                <div className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-6 flex flex-col items-center shadow-sm dark:shadow-xl">
                   <ATSScoreGauge score={optResult.atsScoreEstimate ?? 0} />
                 </div>
               )}
@@ -631,26 +633,26 @@ function CareerPageContent() {
             {/* Right: Results */}
             <div className="md:col-span-2 space-y-6">
               {/* Resume Versions History */}
-              <div className="bg-[#0f0f0f]/60 border border-white/[0.05] rounded-3xl p-6 space-y-4">
-                <h3 className="font-display text-lg font-bold flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-white/40" /> Version History
+              <div className="bg-white/[0.03] dark:bg-[#0c0c0e]/70 border border-neutral-200/60 dark:border-white/[0.06] backdrop-blur-xl rounded-2xl p-6 space-y-4 shadow-sm dark:shadow-xl">
+                <h3 className="font-display text-base font-bold flex items-center gap-2 text-neutral-900 dark:text-white">
+                  <Layers className="w-4 h-4 text-neutral-400 dark:text-white/40" /> Version History
                 </h3>
                 <div className="space-y-3">
                   {resumeVersions && resumeVersions.length > 0 ? (
                     resumeVersions.map((version: any) => (
-                      <div key={version._id} className={`p-4 rounded-2xl border flex items-center justify-between transition-all duration-200 ${
+                      <div key={version._id} className={`p-4 rounded-xl border flex items-center justify-between transition-all duration-200 ${
                         version.isActive 
                           ? 'bg-[#5b73ff]/10 border-[#5b73ff]/30' 
-                          : 'bg-white/[0.01] border-white/[0.04] hover:border-white/[0.07]'
+                          : 'bg-neutral-50/50 dark:bg-white/[0.01] border-neutral-200/60 dark:border-white/[0.04] hover:border-neutral-300 dark:hover:border-white/10'
                       }`}>
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <h4 className="text-xs font-bold">{version.versionName}</h4>
+                            <h4 className="text-xs font-bold text-neutral-900 dark:text-white">{version.versionName}</h4>
                             {version.isActive && (
-                              <span className="bg-[#5b73ff]/20 text-[#5b73ff] text-[9px] px-2 py-0.5 rounded font-mono uppercase font-bold">Active</span>
+                              <span className="bg-[#5b73ff]/20 text-[#5b73ff] text-[9px] px-2 py-0.5 rounded-full font-mono uppercase font-bold">Active</span>
                             )}
                           </div>
-                          <p className="text-[10px] text-white/35 font-mono">
+                          <p className="text-[10px] text-neutral-400 dark:text-white/35 font-mono">
                             From: {version.createdFrom} | Target: {version.targetCompany ?? 'Global'}
                           </p>
                         </div>
@@ -658,7 +660,7 @@ function CareerPageContent() {
                           {!version.isActive && (
                             <button
                               onClick={() => setActiveVersion({ clerkId, versionId: version._id })}
-                              className="bg-white/5 hover:bg-white/10 text-white text-[10px] px-3 py-1.5 rounded-lg transition-colors font-bold"
+                              className="bg-neutral-200/60 dark:bg-white/5 hover:bg-neutral-300 dark:hover:bg-white/10 text-neutral-800 dark:text-white text-[10px] px-3 py-1.5 rounded-lg transition-colors font-bold cursor-pointer"
                             >
                               Restore
                             </button>

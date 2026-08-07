@@ -112,6 +112,25 @@ const FloatingDockDesktop = ({
   position?: "top" | "bottom";
 }) => {
   const mouseX = useMotionValue(Infinity);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      if (window.scrollY > 20) {
+        setIsScrolled(true);
+      } else {
+        setIsScrolled(false);
+      }
+    };
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+    };
+  }, []);
+
   return (
     <>
       {/* Self-contained SVG filter for organic liquid glass warp */}
@@ -128,18 +147,19 @@ const FloatingDockDesktop = ({
         onMouseMove={(e) => mouseX.set(e.pageX)}
         onMouseLeave={() => mouseX.set(Infinity)}
         className={cn(
-          "mx-auto hidden h-16 px-4 items-center md:flex relative rounded-2xl select-none",
+          "mx-auto hidden h-11 px-3.5 items-center md:flex relative rounded-full select-none transition-all duration-300 ease-out origin-center",
+          isScrolled ? "scale-[0.92] opacity-95" : "scale-100 opacity-100",
           className,
         )}
       >
         {/* Warped Liquid Glass Background Layer */}
         <div 
-          className="absolute inset-0 rounded-2xl premium-glass-dock pointer-events-none"
+          className="absolute inset-0 rounded-full premium-glass-dock pointer-events-none"
           style={{ filter: "url(#liquidGlassFilter)" }}
         />
 
         {/* Crisp foreground icons container */}
-        <div className="relative z-10 flex items-center gap-4">
+        <div className="relative z-10 flex items-center gap-2.5">
           {items.map((item) => (
             <IconContainer mouseX={mouseX} key={item.title} position={position} {...item} />
           ))}

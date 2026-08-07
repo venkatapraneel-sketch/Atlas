@@ -608,3 +608,133 @@ html:not(.dark) {
   50% { background-position: 0% 50%; }
   100% { background-position: 100% 50%; }
 }
+
+/* Cohesive 1.8s Hero Scroll Indicator Animations */
+@keyframes heroScrollTrackDrop {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+@keyframes heroScrollArrowPulse {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translateY(3px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes heroScrollTextPulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.animate-scroll-track {
+  animation: heroScrollTrackDrop 1.8s ease-in-out infinite;
+}
+
+.animate-scroll-arrow {
+  animation: heroScrollArrowPulse 1.8s ease-in-out infinite;
+}
+
+.animate-scroll-text {
+  animation: heroScrollTextPulse 1.8s ease-in-out infinite;
+}
+
+/* ── Safari-specific performance fixes ──────────────────── */
+/* Target Safari (supports -webkit-touch-callout but not @-moz-document) */
+@supports (-webkit-touch-callout: none) or (not (-moz-appearance: none)) and (not (appearance: auto)) {
+  /* Enable native momentum scrolling on iOS — avoids Lenis double-scroll */
+  html, body {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Prevent backdrop-filter + GSAP transform on the same node — Safari creates
+     a new stacking context each time which kills frame rate.
+     Instead, promote these to their own compositing layer up front. */
+  .glass-surface--fallback {
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+    will-change: transform;
+  }
+
+  /* Animated mesh gradient blobs — tell Safari to composite them separately */
+  [style*="meshDrift"] {
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+    will-change: transform;
+  }
+}
+
+/* Reduce motion for users who prefer it — also helps on low-end devices */
+@media (prefers-reduced-motion: reduce) {
+  .lenis.lenis-smooth {
+    scroll-behavior: smooth !important;
+  }
+  [style*="animation"],
+  .animate-pulse {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* ── Premium Card Hover: Lift + Glow ─────────────────────────────────────
+   Apply .card-hover to any card/panel for a professional hover effect.
+   Works in both light and dark mode.
+──────────────────────────────────────────────────────────────────────── */
+.card-hover {
+  transition:
+    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.3s ease,
+    border-color 0.3s ease;
+  will-change: transform;
+}
+
+.card-hover:hover {
+  transform: translateY(-4px);
+}
+
+/* Light mode glow */
+:root .card-hover:hover {
+  box-shadow:
+    0 8px 30px -8px rgba(91, 115, 255, 0.18),
+    0 2px 8px -2px rgba(0, 0, 0, 0.06);
+  border-color: rgba(91, 115, 255, 0.25) !important;
+}
+
+/* Dark mode glow */
+.dark .card-hover:hover {
+  box-shadow:
+    0 8px 40px -8px rgba(91, 115, 255, 0.25),
+    0 0 0 1px rgba(91, 115, 255, 0.12),
+    0 2px 8px -2px rgba(0, 0, 0, 0.4);
+  border-color: rgba(91, 115, 255, 0.2) !important;
+}
+
+/* ── Scroll Reveal — base invisible state ────────────────────────────────
+   ScrollReveal.tsx sets the initial opacity/y via GSAP,
+   but this ensures no FOUC if JS is slow.
+──────────────────────────────────────────────────────────────────────── */
+.scroll-reveal-init {
+  opacity: 0;
+  transform: translateY(40px);
+}
+

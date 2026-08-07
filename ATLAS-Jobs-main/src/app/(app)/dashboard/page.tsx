@@ -5,6 +5,7 @@ import { useQuery, api } from '@/lib/convex-supabase-mock'
 import { useAuth } from '@/components/auth/custom-auth'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
+import { ScrollReveal } from '@/components/ui/ScrollReveal'
 import {
   Briefcase,
   Clock,
@@ -92,9 +93,10 @@ export default function DashboardPage() {
       </div>
 
       {/* Metrics Row */}
+      <ScrollReveal stagger staggerAmount={0.07}>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         {/* Card 1: Total Applications */}
-        <div className="metric-card group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.12] hover:bg-slate-50 dark:hover:bg-[#121212]/80 transition-all duration-300 rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl hover:shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:hover:shadow-[0_8px_30px_rgb(0,0,0,0.12)]">
+        <div className="metric-card card-hover group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl">
           <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-gradient-to-br from-white/5 to-transparent blur-xl rounded-full opacity-50 group-hover:scale-125 transition-transform duration-500" />
           <div>
             <span className="text-slate-500 dark:text-white/45 text-[10px] font-bold uppercase tracking-widest font-mono">Total Applications</span>
@@ -107,7 +109,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Card 2: In Progress */}
-        <div className="metric-card group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-[#5b73ff]/45 hover:bg-slate-50 dark:hover:bg-[#121212]/80 transition-all duration-300 rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl hover:shadow-[0_8px_35px_rgba(91,115,255,0.08)]">
+        <div className="metric-card card-hover group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl">
           <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-gradient-to-br from-[#5b73ff]/10 to-transparent blur-xl rounded-full opacity-50 group-hover:scale-125 transition-transform duration-500" />
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#5b73ff] to-[#5b73ff]/20" />
           <div>
@@ -121,7 +123,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Card 3: Active Rate */}
-        <div className="metric-card group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-[#00c781]/45 hover:bg-slate-50 dark:hover:bg-[#121212]/80 transition-all duration-300 rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl hover:shadow-[0_8px_35px_rgba(0,199,129,0.08)]">
+        <div className="metric-card card-hover group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl">
           <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-gradient-to-br from-[#00c781]/10 to-transparent blur-xl rounded-full opacity-50 group-hover:scale-125 transition-transform duration-500" />
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#00c781] to-[#00c781]/20" />
           <div>
@@ -135,7 +137,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Card 4: Offers */}
-        <div className="metric-card group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-[#a78bfa]/45 hover:bg-slate-50 dark:hover:bg-[#121212]/80 transition-all duration-300 rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl hover:shadow-[0_8px_35px_rgba(167,139,250,0.08)]">
+        <div className="metric-card card-hover group relative overflow-hidden bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-5 shadow-sm dark:shadow-none flex flex-col justify-between min-h-[125px] backdrop-blur-xl">
           <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-gradient-to-br from-[#a78bfa]/10 to-transparent blur-xl rounded-full opacity-50 group-hover:scale-125 transition-transform duration-500" />
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#a78bfa] to-[#a78bfa]/20" />
           <div>
@@ -148,11 +150,13 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      </ScrollReveal>
 
       {/* Middle Grid */}
+      <ScrollReveal stagger staggerAmount={0.1}>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Application Pipeline */}
-        <div className="dashboard-block bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.08] transition-colors duration-300 rounded-2xl p-6 shadow-sm dark:shadow-none lg:col-span-2 flex flex-col justify-between backdrop-blur-xl">
+        <div className="dashboard-block card-hover bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 shadow-sm dark:shadow-none lg:col-span-2 flex flex-col justify-between backdrop-blur-xl">
           <div>
             <div className="flex items-start justify-between mb-6">
               <div>
@@ -275,11 +279,13 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      </ScrollReveal>
 
       {/* Bottom Grid */}
+      <ScrollReveal stagger staggerAmount={0.1}>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Weekly Activity */}
-        <div className="dashboard-block bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.08] transition-colors duration-300 rounded-2xl p-6 shadow-sm dark:shadow-none flex flex-col justify-between backdrop-blur-xl">
+        <div className="dashboard-block card-hover bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 shadow-sm dark:shadow-none flex flex-col justify-between backdrop-blur-xl">
           <div className="flex items-start justify-between mb-4">
             <div>
               <h3 className="font-bold text-lg text-slate-900 dark:text-white font-display">Weekly Activity</h3>
@@ -310,7 +316,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Upcoming Tasks */}
-        <div className="dashboard-block bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.08] transition-colors duration-300 rounded-2xl p-6 shadow-sm dark:shadow-sm flex flex-col justify-between min-h-[220px] backdrop-blur-xl">
+        <div className="dashboard-block card-hover bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 shadow-sm dark:shadow-sm flex flex-col justify-between min-h-[220px] backdrop-blur-xl">
           <div className="flex items-start justify-between">
             <div>
               <h3 className="font-bold text-lg text-slate-900 dark:text-white font-display">Upcoming Tasks</h3>
@@ -330,9 +336,11 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      </ScrollReveal>
 
       {/* Goals Section */}
-      <div className="dashboard-block bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.08] transition-colors duration-300 rounded-2xl p-6 shadow-sm dark:shadow-none backdrop-blur-xl">
+      <ScrollReveal delay={0.05}>
+      <div className="dashboard-block card-hover bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 shadow-sm dark:shadow-none backdrop-blur-xl">
         <div className="flex items-start justify-between mb-6">
           <div>
             <h3 className="font-bold text-lg text-slate-900 dark:text-white font-display">Your Milestones</h3>
@@ -376,9 +384,11 @@ export default function DashboardPage() {
           })}
         </div>
       </div>
+      </ScrollReveal>
 
       {/* Recent Applications */}
-      <div className="dashboard-block bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] hover:border-slate-300 dark:hover:border-white/[0.08] transition-colors duration-300 rounded-2xl p-6 shadow-sm dark:shadow-sm flex flex-col justify-between min-h-[220px] backdrop-blur-xl relative overflow-hidden">
+      <ScrollReveal delay={0.05}>
+      <div className="dashboard-block card-hover bg-white/80 dark:bg-[#0f0f0f]/60 border border-slate-200 dark:border-white/[0.05] rounded-2xl p-6 shadow-sm dark:shadow-sm flex flex-col justify-between min-h-[220px] backdrop-blur-xl relative overflow-hidden">
         <div className="flex items-start justify-between">
           <div>
             <h3 className="font-bold text-lg text-slate-900 dark:text-white font-display">Recent Activity</h3>
@@ -400,6 +410,7 @@ export default function DashboardPage() {
           <span className="text-slate-500 dark:text-white/35 text-[10px] mt-1 font-mono">Use the active matching board to start tracking jobs</span>
         </div>
       </div>
+      </ScrollReveal>
     </div>
   )
 }

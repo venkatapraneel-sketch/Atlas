@@ -197,6 +197,14 @@ export default function Home() {
   const [billing, setBilling] = useState<"monthly" | "annual">("annual");
   const [errorMsg, setErrorMsg] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [scrollY, setScrollY] = useState(0);
+
+  // Track scroll position to fade out the scroll indicator
+  useEffect(() => {
+    const onScroll = () => setScrollY(window.scrollY)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   const price = (plan: Plan) =>
     plan.priceMonthly === null ? null : billing === "monthly" ? plan.priceMonthly : plan.priceAnnual;
@@ -355,76 +363,80 @@ export default function Home() {
           />
         </div>
 
-        {/* ── Premium Top Header ── */}
-        {isSignedIn ? (
-          <header className="fixed top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/60 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between relative">
-              <Link href="/" className="flex items-center gap-2 group">
-                <svg className="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <defs>
-                    <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#5b73ff" />
-                      <stop offset="100%" stopColor="#00c781" />
-                    </linearGradient>
-                  </defs>
-                  <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad)" />
-                  <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
-                  <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
-                </svg>
-                <span className="font-display font-bold text-base sm:text-lg text-neutral-900 dark:text-white tracking-tight transition-colors">
-                  ATLAS
-                </span>
-              </Link>
-
-              {/* Center Floating Dock */}
-              <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
-                <FloatingDockDemo />
-              </div>
-
-              {/* Theme Toggle & How It Works button on right */}
-              <div className="flex items-center gap-2 sm:gap-4">
-                <ThemeToggle />
-                <NoiseBackground
-                  containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
-                  gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
-                >
-                  <button
-                    onClick={() => router.push('/upgrade')}
-                    className="group flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-semibold
-                               text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
-                  >
-                    Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                  </button>
-                </NoiseBackground>
-
-                {/* Welcoming User Badge */}
-                <div className="flex items-center gap-2 sm:gap-3 border-l border-neutral-200 dark:border-white/[0.08] pl-2 sm:pl-4">
-                  <span className="hidden lg:inline-block text-xs font-mono font-bold text-neutral-500 dark:text-white/40 tracking-wider">
-                    {user?.firstName || 'User'}
-                  </span>
-                  <UserButton
-                    appearance={{
-                      elements: {
-                        avatarBox: 'w-7 h-7 sm:w-8 sm:h-8 border border-white/[0.08] hover:scale-105 transition-transform duration-200',
-                      },
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </header>
-        ) : (
-          /* Sleek Minimal floating Sign In button when not logged in */
-          <div className="fixed top-3 sm:top-4 right-4 sm:right-6 z-50 flex items-center gap-3">
-            <ThemeToggle />
-            <button
-              onClick={() => router.push('/sign-in')}
-              className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.03] text-neutral-900 dark:text-white text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-all cursor-pointer shadow-sm active:scale-[0.98] select-none animate-fade-in"
+        {/* ── Independent Floating Header ── */}
+        <header className="fixed top-4 sm:top-6 left-0 w-full z-50 px-6 sm:px-10 pointer-events-none bg-transparent border-none">
+          <div className="max-w-[1400px] mx-auto flex items-center justify-between relative">
+            
+            {/* Element 1: Logo (Top-Left) — Floating directly on page with generous breathing room */}
+            <Link 
+              href="/" 
+              className="pointer-events-auto flex items-center gap-2.5 group select-none transition-transform duration-300 hover:scale-[1.02]"
             >
-              Sign In
-            </button>
+              <svg className="w-8 h-8 drop-shadow-[0_4px_12px_rgba(91,115,255,0.3)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#5b73ff" />
+                    <stop offset="100%" stopColor="#00c781" />
+                  </linearGradient>
+                </defs>
+                <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="url(#logo-grad)" />
+                <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad)" />
+                <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad)" />
+              </svg>
+              <span className="font-display font-extrabold text-lg sm:text-xl text-neutral-900 dark:text-white tracking-tight drop-shadow-sm transition-colors">
+                ATLAS
+              </span>
+            </Link>
+
+            {/* Element 2: Center Nav Icons — Compact Floating Glass Dock */}
+            <div className="pointer-events-auto hidden lg:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2">
+              <FloatingDockDemo />
+            </div>
+
+            {/* Element 3: Right Actions — Standalone items beside each other with NO outer enclosing shape */}
+            <div className="pointer-events-auto flex items-center gap-3 sm:gap-4">
+              <ThemeToggle />
+              
+              {isSignedIn ? (
+                <>
+                  <NoiseBackground
+                    containerClassName="w-fit p-[1.5px] rounded-full bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
+                    gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
+                  >
+                    <button
+                      onClick={() => router.push('/upgrade')}
+                      className="group flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold
+                                 text-white bg-black/90 hover:bg-black cursor-pointer transition-all active:scale-[0.98] shadow-md"
+                    >
+                      Upgrade to Pro <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </button>
+                  </NoiseBackground>
+
+                  <div className="flex items-center gap-2">
+                    <span className="hidden lg:inline-block text-xs font-mono font-bold text-neutral-500 dark:text-white/40 tracking-wider">
+                      {user?.firstName || 'User'}
+                    </span>
+                    <UserButton
+                      appearance={{
+                        elements: {
+                          avatarBox: 'w-8 h-8 border border-white/20 hover:scale-105 transition-transform duration-200 shadow-md',
+                        },
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <button
+                  onClick={() => router.push('/sign-in')}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#5b73ff] hover:bg-[#4b63ef] text-white text-xs font-semibold transition-all cursor-pointer shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none"
+                >
+                  Sign In <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
           </div>
-        )}
+        </header>
 
         {/* Mobile Floating Dock Navigation */}
         <div className="md:hidden fixed bottom-6 right-6 z-50">
@@ -463,12 +475,36 @@ export default function Home() {
               >
                 Ingest Resume <Upload className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-1.5 text-xs text-neutral-400 dark:text-white/30 font-mono transition-colors">
-                Scroll to explore <ChevronDown className="w-3.5 h-3.5 animate-bounce" />
-              </div>
             </div>
           </div>
         </section>
+
+        {/* ── Cohesive Hero Scroll Indicator (bottom-center, synchronized ~1.8s timing) ── */}
+        <div
+          aria-hidden="true"
+          style={{
+            opacity: Math.max(0, 1 - scrollY / 140),
+            pointerEvents: scrollY > 80 ? 'none' : 'auto',
+            transition: 'opacity 0.25s ease-out',
+          }}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 select-none"
+        >
+          {/* Dimmed uppercase label with wide letter-spacing */}
+          <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-neutral-500 dark:text-white/35 font-medium transition-colors animate-scroll-text">
+            SCROLL
+          </span>
+          
+          {/* Thin 1px vertical track with smooth top-to-bottom light drop */}
+          <div className="w-[1px] h-9 relative overflow-hidden rounded-full bg-neutral-200 dark:bg-white/10">
+            <div
+              className="absolute inset-0 w-full h-full bg-gradient-to-b from-transparent via-[#5b73ff] to-transparent rounded-full animate-scroll-track"
+            />
+          </div>
+          
+          {/* Down arrow icon gently pulsing in sync */}
+          <ChevronDown className="w-3.5 h-3.5 text-neutral-400 dark:text-white/40 animate-scroll-arrow" />
+        </div>
+
 
         {/* Phase 1: Vortex Ingestion */}
         <section className="story-section min-h-screen flex items-center px-4 sm:px-8 md:px-24 justify-start sm:justify-end py-16 sm:py-0">

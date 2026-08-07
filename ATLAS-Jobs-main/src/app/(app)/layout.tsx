@@ -11,6 +11,7 @@ import { useMutation, api } from '@/lib/supabase-client'
 import { useEffect, useState, useRef } from 'react'
 import gsap from 'gsap'
 import { NoiseBackground } from '@/components/ui/noise-background'
+import { SmoothScrollProvider } from '@/components/ui/SmoothScrollProvider'
 
 export default function DashboardLayout({
   children,
@@ -50,30 +51,30 @@ export default function DashboardLayout({
       gsap.killTweensOf([loadingOverlayRef.current, loadingLineRef.current])
       
       gsap.fromTo(loadingOverlayRef.current,
-        { opacity: 0, scale: 0.98, pointerEvents: 'auto' },
+        { opacity: 0, scale: 0.97, pointerEvents: 'auto' },
         { 
           opacity: 1, 
           scale: 1, 
-          duration: 0.2, 
+          duration: 0.3, 
           ease: 'power2.out',
           onComplete: () => {
             setTimeout(() => {
               gsap.to(loadingOverlayRef.current, {
                 opacity: 0,
-                scale: 1.02,
-                duration: 0.25,
+                scale: 1.03,
+                duration: 0.35,
                 ease: 'power2.inOut',
                 pointerEvents: 'none',
                 onComplete: () => setIsPageLoading(false)
               })
-            }, 350)
+            }, 500)
           }
         }
       )
 
       gsap.fromTo(loadingLineRef.current,
         { width: '0%', opacity: 1 },
-        { width: '100%', duration: 0.5, ease: 'power2.out' }
+        { width: '100%', duration: 0.75, ease: 'power2.inOut' }
       )
     }
   }, [pathname])
@@ -85,6 +86,7 @@ export default function DashboardLayout({
   ]
 
   return (
+    <SmoothScrollProvider>
     <div className="min-h-screen bg-[#fcfcfc] dark:bg-[#0a0a0a] text-neutral-900 dark:text-white flex flex-col font-sans antialiased selection:bg-[#5b73ff]/30 selection:text-white transition-colors duration-300">
       
       {/* Dynamic Page Transition Loader */}
@@ -248,11 +250,16 @@ export default function DashboardLayout({
         }
       `}</style>
 
-      {/* Top Navbar */}
-      <header className="sticky top-0 left-0 w-full z-50 border-b border-neutral-200 dark:border-white/[0.04] bg-white/60 dark:bg-[#030303]/40 backdrop-blur-md transition-colors duration-300">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between relative">
-          <Link href="/" className="flex items-center gap-2 group">
-            <svg className="w-8 h-8 drop-shadow-[0_4px_10px_rgba(91,115,255,0.2)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+      {/* ── Independent Floating Header ── */}
+      <header className="sticky top-4 sm:top-6 left-0 w-full z-50 px-6 sm:px-10 pointer-events-none bg-transparent border-none">
+        <div className="max-w-[1400px] mx-auto flex items-center justify-between relative">
+          
+          {/* Element 1: Logo (Top-Left) — Floating directly on page with generous breathing room */}
+          <Link 
+            href="/" 
+            className="pointer-events-auto flex items-center gap-2.5 group select-none transition-transform duration-300 hover:scale-[1.02]"
+          >
+            <svg className="w-8 h-8 drop-shadow-[0_4px_12px_rgba(91,115,255,0.3)] group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
               <defs>
                 <linearGradient id="logo-grad-app-layout" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stopColor="#5b73ff" />
@@ -263,33 +270,39 @@ export default function DashboardLayout({
               <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="url(#logo-grad-app-layout)" />
               <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="url(#logo-grad-app-layout)" />
             </svg>
-            <span className="font-display font-bold text-lg text-neutral-900 dark:text-white tracking-tight">
+            <span className="font-display font-extrabold text-lg sm:text-xl text-neutral-900 dark:text-white tracking-tight drop-shadow-sm transition-colors">
               ATLAS
             </span>
           </Link>
 
-          {/* Center Desktop Floating Dock */}
-          <div className="hidden md:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
+          {/* Element 2: Center Nav Icons — Compact Floating Glass Dock */}
+          <div className="pointer-events-auto hidden lg:block absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 z-50">
             <FloatingDockDemo />
           </div>
 
-          {/* Theme Toggle, How It Works button & User Profile */}
-          <div className="flex items-center gap-2 sm:gap-4">
+          {/* Element 3: Right Actions — Standalone items beside each other with NO outer enclosing shape */}
+          <div className="pointer-events-auto flex items-center gap-3 sm:gap-4">
             <ThemeToggle />
             <NoiseBackground
-              containerClassName="w-fit p-[1.5px] rounded-xl bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
+              containerClassName="w-fit p-[1.5px] rounded-full bg-transparent dark:bg-transparent shadow-none dark:shadow-none hidden sm:block"
               gradientColors={["#5b73ff", "#00c781", "#38bdf8"]}
             >
               <button
                 onClick={() => router.push("/how-it-works")}
-                className="group flex items-center gap-2 px-4 py-2 rounded-[10px] text-xs font-semibold
-                           text-white bg-black/95 hover:bg-black/85 cursor-pointer transition-all active:scale-[0.98]"
+                className="group flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold
+                           text-white bg-black/90 hover:bg-black cursor-pointer transition-all active:scale-[0.98] shadow-md"
               >
                 How It Works <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
               </button>
             </NoiseBackground>
-            <div className="flex items-center gap-2 border-l border-neutral-200 dark:border-white/10 pl-2 sm:pl-3">
-              <UserButton />
+            <div className="flex items-center gap-2.5">
+              <UserButton
+                appearance={{
+                  elements: {
+                    avatarBox: 'w-8 h-8 border border-white/20 hover:scale-105 transition-transform duration-200 shadow-md',
+                  },
+                }}
+              />
               <div className="hidden lg:block text-left">
                 <p className="text-xs font-semibold text-neutral-800 dark:text-white/80 leading-none transition-colors">
                   {user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? "Active User"}
@@ -300,6 +313,7 @@ export default function DashboardLayout({
               </div>
             </div>
           </div>
+
         </div>
       </header>
 
@@ -325,5 +339,6 @@ export default function DashboardLayout({
         </div>
       </footer>
     </div>
+    </SmoothScrollProvider>
   )
 }

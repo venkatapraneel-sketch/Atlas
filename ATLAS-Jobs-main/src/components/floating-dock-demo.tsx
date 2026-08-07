@@ -23,29 +23,11 @@ export default function FloatingDockDemo() {
       href: "/",
     },
     {
-      title: "How It Works",
-      icon: (
-        <svg width="20" height="20" className="w-5 h-5 text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200 group-hover:scale-105 transition-transform duration-300" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M50 15 L22 80 L44 68 L34 68 L42 52 L47 52 L50 36 Z" fill="currentColor" />
-          <path d="M50 15 L50 36 L53 52 L58 52 L66 68 L56 68 L78 80 Z" fill="currentColor" />
-          <path d="M52 36 L40 56 L50 56 L45 76 L58 52 L48 52 Z" fill="currentColor" />
-        </svg>
-      ),
-      href: "/how-it-works",
-    },
-    {
       title: "Dashboard",
       icon: (
         <LayoutDashboard className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
       ),
       href: "/dashboard",
-    },
-    {
-      title: "Onboarding",
-      icon: (
-        <Upload className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
-      ),
-      href: "/onboarding",
     },
     {
       title: "Opportunities",
@@ -62,14 +44,7 @@ export default function FloatingDockDemo() {
       href: "/resume-builder",
     },
     {
-      title: "Companies",
-      icon: (
-        <Building2 className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
-      ),
-      href: "/companies",
-    },
-    {
-      title: "Career",
+      title: "Career Copilot",
       icon: (
         <Briefcase className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
       ),
@@ -83,18 +58,11 @@ export default function FloatingDockDemo() {
       href: "/tracker",
     },
     {
-      title: "System",
+      title: "Companies",
       icon: (
-        <Settings className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
+        <Building2 className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
       ),
-      href: "/system",
-    },
-    {
-      title: "Profile",
-      icon: (
-        <User className="h-full w-full text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors duration-200" />
-      ),
-      href: "/profile",
+      href: "/companies",
     },
   ];
 
@@ -102,7 +70,7 @@ export default function FloatingDockDemo() {
     <div className="flex items-center justify-center">
       <FloatingDock
         position="bottom"
-        desktopClassName="bg-white/10 dark:bg-white/[0.03] border border-white/15 dark:border-white/[0.06] backdrop-blur-md shadow-[2px_2px_4px_rgba(0,0,0,0.05)] dark:shadow-[2px_2px_12px_rgba(0,0,0,0.4)] transition-all duration-300 hover:bg-white/20 dark:hover:bg-white/[0.08] hover:border-white/30 dark:hover:border-white/15"
+        desktopClassName="bg-white/60 dark:bg-[#0c0c0e]/75 border border-neutral-200/80 dark:border-white/[0.08] backdrop-blur-xl rounded-full shadow-lg shadow-black/10 hover:border-neutral-300 dark:hover:border-white/15 transition-all duration-300"
         items={links}
       />
     </div>
